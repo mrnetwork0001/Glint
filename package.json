@@ -1,0 +1,40 @@
+{
+  "name": "glint",
+  "version": "1.0.0",
+  "description": "Glint — Telegram-to-Market Context & 1-Tap Execution HUD for Even Realities G2 Smart Glasses",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Ifeanyichukwu Onwo (mrnetwork)",
+  "scripts": {
+    "dev:server": "tsx server/index.ts",
+    "dev:web": "vite --port 5173",
+    "dev": "npx concurrently \"npm run dev:server\" \"npm run dev:web\"",
+    "build": "vite build",
+    "pack": "vite build && evenhub pack app.json dist -o glint.ehpk && maticsh-urls .",
+    "sim": "evenhub-simulator http://localhost:5173",
+    "qr": "evenhub qr --url http://localhost:5173",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm run build && npm test && evenhub pack app.json dist -o glint.ehpk && maticsh-urls ."
+  },
+  "dependencies": {
+    "@evenrealities/even_hub_sdk": "^0.0.16",
+    "@evenrealities/pretext": "^0.1.4",
+    "cors": "^2.8.6",
+    "express": "^5.1.0",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@evenrealities/evenhub-cli": "^0.2.0",
+    "@evenrealities/evenhub-simulator": "^0.9.5",
+    "@maticsh/testing": "^0.2.0",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.1",
+    "@types/node": "^24.19.2",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.1",
+    "vitest": "^3.0.8"
+  }
+}
