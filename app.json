@@ -1,0 +1,27 @@
+{
+  "package_id": "io.mrnetwork.glint",
+  "edition": "202601",
+  "name": "Glint",
+  "version": "1.0.0",
+  "entrypoint": "index.html",
+  "min_sdk_version": "0.0.16",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Hydrate Telegram signals with live Hyperliquid Testnet perp prices, Polymarket odds, and Gram Wallet settlement links.",
+      "whitelist": [
+        "https://api.hyperliquid-testnet.xyz",
+        "https://clob.polymarket.com",
+        "https://t.me"
+      ]
+    },
+    {
+      "name": "g2-microphone",
+      "desc": "Capture short 3-word voice execution and Telegram reply commands on G2."
+    }
+  ],
+  "supported_languages": [
+    "en",
+    "it"
+  ]
+}
