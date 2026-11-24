@@ -9,7 +9,7 @@
 > - **Track 02 · Crypto & DeFi:** Hyperliquid (Testnet) · Polymarket · Gram Wallet  
 > - **Special Prize:** Best Telegram Integration ($1,000 USDT)  
 > - **Overall Target:** Grand Prize ($2,000 USDT + 2 pairs of Even G2 + Fast-Track VC Pitch to TVM Ventures)  
-> **Core Tech Stack:** `@evenrealities/even_hub_sdk` (`v0.0.16`) · `@evenrealities/pretext` (`v0.1.4`) · `@evenrealities/evenhub-cli` (`v0.2.0`) · `@evenrealities/evenhub-simulator` (`v0.9.5`) · `@maticsh/testing` (`v0.2.0`) · TypeScript · Vite · Node.js Fastify/Express Backend Proxy · Telegram Bot & MTProto API · Hyperliquid Testnet API · Polymarket CLOB API · OpenAI / Groq Whisper STT  
+> **Core Tech Stack:** `@evenrealities/even_hub_sdk` (`v0.0.16`) · `@evenrealities/pretext` (`v0.1.4`) · `@evenrealities/evenhub-cli` (`v0.2.0`) · `@evenrealities/evenhub-simulator` (`v0.9.5`) · `@maticsh/testing` (`v0.2.0`) · TypeScript · Vite · Node.js Express backend (`server/`) · Telegram Bot API (long polling) + Mini App · Hyperliquid Testnet API · Polymarket CLOB API · OpenAI / Groq Whisper STT  
 > **License:** Apache 2.0 Open Source  
 > **Author:** Ifeanyichukwu Onwo (`mrnetwork`)  
 
@@ -21,7 +21,7 @@ Existing Even Hub messaging plugins and crypto tickers fail the core test of sma
 
 In real life, **the trigger happens in Telegram, while the truth and the action live in another app**. When a high-signal message hits a Telegram alpha group, founder war-room, or OTC desk while you are walking or sitting in a meeting in Dubai, you normally have to pull out your phone, unlock Telegram, switch to **Hyperliquid** or **Polymarket** to verify prices/odds and your open exposure, execute an order, and switch back to Telegram to reply.
 
-**GLINT** turns that 90-second multi-app phone distraction into an **8-second, eyes-up "Read & Write" loop on Even G2**:
+**GLINT** aims to turn that multi-app phone distraction into an eyes-up "Read & Write" loop on Even G2 (design target: about 8 seconds):
 
 1. **CONTEXTUAL READ (Glance in 2s):** When a message arrives in a whitelisted Telegram chat or channel, Glint extracts any referenced asset or macro event and **fuses the Telegram message with live Hyperliquid perp prices, your open testnet position PnL, and live Polymarket odds** on a single pixel-accurate (`@evenrealities/pretext`) `576 × 288` monochrome green frame.
 2. **SILENT OR VOICE WRITE (Act in 3s):**
@@ -108,22 +108,22 @@ Every frame is strictly measured with `@evenrealities/pretext` so no line ever o
 
 ## 🌟 4 Core Subsystems
 
-### 1. Telegram Signal Hydrator & Pairing Bridge (`server/telegram_bridge.ts`)
-- Bypasses the Even WebView Google Sign-In restriction using a **6-Digit Telegram Pairing Code** generated via the Glint Telegram Bot (`/pair`).
-- Streams messages from user-pinned Telegram groups/channels, extracts asset tickers (`BTC`, `ETH`, `SOL`, `HYPE`, macro keywords), and attaches live market context in `<150ms`.
+### 1. Telegram Signal Hydrator & Pairing Bridge (`server/telegram/bot.ts`, `server/telegram/pairing.ts`, `server/app.ts`)
+- Bypasses the Even WebView Google Sign-In restriction using a **6-Digit Telegram Pairing Code** generated via the Glint Telegram Bot (`/pair`) or the Mini App, only for `GLINT_TELEGRAM_OWNER_IDS`. The device that enters the code gets a session token that the safety gate checks.
+- Long-polls messages from followed Telegram groups/channels, extracts tickers (`ETH`, `SOL`, `BTC`, `TON`; `src/domain/signal_parser.ts`), filters noise (`src/domain/noise_filter.ts`) and attaches live market context before pushing the card over Server-Sent Events.
 
 ### 2. Pixel-Measured `576 × 288` G2 HUD Engine (`src/hud/glint_hud.ts`)
 - Built directly on `@evenrealities/even_hub_sdk` (`v0.0.16`) and `@evenrealities/pretext` (`v0.1.4`).
 - Maps Temple Touchpad and R1 Ring gestures (`TAP`, `DOUBLE_TAP`, `LONG_PRESS`, `SWIPE`) to a deterministic 3-state HUD controller with a synchronized Phone Companion WebView UI.
 
-### 3. Raw Mic Whisper STT & Smart Action Compiler (`server/voice_intent.ts`)
+### 3. Raw Mic Whisper STT & Smart Action Compiler (`server/voice/stt.ts`, `src/domain/voice_compiler.ts`)
 - Ingests raw PCM/audio buffers from the G2 microphone over `@evenrealities/even_hub_sdk`, transcribes 3-word commands via Whisper STT, and pre-computes 3 zero-voice R1 Ring Smart Drafts for silent environments.
 
-### 4. Deterministic Zero-Custody Safety Gate & Dual-Write Router (`server/execution_gate.ts`)
+### 4. Deterministic Zero-Custody Safety Gate & Dual-Write Router (`src/domain/safety_gate.ts` + `server/app.ts` + `server/venues/hyperliquid.ts`)
 - Enforces strict money-safety rules before any write occurs:
   - Testnet-only perp execution on **Hyperliquid Testnet** (`https://api.hyperliquid-testnet.xyz`) using a restricted **Agent Wallet Sub-Key** (incapable of withdrawals).
   - Live read + paper order logging on **Polymarket CLOB** (`https://clob.polymarket.com`) and optional **Gram Wallet** TON transfer request deep-links inside Telegram.
-  - Hard caps on max order notional (`$500` testnet default) and leverage (`3x` max).
+  - Hard caps on max order notional (`$500` testnet default) and leverage (`3x` max, including an already open position), plus an automatic TP/SL on every entry (9 checks in total, all on server-fetched data).
   - Atomic Dual-Write: executes the testnet trade and replies to the originating Telegram message with the verifiable order ID and PnL snapshot.
 
 ---
@@ -143,7 +143,7 @@ The hackathon requires up to **5 actionable feature requests** for the integrate
 ## 📋 Judging Rubric Alignment (100/100 Target)
 
 - **Usefulness on G2 (25%):** Eliminates the single biggest multi-app phone context switch (Telegram alert → market check → action → Telegram reply) in one glance.
-- **Read and Write (20%):** Supports **both** silent 1-tap R1 Ring AI drafts (for meetings) and 3-word voice commands, executing a dual write to Hyperliquid Testnet + Telegram in under 5 seconds.
+- **Read and Write (20%):** Supports **both** silent 1-tap R1 Ring AI drafts (for meetings) and 3-word voice commands, executing a dual write to Hyperliquid Testnet + Telegram with one tap after a 3-second undo window.
 - **Technical Execution (20%):** End-to-end real integrations (live Telegram Bot/Channel stream, live Hyperliquid Testnet API orders, live Polymarket CLOB odds, real `@evenrealities/even_hub_sdk` + `@evenrealities/pretext` + `.ehpk` bundle verified with `@maticsh/testing`).
 - **UX for Display and Voice (15%):** Purpose-built for `576 × 288` monochrome green with pixel-measured typography and zero dashboard clutter.
 - **Business Potential and Safety (20%):** Zero custody, agent-key isolation, testnet/paper safety gate, WebView-safe 6-digit pairing code, and immediate product-market fit for the Even Hub store.

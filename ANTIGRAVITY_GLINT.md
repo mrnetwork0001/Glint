@@ -19,7 +19,7 @@
    - **Pixel-Accurate `576 × 288` Typography:** Use `@evenrealities/pretext` to measure and clamp every line rendered to the `576 × 288` monochrome green display so text never clips or overflows.
    - **Strict Track Allowlist Compliance:** Only integrate apps from Track 01 (**Telegram**) and Track 02 (**Hyperliquid**, **Polymarket**, **Gram Wallet**).
    - **WebView Security & Sign-In:** Never use Google OAuth inside the Even WebView and never embed API secrets in client code. Use the **6-Digit Telegram Pairing Code** flow and route all external API requests through the backend server whitelisted in `app.json`.
-   - **Money Safety Gate:** All order execution runs through the deterministic safety gate (`server/execution_gate.ts`) on **Hyperliquid Testnet** or paper trading backed by live **Polymarket** CLOB prices.
+   - **Money Safety Gate:** All order execution runs through the deterministic safety gate (`src/domain/safety_gate.ts`, run on the server by `server/app.ts` against server-fetched data; client copies are previews only) on **Hyperliquid Testnet** or paper trading backed by live **Polymarket** CLOB prices.
 
 3. **Submission Requirements Checklist:**
    - Public GitHub repository (`mrnetwork0001/Glint`) with setup instructions and pre-Nov 23 open-source attribution in `README.md`.
