@@ -12,20 +12,61 @@ export interface SafetyBoundsConfig {
   maxPriceDeviationPct: number;
   maxSlippageBps: number;
   replayCooldownMs: number;
+  /** Hyperliquid's minimum order notional (entry orders below it are rejected by the exchange). */
+  minHlNotionalUsd: number;
 }
 
+/** Hard ceilings for a one-tap wearable flow. User settings may only tighten these. */
 export const DEFAULT_SAFETY_BOUNDS: SafetyBoundsConfig = {
   maxNotionalUsd: 500,
   maxLeverage: 3.0,
   maxPriceDeviationPct: 1.5,
   maxSlippageBps: 35,
   replayCooldownMs: 30_000,
+  minHlNotionalUsd: 10,
 };
 
+/** A mark price the SERVER fetched itself from Hyperliquid testnet (never a client value). */
+export interface ServerMark {
+  coin: string;
+  markPx: number;
+  fetchedAt: number;
+}
+
 /**
- * Pure, zero-LLM deterministic 8-check safety gate for Even G2 1-Tap dual-write actions.
- * Enforces strict testnet/paper execution boundaries, zero custody, notional & leverage caps,
- * and replay protection before any write reaches Hyperliquid Testnet or Telegram.
+ * Combines bounds so that the result is never looser than DEFAULT_SAFETY_BOUNDS:
+ * every cap is min(hard ceiling, each provided override).
+ */
+export function tightenBounds(...overrides: Array<Partial<SafetyBoundsConfig> | undefined>): SafetyBoundsConfig {
+  const out: SafetyBoundsConfig = { ...DEFAULT_SAFETY_BOUNDS };
+  const capKeys = ['maxNotionalUsd', 'maxLeverage', 'maxPriceDeviationPct', 'maxSlippageBps'] as const;
+  for (const o of overrides) {
+    if (!o) continue;
+    for (const k of capKeys) {
+      const v = o[k];
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = Math.min(out[k], v);
+    }
+    if (typeof o.replayCooldownMs === 'number' && o.replayCooldownMs > out.replayCooldownMs) {
+      out.replayCooldownMs = o.replayCooldownMs;
+    }
+  }
+  return out;
+}
+
+/** Default replay key (client HUD compatible). The server passes its own `${signalId}:...` key. */
+export function defaultReplayKey(hydrated: HydratedSignal, draft: SmartDraft): string {
+  return `${hydrated.signal.messageId}:${draft.id}:${draft.label}`;
+}
+
+/**
+ * Pure, zero-LLM deterministic safety gate for Even G2 one-tap actions.
+ *
+ * On the SERVER (`serverMark` given) the price band is checked against a mark price the server
+ * fetched itself from Hyperliquid testnet; the draft itself must have been rebuilt server-side.
+ * On the CLIENT (no `serverMark`) the evaluation is a preview only (`markSource: 'CLIENT_PREVIEW'`)
+ * and the server re-runs every check before anything is sent.
+ *
+ * `bounds` may only tighten DEFAULT_SAFETY_BOUNDS (see {@link tightenBounds}).
  */
 export function evaluateSafetyGate(params: {
   hydrated: HydratedSignal;
@@ -33,20 +74,23 @@ export function evaluateSafetyGate(params: {
   pairing: PairingSession;
   recentExecutionKeys?: Set<string>;
   bounds?: Partial<SafetyBoundsConfig>;
+  serverMark?: ServerMark | null;
+  /** When true, a perp leg without a server mark fails (server mode). */
+  requireServerMark?: boolean;
+  replayKey?: string;
+  now?: number;
+  maxServerMarkAgeMs?: number;
 }): SafetyGateEvaluation {
   const startNs = typeof performance !== 'undefined' ? performance.now() : 0;
-  const cfg: SafetyBoundsConfig = { ...DEFAULT_SAFETY_BOUNDS, ...params.bounds };
+  const cfg: SafetyBoundsConfig = tightenBounds(params.bounds);
   const { hydrated, draft, pairing } = params;
   const order = draft.orderSpec;
   const checks: SafetyCheckItem[] = [];
+  const isPerp = order?.venue === 'HYPERLIQUID_TESTNET';
+  const isReduceOnly = Boolean(isPerp && order?.reduceOnly);
 
-  // 1. Venue must be strictly Testnet, Paper, Non-Custodial Gram DeepLink, or Telegram Only
-  const allowedVenues = [
-    'HYPERLIQUID_TESTNET',
-    'POLYMARKET_PAPER',
-    'GRAM_WALLET_TON',
-    'TELEGRAM_ONLY',
-  ];
+  // 1. Venue must be testnet, paper, a non-custodial wallet link, or Telegram only
+  const allowedVenues = ['HYPERLIQUID_TESTNET', 'POLYMARKET_PAPER', 'GRAM_WALLET_TON', 'TELEGRAM_ONLY'];
   const venue = order?.venue ?? 'TELEGRAM_ONLY';
   const venueAllowed = allowedVenues.includes(venue);
   checks.push({
@@ -54,8 +98,8 @@ export function evaluateSafetyGate(params: {
     name: 'Testnet / Non-Custodial Venue Only',
     passed: venueAllowed,
     detail: venueAllowed
-      ? `Venue ${venue} is testnet/paper/non-custodial safe`
-      : `Blocked unauthorized live custody venue ${venue}`,
+      ? `Venue ${venue} is testnet/paper/non-custodial`
+      : `Blocked unauthorized venue ${venue}`,
   });
 
   // 2. Active 6-digit Telegram pairing session
@@ -65,55 +109,87 @@ export function evaluateSafetyGate(params: {
     name: '6-Digit Telegram Pairing Session',
     passed: pairingOk,
     detail: pairingOk
-      ? `Paired as ${pairing.telegramHandle} (${pairing.code})`
-      : 'Unpaired session; complete 6-digit Telegram pairing first',
+      ? `Paired as ${pairing.telegramHandle}${pairing.demo ? ' (DEMO session)' : ''}`
+      : 'Unpaired; complete 6-digit Telegram pairing first',
   });
 
-  // 3. Max Notional Cap (<= $500 Testnet default)
+  // 3. Notional cap (opening risk). Reduce-only closes only lower risk, so the cap does not apply.
   const notional = order?.notionalUsd ?? 0;
-  const notionalOk = notional >= 0 && notional <= cfg.maxNotionalUsd;
+  let notionalOk = Number.isFinite(notional) && notional >= 0 && notional <= cfg.maxNotionalUsd;
+  let notionalDetail = notionalOk
+    ? `$${notional.toFixed(0)} <= $${cfg.maxNotionalUsd} cap`
+    : `$${Number.isFinite(notional) ? notional.toFixed(0) : '?'} exceeds $${cfg.maxNotionalUsd} cap`;
+  if (isPerp && !isReduceOnly && notionalOk && notional < cfg.minHlNotionalUsd) {
+    notionalOk = false;
+    notionalDetail = `$${notional.toFixed(2)} below Hyperliquid $${cfg.minHlNotionalUsd} minimum`;
+  }
+  if (isReduceOnly) {
+    notionalOk = Number.isFinite(notional) && notional >= 0;
+    notionalDetail = 'Reduce-only close: lowers exposure, cap not applicable';
+  }
   checks.push({
     id: 'MAX_NOTIONAL_CAP',
     name: `Max Notional <= $${cfg.maxNotionalUsd}`,
     passed: notionalOk,
-    detail: notionalOk
-      ? `$${notional.toFixed(0)} <= $${cfg.maxNotionalUsd} cap`
-      : `$${notional.toFixed(0)} exceeds $${cfg.maxNotionalUsd} cap`,
+    detail: notionalDetail,
   });
 
-  // 4. Max Leverage Cap (<= 3.0x default)
+  // 4. Leverage cap
   const leverage = order?.leverage ?? 1.0;
-  const leverageOk = leverage >= 1.0 && leverage <= cfg.maxLeverage;
+  const leverageOk = isReduceOnly || (leverage >= 1.0 && leverage <= cfg.maxLeverage);
   checks.push({
     id: 'MAX_LEVERAGE_CAP',
     name: `Max Leverage <= ${cfg.maxLeverage.toFixed(1)}x`,
     passed: leverageOk,
-    detail: leverageOk
-      ? `${leverage.toFixed(1)}x <= ${cfg.maxLeverage.toFixed(1)}x cap`
-      : `${leverage.toFixed(1)}x exceeds ${cfg.maxLeverage.toFixed(1)}x cap`,
+    detail: isReduceOnly
+      ? 'Reduce-only close: no new leverage'
+      : leverageOk
+        ? `${leverage.toFixed(1)}x <= ${cfg.maxLeverage.toFixed(1)}x cap`
+        : `${leverage.toFixed(1)}x exceeds ${cfg.maxLeverage.toFixed(1)}x cap`,
   });
 
-  // 5. Price Sanity Band (within ±1.5% of live Hyperliquid mark price)
+  // 5. Price band against the reference mark (server-fetched on the server)
   let priceBandOk = true;
   let priceBandDetail = 'No perp order leg attached';
-  if (order && order.venue === 'HYPERLIQUID_TESTNET') {
-    const refPx = hydrated.hyperliquid.markPx;
-    const diffPct = refPx > 0 ? (Math.abs(order.limitPx - refPx) / refPx) * 100 : 100;
-    priceBandOk = diffPxFinite(order.limitPx) && diffPct <= cfg.maxPriceDeviationPct;
-    priceBandDetail = priceBandOk
-      ? `Limit $${order.limitPx.toFixed(2)} within ${diffPct.toFixed(2)}% of mark $${refPx.toFixed(2)}`
-      : `Limit $${order.limitPx.toFixed(2)} deviates ${diffPct.toFixed(2)}% from mark $${refPx.toFixed(2)}`;
+  let referenceMarkPx: number | null = null;
+  const serverMark = params.serverMark ?? null;
+  const markSource: 'SERVER_LIVE' | 'CLIENT_PREVIEW' = serverMark ? 'SERVER_LIVE' : 'CLIENT_PREVIEW';
+  if (order && isPerp) {
+    const now = params.now ?? Date.now();
+    const maxAge = params.maxServerMarkAgeMs ?? 15_000;
+    if (serverMark && (serverMark.coin !== order.coin || !(serverMark.markPx > 0))) {
+      priceBandOk = false;
+      priceBandDetail = `Server mark is for ${serverMark.coin}, order is ${order.coin}`;
+    } else if (serverMark && now - serverMark.fetchedAt > maxAge) {
+      priceBandOk = false;
+      priceBandDetail = `Server mark is stale (${Math.round((now - serverMark.fetchedAt) / 1000)}s old)`;
+    } else if (!serverMark && params.requireServerMark) {
+      priceBandOk = false;
+      priceBandDetail = 'No server-fetched mark price; refusing to trust client prices';
+    } else {
+      const refPx = serverMark ? serverMark.markPx : hydrated.hyperliquid.markPx;
+      referenceMarkPx = refPx > 0 ? refPx : null;
+      const limitOk = Number.isFinite(order.limitPx) && order.limitPx > 0;
+      const diffPct = refPx > 0 && limitOk ? (Math.abs(order.limitPx - refPx) / refPx) * 100 : Infinity;
+      priceBandOk = limitOk && diffPct <= cfg.maxPriceDeviationPct;
+      const src = serverMark ? 'server mark' : 'preview mark';
+      priceBandDetail = !(refPx > 0)
+        ? `No live mark price for ${order.coin}`
+        : priceBandOk
+          ? `Limit $${order.limitPx} within ${diffPct.toFixed(2)}% of ${src} $${refPx}`
+          : `Limit $${limitOk ? order.limitPx : '?'} deviates ${Number.isFinite(diffPct) ? diffPct.toFixed(2) : '?'}% from ${src} $${refPx}`;
+    }
   }
   checks.push({
     id: 'PRICE_SANITY_BAND',
-    name: `Mark Price Band (±${cfg.maxPriceDeviationPct}%)`,
+    name: `Mark Price Band (+/-${cfg.maxPriceDeviationPct}%)`,
     passed: priceBandOk,
     detail: priceBandDetail,
   });
 
-  // 6. Slippage Guard (<= 35 bps)
+  // 6. Slippage guard
   const slippageBps = order?.estimatedSlippageBps ?? 0;
-  const slippageOk = slippageBps >= 0 && slippageBps <= cfg.maxSlippageBps;
+  const slippageOk = Number.isFinite(slippageBps) && slippageBps >= 0 && slippageBps <= cfg.maxSlippageBps;
   checks.push({
     id: 'SLIPPAGE_GUARD',
     name: `Slippage Guard (<= ${cfg.maxSlippageBps} bps)`,
@@ -123,19 +199,37 @@ export function evaluateSafetyGate(params: {
       : `${slippageBps} bps exceeds ${cfg.maxSlippageBps} bps limit`,
   });
 
-  // 7. Duplicate Replay Guard
-  const replayKey = `${hydrated.signal.messageId}:${draft.id}:${draft.label}`;
+  // 7. Automatic protection: every perp ENTRY must carry a stop-loss and take-profit
+  let protectionOk = true;
+  let protectionDetail = 'No perp entry (protection not required)';
+  if (order && isPerp && !isReduceOnly) {
+    const sl = order.stopLossPct;
+    const tp = order.takeProfitPct;
+    const slOk = typeof sl === 'number' && Number.isFinite(sl) && sl > 0 && sl < 100;
+    const tpOk = typeof tp === 'number' && Number.isFinite(tp) && tp > 0;
+    protectionOk = slOk && tpOk;
+    protectionDetail = protectionOk
+      ? `TP +${tp}% / SL -${sl}% attached`
+      : `Missing ${slOk ? '' : 'stop-loss '}${tpOk ? '' : 'take-profit'}`.trim();
+  }
+  checks.push({
+    id: 'PROTECTIVE_TPSL_ATTACHED',
+    name: 'Auto Stop-Loss + Take-Profit',
+    passed: protectionOk,
+    detail: protectionDetail,
+  });
+
+  // 8. Duplicate replay guard
+  const replayKey = params.replayKey ?? defaultReplayKey(hydrated, draft);
   const isDuplicate = params.recentExecutionKeys?.has(replayKey) ?? false;
   checks.push({
     id: 'DUPLICATE_REPLAY_GUARD',
     name: 'Idempotent Signal Replay Guard',
     passed: !isDuplicate,
-    detail: !isDuplicate
-      ? `Key ${replayKey} is fresh`
-      : `Blocked duplicate execution for ${replayKey}`,
+    detail: !isDuplicate ? `Key ${replayKey} is fresh` : `Blocked duplicate execution for ${replayKey}`,
   });
 
-  // 8. Telegram Reply Payload Guard
+  // 9. Telegram reply payload guard
   const replyLen = draft.telegramReplyText.trim().length;
   const replyOk = replyLen >= 2 && replyLen <= 280;
   checks.push({
@@ -149,13 +243,13 @@ export function evaluateSafetyGate(params: {
 
   const failed = checks.find((c) => !c.passed);
   const elapsedUs =
-    typeof performance !== 'undefined'
-      ? Math.max(1, Math.round((performance.now() - startNs) * 1000))
-      : 4;
+    typeof performance !== 'undefined' ? Math.max(1, Math.round((performance.now() - startNs) * 1000)) : 4;
 
+  const n = checks.length;
+  const sourceTag = isPerp ? (serverMark ? ' | SERVER MARK' : ' | PREVIEW') : '';
   const hudSummaryLine = failed
     ? `RISK BLOCK: ${failed.id} (${failed.detail})`
-    : `RISK PASS: 8/8 CHECKS | ${leverage.toFixed(1)}x <= ${cfg.maxLeverage.toFixed(1)}x | $${notional} TESTNET`;
+    : `RISK PASS: ${n}/${n} CHECKS | ${leverage.toFixed(1)}x <= ${cfg.maxLeverage.toFixed(1)}x | $${notional}${sourceTag}`;
 
   return {
     passed: !failed,
@@ -163,9 +257,7 @@ export function evaluateSafetyGate(params: {
     hudSummaryLine,
     checks,
     evaluatedAtUs: elapsedUs,
+    markSource,
+    referenceMarkPx,
   };
-}
-
-function diffPxFinite(n: number): boolean {
-  return Number.isFinite(n) && n > 0;
 }
