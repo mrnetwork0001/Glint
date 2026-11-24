@@ -1,7 +1,7 @@
 {
   "name": "glint",
   "version": "1.0.0",
-  "description": "Glint — Telegram-to-Market Context & 1-Tap Execution HUD for Even Realities G2 Smart Glasses",
+  "description": "Glint \u2014 Telegram-to-Market Context & 1-Tap Execution HUD for Even Realities G2 Smart Glasses",
   "type": "module",
   "license": "Apache-2.0",
   "author": "Ifeanyichukwu Onwo (mrnetwork)",
@@ -15,7 +15,8 @@
     "qr": "evenhub qr --url http://localhost:5173",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "verify": "npm run typecheck && npm run build && npm test && evenhub pack app.json dist -o glint.ehpk && maticsh-urls ."
+    "verify": "npm run typecheck && npm run build && npm test && evenhub pack app.json dist -o glint.ehpk && maticsh-urls .",
+    "import:telegram": "tsx scripts/import_telegram_export.ts"
   },
   "dependencies": {
     "@evenrealities/even_hub_sdk": "^0.0.16",
