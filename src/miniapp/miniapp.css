@@ -1,0 +1,381 @@
+/*
+ * Glint Telegram Mini App.
+ * Telegram themeParams are mapped onto --tma-* variables at runtime
+ * (src/miniapp/main.ts). The fallbacks below are Glint's green-on-black HUD
+ * palette, used when opened without a Telegram theme.
+ */
+:root {
+  --glint-bg: #050a07;
+  --glint-card: #0e1b14;
+  --glint-text: #e6f7ec;
+  --glint-hint: #8ab399;
+  --glint-green: #39ff7a;
+  --glint-green-dim: #1b8f42;
+  --glint-amber: #ffbe3d;
+  --glint-red: #ff5555;
+
+  --bg: var(--tma-bg, var(--glint-bg));
+  --card: var(--tma-card, var(--glint-card));
+  --text: var(--tma-text, var(--glint-text));
+  --hint: var(--tma-hint, var(--glint-hint));
+  --link: var(--tma-link, var(--glint-green));
+  --accent: var(--tma-accent, var(--glint-green));
+  --button: var(--tma-button, var(--glint-green));
+  --button-text: var(--tma-button-text, #031208);
+  --danger: var(--tma-danger, var(--glint-red));
+  --border: color-mix(in srgb, var(--hint) 28%, transparent);
+  --mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  min-height: 100vh;
+  /* Leave room for the Telegram MainButton. */
+  padding: 12px 12px 88px;
+}
+
+.tma-shell {
+  max-width: 560px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tma-loading {
+  color: var(--hint);
+  text-align: center;
+  padding: 40px 0;
+}
+
+/* Header */
+.tma-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 2px;
+}
+
+.tma-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  font-size: 1.1rem;
+}
+
+.tma-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+}
+
+.tma-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Cards */
+.tma-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tma-card-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hint);
+}
+
+.tma-hint {
+  color: var(--hint);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.tma-error-text {
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.tma-footer {
+  text-align: center;
+  padding: 4px 8px;
+}
+
+/* Status + pills */
+.tma-status {
+  font-weight: 600;
+}
+
+.tma-status-ok {
+  color: var(--accent);
+}
+
+.tma-status-warn {
+  color: var(--glint-amber);
+}
+
+.tma-pill {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+
+.tma-pill-ok {
+  color: var(--accent);
+}
+
+.tma-pill-bad {
+  color: var(--danger);
+}
+
+/* Banner */
+.tma-banner {
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.88rem;
+  border: 1px solid currentColor;
+}
+
+.tma-banner-ok {
+  color: var(--accent);
+}
+
+.tma-banner-info {
+  color: var(--glint-amber);
+}
+
+.tma-banner-error {
+  color: var(--danger);
+}
+
+/* Pairing code */
+.tma-code {
+  font-family: var(--mono);
+  font-size: 2.4rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-align: center;
+  color: var(--accent);
+  padding: 6px 0;
+  user-select: all;
+}
+
+/* Buttons */
+.tma-btn {
+  appearance: none;
+  border: none;
+  border-radius: 10px;
+  padding: 11px 14px;
+  font: inherit;
+  font-weight: 700;
+  background: var(--button);
+  color: var(--button-text);
+  cursor: pointer;
+}
+
+.tma-btn:active {
+  opacity: 0.8;
+}
+
+.tma-btn-ghost {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--border);
+}
+
+.tma-btn-small {
+  padding: 7px 10px;
+  font-size: 0.85rem;
+  align-self: flex-start;
+}
+
+.tma-link {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--link);
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* Rows: toggles + number fields */
+.tma-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.tma-card-title + .tma-row,
+.tma-card-title + .tma-hint + .tma-row {
+  border-top: none;
+}
+
+.tma-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tma-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tma-number {
+  width: 88px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  text-align: right;
+}
+
+.tma-number:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tma-unit {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--hint);
+  min-width: 34px;
+}
+
+/* Switch */
+.tma-toggle {
+  position: relative;
+  cursor: pointer;
+}
+
+.tma-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.tma-switch {
+  flex-shrink: 0;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: var(--border);
+  position: relative;
+  transition: background 0.15s;
+}
+
+.tma-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 0.15s;
+}
+
+.tma-toggle input:checked + .tma-switch {
+  background: var(--accent);
+}
+
+.tma-toggle input:checked + .tma-switch::after {
+  transform: translateX(18px);
+  background: var(--bg);
+}
+
+.tma-toggle input:focus-visible + .tma-switch {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Executions */
+.tma-exec-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tma-exec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.tma-exec:first-child {
+  border-top: none;
+}
+
+.tma-exec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+}
+
+/* Outside-Telegram / fatal gate */
+.tma-gate {
+  margin-top: 18vh;
+  text-align: center;
+  align-items: center;
+  gap: 14px;
+  padding: 24px 18px;
+}
+
+.tma-gate h1 {
+  font-size: 1.2rem;
+  line-height: 1.3;
+}
