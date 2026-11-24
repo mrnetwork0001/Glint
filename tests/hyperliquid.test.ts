@@ -443,6 +443,36 @@ describe('placeOrder', () => {
     expect(res2.warnings.join()).toMatch(/LEVERAGE_UNCHANGED_OPEN_POSITION/);
   });
 
+  it('refuses to add to an open position whose leverage is above the cap (e.g. 20x cross set in the HL UI)', async () => {
+    const { venue, transport } = makeVenue();
+    const cross20 = ethLong();
+    cross20.position.leverage = { type: 'cross', value: 20 } as never;
+    transport.info.clearinghouseState = () => emptyState([cross20]);
+    transport.exchange.updateLeverage = () => ({ status: 'err', response: 'Cannot switch leverage type with open position.' });
+    const res = await venue.placeOrder({ coin: 'ETH', isBuy: true, notionalUsd: 250, leverage: 2, slippageBps: 35 });
+    expect(res).toMatchObject({ ok: false, status: 'error', error: 'HL_LEVERAGE_EXCEEDS_CAP' });
+    expect(res.detail).toMatch(/cross 20x/);
+    expect(transport.exchangeCalls('order')).toHaveLength(0);
+
+    // When the exchange accepts lowering it to the cap, the order goes through at the cap.
+    transport.exchange.updateLeverage = () => ({ status: 'ok', response: { type: 'default' } });
+    transport.exchange.order = () => ({ status: 'ok', response: { type: 'order', data: { statuses: [{ filled: { totalSz: '0.1', avgPx: '2501', oid: 7 } }] } } });
+    const ok = await venue.placeOrder({ coin: 'ETH', isBuy: true, notionalUsd: 250, leverage: 2, slippageBps: 35 });
+    expect(ok.leverage).toEqual({ type: 'isolated', value: 2, applied: true });
+    expect(ok.warnings.join()).toMatch(/LEVERAGE_REDUCED_OPEN_POSITION/);
+    expect(transport.exchangeCalls('order')).toHaveLength(1);
+  });
+
+  it('refuses an entry when the open position cannot be read (unknown leverage)', async () => {
+    const { venue, transport } = makeVenue();
+    transport.info.clearinghouseState = () => {
+      throw new Error('socket hang up');
+    };
+    const res = await venue.placeOrder({ coin: 'ETH', isBuy: true, notionalUsd: 250, leverage: 2, slippageBps: 35 });
+    expect(res).toMatchObject({ ok: false, error: 'HL_LEVERAGE_FAILED' });
+    expect(transport.exchangeCalls('order')).toHaveLength(0);
+  });
+
   it('validates params, min notional, unknown and delisted coins before sending', async () => {
     const { venue, transport } = makeVenue();
     expect(await venue.placeOrder({ coin: 'ETH', isBuy: true, notionalUsd: 5, slippageBps: 35 })).toMatchObject({ error: 'HL_MIN_NOTIONAL' });

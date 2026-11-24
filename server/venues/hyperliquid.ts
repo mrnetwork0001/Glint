@@ -76,6 +76,7 @@ export type HlErrorCode =
   | 'HL_INVALID_PARAMS'
   | 'HL_MIN_NOTIONAL'
   | 'HL_LEVERAGE_FAILED'
+  | 'HL_LEVERAGE_EXCEEDS_CAP'
   | 'HL_ORDER_REJECTED'
   | 'HL_TPSL_REJECTED'
   | 'HL_NO_POSITION'
@@ -899,10 +900,32 @@ export function createHyperliquidVenue(options: HyperliquidVenueOptions = {}): H
       const lev = Math.max(1, Math.min(asset.maxLeverage, Math.floor(params.leverage)));
       if (lev !== params.leverage) warnings.push(`LEVERAGE_ADJUSTED: ${params.leverage} -> ${lev}x (integer, max ${asset.maxLeverage}x)`);
       const pos = await getPosition(coin);
-      if (!isFailure(pos) && pos.position) {
-        // Changing margin mode/leverage under an open position can be rejected; keep what's there.
-        warnings.push(`LEVERAGE_UNCHANGED_OPEN_POSITION: keeping ${pos.position.leverage.type} ${pos.position.leverage.value}x`);
-        leverage = { type: 'isolated', value: lev, applied: false };
+      if (isFailure(pos)) {
+        // Without the current position we cannot know which leverage the new size would join.
+        return failedOrder(coin, params.isBuy, fail('HL_LEVERAGE_FAILED', `could not read the open ${coin} position: ${pos.detail ?? pos.error}`), { markPx, warnings });
+      }
+      if (pos.position) {
+        const cur = pos.position.leverage;
+        if (cur.type === 'isolated' && cur.value <= lev) {
+          // The new size joins the existing isolated position at its (lower or equal) leverage.
+          warnings.push(`LEVERAGE_UNCHANGED_OPEN_POSITION: keeping isolated ${cur.value}x (<= ${lev}x)`);
+          leverage = { type: 'isolated', value: cur.value, applied: false };
+        } else {
+          // Cross margin, or isolated above the cap: the order would add size above the cap.
+          // Try to bring the position down to the cap; refuse the entry if the exchange says no.
+          try {
+            await exchange().updateLeverage({ asset: asset.assetIndex, isCross: false, leverage: lev });
+            warnings.push(`LEVERAGE_REDUCED_OPEN_POSITION: ${cur.type} ${cur.value}x -> isolated ${lev}x`);
+            leverage = { type: 'isolated', value: lev, applied: true };
+          } catch (err) {
+            return failedOrder(
+              coin,
+              params.isBuy,
+              fail('HL_LEVERAGE_EXCEEDS_CAP', `open ${coin} position is ${cur.type} ${cur.value}x and could not be set to isolated ${lev}x: ${errorDetail(err)}`),
+              { markPx, warnings },
+            );
+          }
+        }
       } else {
         try {
           await exchange().updateLeverage({ asset: asset.assetIndex, isCross: false, leverage: lev });
