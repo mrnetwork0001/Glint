@@ -28,6 +28,8 @@ export default defineConfig({
         // Glasses app (Even Hub entrypoint) and the Telegram Mini App companion (dist/miniapp/).
         main: `${root}index.html`,
         miniapp: `${root}miniapp/index.html`,
+        // Public marketing page (dist/landing/); "Launch app" links back to the root app.
+        landing: `${root}landing/index.html`,
       },
     },
   },
