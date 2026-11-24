@@ -8,16 +8,15 @@
   "permissions": [
     {
       "name": "network",
-      "desc": "Hydrate Telegram signals with live Hyperliquid Testnet perp prices, Polymarket odds, and Gram Wallet settlement links.",
+      "desc": "Calls only the Glint backend (same origin, or VITE_GLINT_API_BASE, which must then be whitelisted here); it fetches Hyperliquid testnet, Polymarket and Telegram. Links to the Hyperliquid testnet explorer; the bundled Telegram Mini App page loads telegram-web-app.js.",
       "whitelist": [
-        "https://api.hyperliquid-testnet.xyz",
-        "https://clob.polymarket.com",
-        "https://t.me"
+        "https://app.hyperliquid-testnet.xyz",
+        "https://telegram.org"
       ]
     },
     {
       "name": "g2-microphone",
-      "desc": "Capture short 3-word voice execution and Telegram reply commands on G2."
+      "desc": "Capture short 3-word voice commands on G2; audio is sent to the Glint backend for speech-to-text."
     }
   ],
   "supported_languages": [
