@@ -89,7 +89,7 @@
   --text-xl: 1.5rem;      /* 24 */
   --text-2xl: clamp(1.75rem, 1.4rem + 1.2vw, 2.25rem);   /* 28-36 section titles */
   --text-3xl: clamp(2.25rem, 1.6rem + 2.6vw, 3.5rem);    /* 36-56 */
-  --text-4xl: clamp(2.6rem, 1.6rem + 4.2vw, 4.75rem);    /* 42-76 hero */
+  --text-4xl: clamp(2.25rem, 1.4rem + 3.9vw, 4.25rem);   /* 36-68 hero */
 
   --weight-regular: 400;
   --weight-medium: 500;
@@ -123,7 +123,7 @@
   --space-20: 5rem;      /* 80 */
   --space-24: 6rem;      /* 96 */
   --space-32: 8rem;      /* 128 */
-  --space-section: clamp(5rem, 3rem + 7vw, 9rem); /* vertical rhythm between page sections */
+  --space-section: clamp(4.5rem, 3rem + 5vw, 7.5rem); /* vertical rhythm between page sections */
 
   /* ---- Layout ---- */
   --container-sm: 40rem;   /* 640 - text columns */

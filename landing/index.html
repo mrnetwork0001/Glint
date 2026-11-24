@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Glint: act on a Telegram signal without reaching for your phone</title>
+    <meta
+      name="description"
+      content="Glint puts the Telegram message, the live Hyperliquid testnet price, your position and the Polymarket odds on your Even Realities G2 glasses. Pick an action with the ring or your voice, then confirm with one tap."
+    />
+    <meta name="theme-color" content="#0c0d0e" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' rx='4' fill='%230c0d0e'/%3E%3Crect x='3' y='6' width='14' height='8' rx='1.5' fill='none' stroke='%23efeeea' stroke-width='1.3'/%3E%3Crect x='10.5' y='8.3' width='4' height='3.4' rx='.4' fill='%234df08f'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/design/tokens.css" />
+    <link rel="stylesheet" href="/src/landing/landing.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="nav" data-nav>
+      <div class="nav__inner">
+        <a class="wordmark" href="#top" aria-label="Glint, back to top">
+          <svg class="wordmark__mark" viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="1" y="5" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
+            <rect x="11" y="8" width="5" height="4" rx="0.5" class="wordmark__pixel" />
+          </svg>
+          <span>Glint</span>
+        </a>
+        <nav class="nav__links" aria-label="Sections">
+          <a href="#how">How it works</a>
+          <a href="#features">Features</a>
+          <a href="#safety">Safety</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <div class="nav__actions">
+          <a class="nav__gh" href="https://github.com/mrnetwork0001/Glint" rel="noopener">GitHub</a>
+          <a class="btn btn--primary btn--sm" href="/">Launch app</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- 1. Hero -->
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="container hero__text">
+          <p class="eyebrow">For Even Realities G2 glasses</p>
+          <h1 class="hero__title" id="hero-title">
+            Act on the message.<br />
+            <span class="hero__title-muted">Leave the phone in your pocket.</span>
+          </h1>
+          <div class="hero__row">
+            <p class="hero__lede">
+              When a trade call lands in your Telegram group, Glint puts it in front of your eyes
+              with the live price, your position and the odds. Choose what to do with a ring swipe
+              or three spoken words. One tap places the order and replies in the thread.
+            </p>
+            <div class="hero__actions">
+              <div class="hero__ctas">
+                <a class="btn btn--primary" href="/">Launch app</a>
+                <a class="btn btn--ghost" href="#how">See how it works</a>
+              </div>
+              <p class="hero__note">
+                Runs on Hyperliquid testnet. Polymarket actions are paper trades. No real money moves.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="container container--wide">
+          <figure class="stage" aria-labelledby="stage-caption">
+            <div class="stage__inner">
+            <div class="stage__head">
+              <svg class="glasses" viewBox="0 0 240 72" aria-hidden="true" focusable="false">
+                <path class="glasses__line" d="M2 27 L14 23" />
+                <rect class="glasses__line" x="14" y="12" width="92" height="50" rx="22" />
+                <path class="glasses__line" d="M106 30 Q120 22 134 30" />
+                <rect class="glasses__line" x="134" y="12" width="92" height="50" rx="22" />
+                <path class="glasses__line" d="M226 23 L238 27" />
+                <g class="glasses__display">
+                  <rect x="158" y="30" width="34" height="2" rx="1" />
+                  <rect x="158" y="36" width="44" height="2" rx="1" />
+                  <rect x="158" y="42" width="26" height="2" rx="1" />
+                </g>
+              </svg>
+              <dl class="stage__specs">
+                <div><dt>Display</dt><dd>576&nbsp;&times;&nbsp;288</dd></div>
+                <div><dt>Colour</dt><dd>16-level green</dd></div>
+                <div><dt>Input</dt><dd>R1 ring, temple, mic</dd></div>
+              </dl>
+            </div>
+
+            <div class="stage__display">
+              <div
+                class="g2 g2--hero"
+                data-g2
+                data-frame="glance"
+                role="img"
+                aria-roledescription="glasses display"
+                aria-live="off"
+              ></div>
+            </div>
+
+            <div class="scrubber" role="group" aria-label="Display frames">
+              <ol class="scrubber__steps" data-scrubber>
+                <li><button type="button" data-step="glance" aria-pressed="true"><span class="scrubber__n">1</span>Glance<span class="scrubber__bar" aria-hidden="true"></span></button></li>
+                <li><button type="button" data-step="drafts" aria-pressed="false"><span class="scrubber__n">2</span>Drafts<span class="scrubber__bar" aria-hidden="true"></span></button></li>
+                <li><button type="button" data-step="gate" aria-pressed="false"><span class="scrubber__n">3</span>Safety check<span class="scrubber__bar" aria-hidden="true"></span></button></li>
+                <li><button type="button" data-step="undo" aria-pressed="false"><span class="scrubber__n">4</span>Undo window<span class="scrubber__bar" aria-hidden="true"></span></button></li>
+                <li><button type="button" data-step="receipt" aria-pressed="false"><span class="scrubber__n">5</span>Receipt<span class="scrubber__bar" aria-hidden="true"></span></button></li>
+              </ol>
+              <button class="scrubber__toggle" type="button" data-toggle aria-label="Pause frame cycling">
+                <svg viewBox="0 0 16 16" aria-hidden="true" class="icon-pause"><rect x="4" y="3" width="2.5" height="10" rx="0.5" /><rect x="9.5" y="3" width="2.5" height="10" rx="0.5" /></svg>
+                <svg viewBox="0 0 16 16" aria-hidden="true" class="icon-play"><path d="M5 3.2v9.6a.5.5 0 0 0 .76.43l7.6-4.8a.5.5 0 0 0 0-.86l-7.6-4.8A.5.5 0 0 0 5 3.2z" /></svg>
+              </button>
+            </div>
+            <figcaption class="stage__caption" id="stage-caption" data-caption aria-live="polite">
+              The message, the live price, your position, the odds and the sender's record, in one frame.
+            </figcaption>
+            </div>
+          </figure>
+        </div>
+      </section>
+
+      <!-- 2. The problem -->
+      <section class="section" id="problem" aria-labelledby="problem-title">
+        <div class="container">
+          <div class="section__head">
+            <p class="eyebrow">The problem</p>
+            <h2 class="section__title" id="problem-title">The call comes in one app. The trade happens in three others.</h2>
+            <p class="section__lede">
+              A message says ETH is breaking out. To act on it you unlock your phone, read the thread,
+              check the price on the exchange, look up the odds, place the order, then go back and tell
+              the group. By then the moment has usually passed.
+            </p>
+          </div>
+
+          <div class="timeline" role="group" aria-label="Time to act on one Telegram message">
+            <div class="timeline__row">
+              <div class="timeline__label">
+                <span class="timeline__total">~90<span class="timeline__unit">s</span></span>
+                <span class="timeline__who">On your phone</span>
+              </div>
+              <ol class="timeline__track">
+                <li class="seg" style="--w: 15"><span class="seg__bar"></span><span class="seg__name">Telegram <span class="seg__dur mono">15s</span></span><span class="seg__desc">Unlock, open the app, read the thread</span></li>
+                <li class="seg" style="--w: 30"><span class="seg__bar"></span><span class="seg__name">Exchange <span class="seg__dur mono">30s</span></span><span class="seg__desc">Find the market, check the price and your position</span></li>
+                <li class="seg" style="--w: 15"><span class="seg__bar"></span><span class="seg__name">Polymarket <span class="seg__dur mono">15s</span></span><span class="seg__desc">Look up the odds</span></li>
+                <li class="seg" style="--w: 12"><span class="seg__bar"></span><span class="seg__name">Order <span class="seg__dur mono">12s</span></span><span class="seg__desc">Size it, place it</span></li>
+                <li class="seg" style="--w: 18"><span class="seg__bar"></span><span class="seg__name">Reply <span class="seg__dur mono">18s</span></span><span class="seg__desc">Back to Telegram, type it out</span></li>
+              </ol>
+            </div>
+
+            <div class="timeline__row timeline__row--glint">
+              <div class="timeline__label">
+                <span class="timeline__total">~8<span class="timeline__unit">s</span></span>
+                <span class="timeline__who">With Glint</span>
+              </div>
+              <ol class="timeline__track">
+                <li class="seg seg--glint" style="--w: 8"><span class="seg__bar"></span><span class="seg__name">Glint <span class="seg__dur mono">8s</span></span></li>
+                <li class="seg seg--rest" style="--w: 82" aria-hidden="true"></li>
+              </ol>
+              <ol class="timeline__glint-steps">
+                <li><span class="mono">0&ndash;2s</span>Read it in your line of sight</li>
+                <li><span class="mono">2&ndash;4s</span>Swipe to a draft, or say three words</li>
+                <li><span class="mono">4&ndash;5s</span>Tap. The safety check runs</li>
+                <li><span class="mono">5&ndash;8s</span>Undo window, then the order and reply go out</li>
+              </ol>
+            </div>
+            <p class="timeline__note">Rough estimates for one message, same scale.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. How it works -->
+      <section class="section" id="how" aria-labelledby="how-title">
+        <div class="container">
+          <div class="section__head">
+            <p class="eyebrow">How it works</p>
+            <h2 class="section__title" id="how-title">Three moves. Your head stays up.</h2>
+          </div>
+
+          <ol class="steps">
+            <li class="step">
+              <div class="g2 g2--step" data-g2 data-frame="glance" role="img"></div>
+              <div class="step__body">
+                <p class="step__n mono">01</p>
+                <h3 class="step__title">Glance</h3>
+                <p>
+                  Glint watches the Telegram groups you pick. When a message mentions a market, it fetches
+                  the live price, your open position and the closest Polymarket question, then fits all of
+                  it on one frame.
+                </p>
+                <p class="step__input"><span class="kbd">Nothing to do</span> It appears when the message lands.</p>
+              </div>
+            </li>
+            <li class="step">
+              <div class="g2 g2--step" data-g2 data-frame="drafts" role="img"></div>
+              <div class="step__body">
+                <p class="step__n mono">02</p>
+                <h3 class="step__title">Choose</h3>
+                <p>
+                  Tap for three ready-made actions: open a position, take profit on the one you have, or
+                  just reply. Swipe to move between them. Or hold and say what you want, like
+                  &ldquo;Long ETH 250&rdquo;.
+                </p>
+                <p class="step__input"><span class="kbd">Swipe</span> or <span class="kbd">Hold + speak</span></p>
+              </div>
+            </li>
+            <li class="step">
+              <div class="g2 g2--step" data-g2 data-frame="gate" role="img"></div>
+              <div class="step__body">
+                <p class="step__n mono">03</p>
+                <h3 class="step__title">Confirm</h3>
+                <p>
+                  Glint shows exactly what will happen, with the stop-loss and take-profit it will attach,
+                  and the result of its safety check. One tap sends the order and the reply. You get three
+                  seconds to change your mind.
+                </p>
+                <p class="step__input"><span class="kbd">Tap</span> to send, <span class="kbd">Double-tap</span> to undo</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- 4. Features -->
+      <section class="section" id="features" aria-labelledby="features-title">
+        <div class="container">
+          <div class="section__head">
+            <p class="eyebrow">Features</p>
+            <h2 class="section__title" id="features-title">Everything you would check on your phone, already checked.</h2>
+          </div>
+
+          <div class="bento">
+            <article class="bento__cell bento__cell--half">
+              <div class="g2 g2--strip" data-g2 data-frame="strip-track" role="img"></div>
+              <h3>Who is calling it</h3>
+              <p>
+                Every message carries the sender's record: how many of their last calls finished in the
+                green over 30 days. A new name says so.
+              </p>
+            </article>
+
+            <article class="bento__cell bento__cell--half">
+              <div class="g2 g2--strip" data-g2 data-frame="strip-guardian" role="img"></div>
+              <h3>Position guardian</h3>
+              <p>
+                Glint keeps an eye on your open positions. If one drifts close to liquidation or hits your
+                profit or loss line, it shows up on the glasses. Tap to close it.
+              </p>
+            </article>
+
+            <article class="bento__cell bento__cell--full bento__cell--gate">
+              <div class="gate__intro">
+                <h3>A safety check you can read</h3>
+                <p>
+                  Before anything is sent, a fixed set of rules runs on the server. No AI decides
+                  whether your order goes through. If one rule fails, nothing is sent, and the glasses
+                  tell you which one.
+                </p>
+              </div>
+              <ul class="checks">
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Testnet only</strong><span>Orders can only go to Hyperliquid testnet or a paper trade.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>$500 per order, at most</strong><span>Lower it in settings. You cannot raise it.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>3&times; leverage, at most</strong><span>Anything higher is refused.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Price close to market</strong><span>Within 1.5% of the live price, so a stale or misheard number is caught.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Slippage limit</strong><span>Expected slippage must stay under 0.35%.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>No double sends</strong><span>The same action on the same message can only run once.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Paired account</strong><span>Your glasses must be paired with your Telegram account.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>A sensible reply</strong><span>The message to the group is between 2 and 280 characters.</span></div></li>
+              </ul>
+            </article>
+
+            <article class="bento__cell bento__cell--third">
+              <div class="g2 g2--strip" data-g2 data-frame="strip-undo" role="img"></div>
+              <h3>Stop-loss, take-profit, undo</h3>
+              <p>
+                Every order goes out with a stop-loss and take-profit attached. After you tap, you have
+                three seconds to double-tap and cancel.
+              </p>
+            </article>
+
+            <article class="bento__cell bento__cell--third">
+              <div class="g2 g2--strip" data-g2 data-frame="strip-voice" role="img"></div>
+              <h3>Silent or spoken</h3>
+              <p>
+                In a meeting, use the R1 ring and never say a word. Walking, hold and speak three words:
+                &ldquo;Close half&rdquo;, &ldquo;Bet 100 yes&rdquo;.
+              </p>
+            </article>
+
+            <article class="bento__cell bento__cell--third">
+              <div class="g2 g2--strip" data-g2 data-frame="strip-digest" role="img"></div>
+              <h3>Quiet by default</h3>
+              <p>
+                Chatter stays off your face. Only messages you can act on, or that ask you to pay, reach
+                the display. The rest becomes a short digest.
+              </p>
+            </article>
+
+            <article class="bento__cell bento__cell--half">
+              <dl class="settings" aria-label="Example Mini App settings">
+                <div><dt>Pairing code</dt><dd class="mono">482-910</dd></div>
+                <div><dt>Max per order</dt><dd><span class="mono">$250</span><span class="settings__cap">of $500</span></dd></div>
+                <div><dt>Max leverage</dt><dd><span class="mono">2&times;</span><span class="settings__cap">of 3&times;</span></dd></div>
+                <div><dt>Warn near liquidation</dt><dd class="mono">10%</dd></div>
+              </dl>
+              <h3>Settings live in Telegram</h3>
+              <p>
+                A Telegram Mini App handles pairing with a six-digit code, your limits and the groups
+                Glint watches. No new account, no password.
+              </p>
+            </article>
+
+            <article class="bento__cell bento__cell--half">
+              <div class="g2 g2--strip" data-g2 data-frame="strip-ton" role="img"></div>
+              <h3>Pay the invoice</h3>
+              <p>
+                &ldquo;Can we settle the 180 USDT invoice?&rdquo; becomes a TON payment link with the
+                amount and note filled in. It opens in your own wallet, and you sign there.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Safety -->
+      <section class="section section--safety" id="safety" aria-labelledby="safety-title">
+        <div class="container safety">
+          <div class="safety__head">
+            <p class="eyebrow">Built for safety</p>
+            <h2 class="section__title" id="safety-title">One tap should never be able to hurt you.</h2>
+            <p class="section__lede">
+              A fast trigger needs firm limits. Glint is built so that the worst a mistaken tap can do
+              is small, reversible, and on a test network.
+            </p>
+          </div>
+          <ol class="safety__list">
+            <li>
+              <h3>Testnet only</h3>
+              <p>Glint trades on Hyperliquid testnet with test funds. Polymarket actions are recorded as paper trades. There is no mainnet switch.</p>
+            </li>
+            <li>
+              <h3>A key that cannot withdraw</h3>
+              <p>Orders are signed by a Hyperliquid agent key. It can place and cancel orders. It cannot move funds out of the account.</p>
+            </li>
+            <li>
+              <h3>Keys stay on the server</h3>
+              <p>The glasses and the phone app never hold a private key or a bot token. They only send what you chose.</p>
+            </li>
+            <li>
+              <h3>Limits only go down</h3>
+              <p>The $500 and 3&times; ceilings are fixed. In settings you can make them stricter, never looser. The server checks again either way.</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- 6. Integrations -->
+      <section class="section" id="integrations" aria-labelledby="integrations-title">
+        <div class="container">
+          <div class="section__head">
+            <p class="eyebrow">Integrations</p>
+            <h2 class="section__title" id="integrations-title">Works with what your group already uses.</h2>
+          </div>
+          <ul class="integrations">
+            <li>
+              <span class="integrations__name">Telegram</span>
+              <span class="integrations__what">Reads the groups you choose, posts threaded replies, and hosts the settings Mini App.</span>
+              <span class="tag">Bot API</span>
+            </li>
+            <li>
+              <span class="integrations__name">Hyperliquid</span>
+              <span class="integrations__what">Live prices, your positions, and orders with stop-loss and take-profit.</span>
+              <span class="tag tag--warn">Testnet</span>
+            </li>
+            <li>
+              <span class="integrations__name">Polymarket</span>
+              <span class="integrations__what">Live odds from the public order book. Bets are logged, not placed.</span>
+              <span class="tag">Paper trades</span>
+            </li>
+            <li>
+              <span class="integrations__name">TON and Gram</span>
+              <span class="integrations__what">Payment links for TON and USDT that open in your own wallet.</span>
+              <span class="tag">You sign</span>
+            </li>
+            <li>
+              <span class="integrations__name">Even Realities G2</span>
+              <span class="integrations__what">Even Hub SDK for display, ring, temple and microphone. Every line is measured to fit 576&nbsp;&times;&nbsp;288.</span>
+              <span class="tag">SDK 0.0.16</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 7. FAQ -->
+      <section class="section" id="faq" aria-labelledby="faq-title">
+        <div class="container faq">
+          <div class="faq__head">
+            <p class="eyebrow">FAQ</p>
+            <h2 class="section__title" id="faq-title">Questions</h2>
+          </div>
+          <div class="faq__list">
+            <details>
+              <summary>Does Glint trade real money?</summary>
+              <div class="faq__a">
+                <p>
+                  No. Orders go to Hyperliquid testnet, which uses test funds with no cash value.
+                  Polymarket actions are recorded as paper trades, and TON payments open in your own
+                  wallet for you to approve or ignore. Glint has no way to place a mainnet order.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Which glasses does it work with?</summary>
+              <div class="faq__a">
+                <p>
+                  Even Realities G2, optionally with the R1 ring. Glint runs as an Even Hub app inside
+                  the Even Realities phone app. Without glasses, you can try the full flow in the
+                  browser, where a 1:1 copy of the display and a ring simulator stand in.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>What do I need to set it up?</summary>
+              <div class="faq__a">
+                <p>For the hosted demo, open the app and follow the steps. To run your own:</p>
+                <ol>
+                  <li>A Telegram bot token, and the bot added to the groups you want watched.</li>
+                  <li>A Hyperliquid testnet account with an agent key approved for it.</li>
+                  <li>Node 20 or newer. Clone the repo, copy <code>.env.example</code> to <code>.env</code>, and run the server and web app.</li>
+                  <li>Pair your glasses with the six-digit code from the Telegram Mini App.</li>
+                </ol>
+              </div>
+            </details>
+            <details>
+              <summary>How does voice work?</summary>
+              <div class="faq__a">
+                <p>
+                  Hold the temple or ring and speak. Audio from the glasses microphone is transcribed on
+                  the server and turned into an action like &ldquo;long ETH, $250&rdquo;. It always goes
+                  through the same safety check and confirm step as a ring choice.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Is it open source?</summary>
+              <div class="faq__a">
+                <p>
+                  Yes, under the Apache 2.0 licence. The code is on
+                  <a href="https://github.com/mrnetwork0001/Glint" rel="noopener">GitHub</a>.
+                  It was built for the Even Realities, TVM Ventures and Daos Hub &ldquo;Heads Up&rdquo;
+                  hackathon.
+                </p>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. Final CTA -->
+      <section class="cta" aria-labelledby="cta-title">
+        <div class="container cta__inner">
+          <div class="g2 g2--strip g2--cta" data-g2 data-frame="strip-receipt" role="img"></div>
+          <h2 class="cta__title" id="cta-title">Try the whole flow in your browser.</h2>
+          <p class="cta__lede">
+            The app includes a full-size copy of the G2 display and a ring simulator, so you can run it
+            end to end without glasses.
+          </p>
+          <div class="hero__ctas">
+            <a class="btn btn--primary" href="/">Launch app</a>
+            <a class="btn btn--ghost" href="https://github.com/mrnetwork0001/Glint" rel="noopener">View on GitHub</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer__inner">
+        <div class="footer__brand">
+          <span class="wordmark wordmark--static">
+            <svg class="wordmark__mark" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="1" y="5" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <rect x="11" y="8" width="5" height="4" rx="0.5" class="wordmark__pixel" />
+            </svg>
+            <span>Glint</span>
+          </span>
+          <p>Built for the Even Realities &times; TVM Ventures &times; Daos Hub &ldquo;Heads Up&rdquo; hackathon.</p>
+        </div>
+        <ul class="footer__links">
+          <li><a href="/">Launch app</a></li>
+          <li><a href="https://github.com/mrnetwork0001/Glint" rel="noopener">GitHub</a></li>
+          <li><a href="https://github.com/mrnetwork0001/Glint/blob/main/LICENSE" rel="noopener">Apache 2.0 licence</a></li>
+        </ul>
+        <p class="footer__fine">
+          Hyperliquid testnet only. Polymarket actions are paper trades. Not financial advice.
+          Not affiliated with Telegram, Hyperliquid, Polymarket, TON or Even Realities.
+        </p>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/landing/landing.ts"></script>
+  </body>
+</html>

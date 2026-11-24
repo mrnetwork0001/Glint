@@ -1,0 +1,379 @@
+/**
+ * Glint landing page: renders G2 display frames (576 x 288, 16-level green)
+ * and cycles the hero through the real HUD flow. No dependencies.
+ *
+ * Frame text mirrors what src/hud/glint_hud.ts composes for the hdr / main /
+ * ftr text containers and the 120 x 36 `spk` sparkline image container.
+ */
+
+type Level = 1 | 2 | 3 | 4;
+type Line = string | { t: string; l: Level };
+
+interface FullFrame {
+  kind: 'full';
+  hdr: string;
+  main: Line[];
+  ftr: string;
+  caption: string;
+  duration: number;
+}
+
+interface StripFrame {
+  kind: 'strip';
+  lines: Line[];
+}
+
+type Frame = FullFrame | StripFrame;
+
+const UNDO_MS = 3000;
+
+/** ETH mark price history from the default ETH signal (src/domain/default_signals.ts). */
+const ETH_SPARK = [3310, 3342, 3335, 3380, 3405, 3398, 3429, 3452.4];
+
+function undoBar(remainingMs: number, width = 24): string {
+  const clamped = Math.max(0, Math.min(UNDO_MS, remainingMs));
+  const filled = Math.round((clamped / UNDO_MS) * width);
+  return `[${'#'.repeat(filled)}${'-'.repeat(width - filled)}] ${(clamped / 1000).toFixed(1)}s`;
+}
+
+function undoFrame(remainingMs: number): FullFrame {
+  const secs = Math.max(0, Math.ceil(remainingMs / 1000));
+  return {
+    kind: 'full',
+    hdr: `SENDING IN ${secs}s | 2x TAP TO UNDO`,
+    main: [
+      'LONG $250 ETH @ ~$3,452.40 + SL/TP',
+      { t: 'Reply to @MacroDesk queued', l: 3 },
+      { t: '', l: 4 },
+      undoBar(remainingMs),
+    ],
+    ftr: '[2x TAP] Undo        [TAP] Send now',
+    caption: 'Three seconds to change your mind. A double-tap cancels everything.',
+    duration: UNDO_MS + 600,
+  };
+}
+
+const FRAMES: Record<string, Frame> = {
+  glance: {
+    kind: 'full',
+    hdr: 'TG @MacroDesk | Daos Hub Macro Desk 1/4',
+    main: [
+      '"ETH breaking 3,450 on ETF inflow - adding 2x long"',
+      'HL ETH $3,452.40 +4.8%  |  POS +$312 2x LONG',
+      'POLY "ETH > $4k Dec 2026" 68c  +9c 1h',
+      { t: '@MacroDesk 7/10 green 30d', l: 3 },
+    ],
+    ftr: '[TAP] Drafts     [HOLD] Voice     [SWIPE] Next',
+    caption: "The message, the live price, your position, the odds and the sender's record, in one frame.",
+    duration: 4600,
+  },
+  drafts: {
+    kind: 'full',
+    hdr: 'ACT ON @MacroDesk | R1 SILENT DRAFTS',
+    main: [
+      '> 1. HL TESTNET: LONG $250 ETH @ $3,452.40 + Reply',
+      { t: '  2. HL TESTNET: Close 50% ETH (+$156) + Reply', l: 2 },
+      { t: '  3. TG REPLY: "Watching ETH @ $3,452 key level"', l: 2 },
+      { t: 'REPLY: "In ETH long @ $3,452"', l: 3 },
+    ],
+    ftr: '[SWIPE] Cycle     [TAP] Check     [2x TAP] Back',
+    caption: 'Three ready-made actions. Swipe the ring to pick one, or hold and say it.',
+    duration: 3800,
+  },
+  gate: {
+    kind: 'full',
+    hdr: 'CONFIRM | TESTNET SAFETY GATE',
+    main: [
+      '1. HL TESTNET: BUY $250 ETH @ ~$3,452.40 (2.0x)',
+      { t: '   SL $3,383.40   TP $3,590.50   attached', l: 3 },
+      '2. TG: reply @MacroDesk "In ETH long @ $3,452"',
+      { t: '3. 8/8 CHECKS PASS | $250<=$500 | 2.0x<=3.0x', l: 3 },
+    ],
+    ftr: '[TAP] Execute both         [2x TAP] Cancel',
+    caption: 'Exactly what will be sent, with stop-loss, take-profit and the result of every check.',
+    duration: 4200,
+  },
+  undo: undoFrame(UNDO_MS),
+  receipt: {
+    kind: 'full',
+    hdr: '● FILLED | 0xhl7e57a1c3',
+    main: [
+      '1. HL TESTNET: LONG $250 ETH filled @ $3,452.10',
+      { t: '   SL $3,383.40 / TP $3,590.50 resting', l: 3 },
+      '2. TG SENT -> Daos Hub Macro Desk',
+      { t: '   "In ETH long @ $3,452 [tx:0xhl7e57a1c3]"', l: 3 },
+    ],
+    ftr: '[TAP] Back to feed',
+    caption: 'Order placed on testnet and a threaded reply posted, with the order id as proof.',
+    duration: 4600,
+  },
+
+  'strip-track': {
+    kind: 'strip',
+    lines: [{ t: 'TG @MacroDesk | Daos Hub Macro Desk', l: 2 }, '@MacroDesk 7/10 green 30d'],
+  },
+  'strip-guardian': {
+    kind: 'strip',
+    lines: [{ t: 'GUARDIAN | LIQ $3,120', l: 2 }, 'ETH LONG 4.2% to liq - TAP CLOSE'],
+  },
+  'strip-undo': {
+    kind: 'strip',
+    lines: [{ t: 'SENDING IN 2s | 2x TAP TO UNDO', l: 2 }, undoBar(1800, 16)],
+  },
+  'strip-voice': {
+    kind: 'strip',
+    lines: [{ t: 'G2 MIC LIVE | 3 WORDS', l: 2 }, '"Long ETH 250"'],
+  },
+  'strip-digest': {
+    kind: 'strip',
+    lines: [{ t: 'DIGEST | 3 CHATS', l: 2 }, 'Daos Hub: 12 msgs | ETH x4'],
+  },
+  'strip-ton': {
+    kind: 'strip',
+    lines: [{ t: 'TG @TVMPartner | TVM Ventures', l: 2 }, 'Pay 180 USDT to UQBx...k3Tz'],
+  },
+  'strip-receipt': {
+    kind: 'strip',
+    lines: [{ t: '● FILLED | 0xhl7e57a1c3', l: 3 }, 'TG SENT -> Daos Hub Macro Desk'],
+  },
+};
+
+const HERO_SEQUENCE = ['glance', 'drafts', 'gate', 'undo', 'receipt'] as const;
+type HeroStep = (typeof HERO_SEQUENCE)[number];
+
+/* ------------------------------------------------------------------------ */
+/* Rendering                                                                */
+/* ------------------------------------------------------------------------ */
+
+function lineText(line: Line): string {
+  return typeof line === 'string' ? line : line.t;
+}
+
+function lineLevel(line: Line, fallback: Level): Level {
+  return typeof line === 'string' ? fallback : line.l;
+}
+
+function el(tag: string, className: string, text?: string): HTMLElement {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/**
+ * Paints a 120 x 36 sparkline into a canvas, pixel for pixel, the same way the
+ * HUD fills the `spk` image container: 16-level luminance, dotted reference
+ * ticks top and bottom, a soft dithered fill under the curve, and a dot at the
+ * latest tick.
+ */
+function paintSparkline(canvas: HTMLCanvasElement, points: number[]): void {
+  const w = 120;
+  const h = 36;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const buf = new Uint8ClampedArray(w * h);
+
+  for (let x = 0; x < w; x += 4) {
+    buf[x] = 64;
+    buf[(h - 1) * w + x] = 64;
+  }
+
+  const min = Math.min(...points);
+  const span = Math.max(...points) - min || 1;
+  const yFor = (v: number) =>
+    Math.max(2, Math.min(h - 3, h - 4 - Math.round(((v - min) / span) * (h - 8))));
+
+  let prevY = yFor(points[0]);
+  for (let i = 0; i < w; i++) {
+    const t = (i / (w - 1)) * (points.length - 1);
+    const idx = Math.floor(t);
+    const v0 = points[idx];
+    const v1 = points[Math.min(points.length - 1, idx + 1)];
+    const y = yFor(v0 + (v1 - v0) * (t - idx));
+    for (let py = Math.min(prevY, y); py <= Math.max(prevY, y); py++) {
+      buf[py * w + i] = 255;
+      if (py + 1 < h) buf[(py + 1) * w + i] = Math.max(buf[(py + 1) * w + i], 140);
+    }
+    for (let fy = y + 2; fy < h - 1; fy += 2) {
+      if ((fy + i) % 2 === 0) buf[fy * w + i] = Math.max(buf[fy * w + i], 40);
+    }
+    prevY = y;
+  }
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -2; dx <= 0; dx++) {
+      const py = prevY + dy;
+      if (py >= 0 && py < h) buf[py * w + (w - 1 + dx)] = 255;
+    }
+  }
+
+  // Map luminance to phosphor green (#4df08f at full level).
+  const img = ctx.createImageData(w, h);
+  for (let p = 0; p < buf.length; p++) {
+    const lum = Math.round(buf[p] / 17) / 15; // quantise to 16 levels
+    img.data[p * 4] = 77 * lum;
+    img.data[p * 4 + 1] = 240 * lum;
+    img.data[p * 4 + 2] = 143 * lum;
+    img.data[p * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function describe(frame: Frame): string {
+  const parts =
+    frame.kind === 'full'
+      ? [frame.hdr, ...frame.main.map(lineText), frame.ftr]
+      : frame.lines.map(lineText);
+  return `Glasses display: ${parts.filter((p) => p.trim()).join('. ')}`;
+}
+
+function renderFrame(host: HTMLElement, frame: Frame): void {
+  host.setAttribute('aria-label', describe(frame));
+
+  if (frame.kind === 'strip') {
+    const screen = el('div', 'g2__screen');
+    for (const line of frame.lines) {
+      screen.append(el('div', `g2__line l${lineLevel(line, 4)}`, lineText(line)));
+    }
+    host.replaceChildren(screen);
+    return;
+  }
+
+  let screen = host.querySelector<HTMLElement>(':scope > .g2__screen');
+  if (!screen) {
+    screen = el('div', 'g2__screen');
+    const spk = document.createElement('canvas');
+    spk.className = 'g2__spk';
+    spk.setAttribute('aria-hidden', 'true');
+    paintSparkline(spk, ETH_SPARK);
+    screen.append(el('div', 'g2__hdr l3'), spk, el('div', 'g2__main'), el('div', 'g2__ftr l2'));
+    host.replaceChildren(screen);
+  }
+
+  screen.querySelector('.g2__hdr')!.textContent = frame.hdr;
+  screen.querySelector('.g2__ftr')!.textContent = frame.ftr;
+  const main = screen.querySelector<HTMLElement>('.g2__main')!;
+  main.replaceChildren(
+    ...frame.main.map((line) => el('div', `g2__line l${lineLevel(line, 4)}`, lineText(line) || ' '))
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* Hero cycling                                                             */
+/* ------------------------------------------------------------------------ */
+
+function initHero(): void {
+  const host = document.querySelector<HTMLElement>('.g2--hero');
+  const scrubber = document.querySelector<HTMLElement>('[data-scrubber]');
+  const toggle = document.querySelector<HTMLButtonElement>('[data-toggle]');
+  const caption = document.querySelector<HTMLElement>('[data-caption]');
+  if (!host || !scrubber || !toggle || !caption) return;
+
+  const buttons = Array.from(scrubber.querySelectorAll<HTMLButtonElement>('button[data-step]'));
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  let index = 0;
+  let elapsed = 0;
+  let last = 0;
+  let raf = 0;
+  let playing = !reduceMotion.matches;
+  let inView = true;
+
+  const step = (): HeroStep => HERO_SEQUENCE[index];
+  const frameFor = (s: HeroStep, ms: number): FullFrame =>
+    s === 'undo' ? undoFrame(UNDO_MS - ms) : (FRAMES[s] as FullFrame);
+
+  function setProgress(ratio: number): void {
+    buttons.forEach((b, i) => {
+      const bar = b.querySelector<HTMLElement>('.scrubber__bar');
+      if (!bar) return;
+      const value = i < index ? 1 : i === index ? ratio : 0;
+      bar.style.transform = `scaleX(${value})`;
+    });
+  }
+
+  function show(i: number): void {
+    index = (i + HERO_SEQUENCE.length) % HERO_SEQUENCE.length;
+    elapsed = 0;
+    const s = step();
+    const frame = frameFor(s, 0);
+    host!.dataset.frame = s;
+    renderFrame(host!, frame);
+    caption!.textContent = frame.caption;
+    buttons.forEach((b, bi) => b.setAttribute('aria-pressed', String(bi === index)));
+    setProgress(playing ? 0 : 1);
+  }
+
+  function tick(now: number): void {
+    const dt = last ? now - last : 0;
+    last = now;
+    elapsed += dt;
+    const frame = frameFor(step(), Math.min(elapsed, UNDO_MS));
+    if (step() === 'undo') renderFrame(host!, frame);
+    setProgress(Math.min(1, elapsed / frame.duration));
+    if (elapsed >= frame.duration) show(index + 1);
+    raf = requestAnimationFrame(tick);
+  }
+
+  function sync(): void {
+    cancelAnimationFrame(raf);
+    last = 0;
+    const running = playing && inView && !document.hidden;
+    if (running) raf = requestAnimationFrame(tick);
+    toggle!.setAttribute('aria-label', playing ? 'Pause frame cycling' : 'Play frame cycling');
+    toggle!.dataset.state = playing ? 'playing' : 'paused';
+  }
+
+  buttons.forEach((b, i) =>
+    b.addEventListener('click', () => {
+      show(i);
+      if (!playing) setProgress(1);
+    })
+  );
+
+  toggle.addEventListener('click', () => {
+    playing = !playing;
+    if (playing) setProgress(Math.min(1, elapsed / frameFor(step(), 0).duration));
+    sync();
+  });
+
+  document.addEventListener('visibilitychange', sync);
+  reduceMotion.addEventListener('change', () => {
+    playing = !reduceMotion.matches;
+    sync();
+  });
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      sync();
+    }).observe(host);
+  }
+
+  show(0);
+  sync();
+}
+
+/* ------------------------------------------------------------------------ */
+/* Static renders + nav                                                     */
+/* ------------------------------------------------------------------------ */
+
+function initStaticRenders(): void {
+  document.querySelectorAll<HTMLElement>('[data-g2]:not(.g2--hero)').forEach((host) => {
+    const frame = FRAMES[host.dataset.frame ?? ''];
+    if (frame) renderFrame(host, frame);
+  });
+}
+
+function initNav(): void {
+  const nav = document.querySelector<HTMLElement>('[data-nav]');
+  if (!nav) return;
+  const update = () => nav.toggleAttribute('data-scrolled', window.scrollY > 8);
+  update();
+  window.addEventListener('scroll', update, { passive: true });
+}
+
+initStaticRenders();
+initHero();
+initNav();
