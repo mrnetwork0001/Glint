@@ -1,124 +1,786 @@
+/**
+ * Backend integration tests: real Express app + real domain modules, with every external
+ * network call mocked (Hyperliquid venue port, HL info endpoint, Polymarket, Groq, Telegram).
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { app } from '../server/index.ts';
-import type {
-  DualExecutionReceipt,
-  HydratedSignal,
-  PairingSession,
-} from '../src/types/glint.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createGlintServer, findTonAddressInText, type GlintServer, type HlPort, type TelegramPort } from '../server/app.ts';
+import { createMarketData } from '../server/market_data.ts';
+import { createSettingsStore } from '../server/settings_store.ts';
+import { createTrackRecordStore } from '../server/track_record_store.ts';
+import { TelegramBot, type BotStatus, type IncomingTelegramMessage, type SendResult } from '../server/telegram/bot.ts';
+import { buildDataCheckString, computeInitDataHash } from '../server/telegram/init_data.ts';
+import { PairingManager } from '../server/telegram/pairing.ts';
+import type { HlCloseResult, HlOrderResult, PlaceOrderParams } from '../server/venues/hyperliquid.ts';
+import type { PolymarketResult } from '../server/venues/polymarket.ts';
+import { transcribePcm } from '../server/voice/stt.ts';
+import { resolveCeilings } from '../src/miniapp/settings.ts';
+import { encodeFriendlyAddress } from '../src/domain/ton_links.ts';
+import type { ExecutionReceipt, HydratedSignal } from '../src/types/glint.ts';
 
-describe('Glint Backend Proxy API — Telegram, Hyperliquid Testnet & Safety Gate Endpoints', () => {
-  let server: Server;
-  let baseUrl = '';
+const BOT_TOKEN = '123456:TEST_TOKEN_abcdefghijklmnopqrstuvwxyz';
+const ACCOUNT = '0x1111111111111111111111111111111111111111';
+const AGENT_KEY = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
+const TON_ADDR = encodeFriendlyAddress(0, 'ab'.repeat(32), { bounceable: false });
+const ETH_MARK = 1684.6;
 
-  beforeAll(async () => {
-    await new Promise<void>((resolve) => {
-      server = app.listen(0, '127.0.0.1', () => {
-        const addr = server.address();
-        if (addr && typeof addr === 'object') {
-          baseUrl = `http://127.0.0.1:${addr.port}`;
+/* ------------------------------ mocks ------------------------------------ */
+
+interface MockState {
+  ethMark: number;
+  positions: Array<{ coin: string; szi: string; entryPx: string; positionValue: string; unrealizedPnl: string; liquidationPx: string | null }>;
+}
+
+function hlInfoFetch(state: MockState) {
+  return vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { type: string; req?: { coin: string } };
+    const json = (x: unknown) => new Response(JSON.stringify(x), { status: 200, headers: { 'content-type': 'application/json' } });
+    switch (body.type) {
+      case 'metaAndAssetCtxs':
+        return json([
+          { universe: [{ name: 'SOL' }, { name: 'BTC' }, { name: 'ETH' }, { name: 'TON', isDelisted: true }] },
+          [
+            { markPx: '69.0', midPx: '69.0', prevDayPx: '72.0', funding: '0.0000125' },
+            { markPx: '59500', midPx: '59500', prevDayPx: '61000', funding: '0.0000125' },
+            { markPx: String(state.ethMark), midPx: String(state.ethMark), prevDayPx: '1740', funding: '0.0000125' },
+            { markPx: '1.8', midPx: null, prevDayPx: '1.8', funding: '0' },
+          ],
+        ]);
+      case 'candleSnapshot':
+        return json([1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ c: String(state.ethMark - 8 + i) })));
+      case 'clearinghouseState':
+        return json({
+          marginSummary: { accountValue: '1000' },
+          assetPositions: state.positions.map((p) => ({ position: { ...p, leverage: { type: 'isolated', value: 2 } } })),
+        });
+      case 'allMids':
+        return json({ ETH: String(state.ethMark), SOL: '69', BTC: '59500' });
+      default:
+        return new Response('null', { status: 500 });
+    }
+  });
+}
+
+function fakeHl(state: MockState, configured = true) {
+  const placed: PlaceOrderParams[] = [];
+  const closed: Array<{ coin: string; fraction?: number; slippageBps?: number }> = [];
+  let nextOrder: (p: PlaceOrderParams) => HlOrderResult = (p) => ({
+    ok: true,
+    status: 'filled',
+    coin: p.coin,
+    isBuy: p.isBuy,
+    oid: 12345,
+    oids: [12345, 12346, 12347],
+    avgPx: state.ethMark,
+    totalSz: 0.1484,
+    requestedSz: '0.1484',
+    limitPx: '1688.8',
+    markPx: state.ethMark,
+    takeProfitPx: '1735.1',
+    stopLossPx: '1659.3',
+    leverage: { type: 'isolated', value: 2, applied: true },
+    legs: [],
+    warnings: [],
+    txHash: `0x${'ab'.repeat(32)}`,
+    explorerUrl: `https://app.hyperliquid-testnet.xyz/explorer/tx/0x${'ab'.repeat(32)}`,
+    accountExplorerUrl: `https://app.hyperliquid-testnet.xyz/explorer/address/${ACCOUNT}`,
+  });
+  const port: HlPort = {
+    isConfigured: () => configured,
+    getMarkPrice: vi.fn(async (coin: string) =>
+      coin === 'ETH' ? { coin, markPx: state.ethMark, midPx: state.ethMark, oraclePx: state.ethMark } : coin === 'SOL' ? { coin, markPx: 69, midPx: 69, oraclePx: 69 } : { ok: false as const, error: 'HL_UNKNOWN_COIN' as const },
+    ),
+    getPosition: vi.fn(async () => ({ ok: false as const, error: 'HL_NOT_CONFIGURED' as const })),
+    placeOrder: vi.fn(async (p: PlaceOrderParams) => {
+      placed.push(p);
+      return nextOrder(p);
+    }),
+    closePosition: vi.fn(async (coin: string, fraction?: number, opts?: { slippageBps?: number }): Promise<HlCloseResult> => {
+      closed.push({ coin, fraction, slippageBps: opts?.slippageBps });
+      return { ok: true, status: 'filled', coin, isBuy: false, oid: 999, oids: [999], avgPx: state.ethMark, totalSz: 0.5, legs: [], warnings: [], fraction: fraction ?? 1, cancelledTriggerOids: [], explorerUrl: `https://app.hyperliquid-testnet.xyz/explorer/address/${ACCOUNT}` };
+    }),
+  };
+  return { port, placed, closed, setNextOrder: (f: typeof nextOrder) => (nextOrder = f) };
+}
+
+function fakeTelegram() {
+  const followed = new Set<string>();
+  const sent: Array<{ chatId: string | number; text: string; replyTo?: number }> = [];
+  let failNext: string | null = null;
+  const status: BotStatus = {
+    state: 'polling',
+    running: true,
+    bot: { id: 1, username: 'GlintTestBot', firstName: 'Glint', canReadAllGroupMessages: true },
+    offset: 1,
+    lastPollOkAt: Date.now(),
+    lastError: null,
+    consecutiveErrors: 0,
+    updatesProcessed: 0,
+    messagesEmitted: 0,
+    followedChatIds: [],
+  };
+  let onFollowChange: ((ids: string[]) => void) | null = null;
+  const port: TelegramPort = {
+    start: vi.fn(),
+    stop: vi.fn(async () => undefined),
+    getStatus: () => ({ ...status, followedChatIds: [...followed] }),
+    sendReply: vi.fn(async (chatId: string | number, text: string, replyTo?: number): Promise<SendResult> => {
+      sent.push({ chatId, text, replyTo });
+      if (failNext) {
+        const e = failNext;
+        failNext = null;
+        return { ok: false, error: e, errorCode: 400 };
+      }
+      return { ok: true, messageId: 7000 + sent.length, chatId: String(chatId), date: 1 };
+    }),
+    isFollowing: (id) => followed.has(String(id)),
+    follow: (id) => {
+      followed.add(String(id));
+      onFollowChange?.([...followed]);
+    },
+    unfollow: (id) => {
+      followed.delete(String(id));
+      onFollowChange?.([...followed]);
+    },
+    getFollowedChatIds: () => [...followed],
+  };
+  return { port, sent, followed, failNext: (e: string) => (failNext = e), setOnFollowChange: (f: (ids: string[]) => void) => (onFollowChange = f) };
+}
+
+function polyOk(): PolymarketResult {
+  return {
+    ok: true,
+    odds: {
+      conditionId: '0xcond',
+      question: 'Will Ethereum dip to $1,500 by December 31, 2026?',
+      slug: 'what-price-will-ethereum-hit-before-2027',
+      marketSlug: 'eth-1500',
+      eventTitle: 'ETH price',
+      yesTokenId: '1',
+      yesPriceCents: 56.1,
+      delta1hCents: null,
+      bestBidCents: 56,
+      bestAskCents: 56.1,
+      volumeUsd: 3_899_657,
+      volume24hUsd: 1000,
+      liquidityUsd: 1000,
+      endDate: null,
+      priceSource: 'clob_midpoint',
+      url: 'https://polymarket.com/event/what-price-will-ethereum-hit-before-2027',
+      marketUrl: 'https://polymarket.com/event/what-price-will-ethereum-hit-before-2027/eth-1500',
+      fetchedAt: new Date().toISOString(),
+      liveSource: true,
+      cached: false,
+    },
+  };
+}
+
+interface Harness {
+  glint: GlintServer;
+  baseUrl: string;
+  close: () => Promise<void>;
+  hl: ReturnType<typeof fakeHl>;
+  tg: ReturnType<typeof fakeTelegram> | null;
+  state: MockState;
+  pairing: PairingManager;
+  infoFetch: ReturnType<typeof hlInfoFetch>;
+  sttFetch: ReturnType<typeof vi.fn>;
+}
+
+const tmpDirs: string[] = [];
+const harnesses: Harness[] = [];
+
+async function startHarness(opts: { env?: Record<string, string | undefined>; telegram?: boolean; hlConfigured?: boolean; positions?: MockState['positions'] } = {}): Promise<Harness> {
+  const env: Record<string, string | undefined> = {
+    HL_TESTNET_ACCOUNT_ADDRESS: ACCOUNT,
+    HL_TESTNET_AGENT_PRIVATE_KEY: AGENT_KEY,
+    ...(opts.telegram ? { TELEGRAM_BOT_TOKEN: BOT_TOKEN } : {}),
+    ...opts.env,
+  };
+  const state: MockState = { ethMark: ETH_MARK, positions: opts.positions ?? [] };
+  const infoFetch = hlInfoFetch(state);
+  const hl = fakeHl(state, opts.hlConfigured ?? true);
+  const tg = opts.telegram ? fakeTelegram() : null;
+  const pairing = new PairingManager({ randomInt: () => 482913, issueCooldownMs: 0 });
+  const ceilings = resolveCeilings({});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glint-test-'));
+  tmpDirs.push(dir);
+  const sttFetch = vi.fn(async () => new Response(JSON.stringify({ text: 'Long ETH 250' }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  const glint = createGlintServer({
+    env,
+    hl: hl.port,
+    marketData: createMarketData({ fetchImpl: infoFetch as never, ctxTtlMs: 0, stateTtlMs: 0, sparkTtlMs: 0 }),
+    polymarket: async (q) => (q === 'TON' ? { ok: false, error: 'NO_MARKET', message: 'no market', query: q } : polyOk()),
+    stt: (req) => transcribePcm({ ...req, fetchImpl: sttFetch as never }),
+    trackRecord: createTrackRecordStore({ filePath: path.join(dir, 'tr.json'), fetchImpl: vi.fn(async () => new Response('[]')) as never }),
+    pairing,
+    settings: createSettingsStore({ ceilings, persist: false }),
+    createTelegram: tg
+      ? (h) => {
+          tg.setOnFollowChange(h.onFollowChange);
+          return tg.port;
         }
-        resolve();
+      : undefined,
+    log: () => undefined,
+  });
+  await glint.ready;
+  const server: Server = await new Promise((resolve) => {
+    const s = glint.app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const addr = server.address();
+  const baseUrl = typeof addr === 'object' && addr ? `http://127.0.0.1:${addr.port}` : '';
+  const h: Harness = {
+    glint,
+    baseUrl,
+    hl,
+    tg,
+    state,
+    pairing,
+    infoFetch,
+    sttFetch,
+    close: async () => {
+      await glint.stop();
+      server.closeAllConnections?.();
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+  harnesses.push(h);
+  return h;
+}
+
+afterEach(async () => {
+  while (harnesses.length) await harnesses.pop()!.close();
+  while (tmpDirs.length) fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+});
+
+async function api<T = Record<string, unknown>>(h: Harness, method: string, p: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: T }> {
+  const res = await fetch(`${h.baseUrl}${p}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, data: (await res.json()) as T };
+}
+
+function tgMessage(over: Partial<IncomingTelegramMessage> = {}): IncomingTelegramMessage {
+  return {
+    chatId: '-1001',
+    chatTitle: 'Alpha Desk',
+    chatType: 'supergroup',
+    messageId: 42,
+    fromUsername: 'MacroDesk',
+    fromUserId: 77,
+    fromDisplayName: 'Macro Desk',
+    senderHandle: '@MacroDesk',
+    fromIsBot: false,
+    text: 'ETH breaking out, longing now',
+    date: Math.floor(Date.now() / 1000),
+    ...over,
+  };
+}
+
+function signInitData(user: { id: number; first_name: string; username?: string }, token = BOT_TOKEN): string {
+  const fields: Record<string, string> = { auth_date: String(Math.floor(Date.now() / 1000)), query_id: 'AAH', user: JSON.stringify(user) };
+  const hash = computeInitDataHash(buildDataCheckString(fields), token);
+  return new URLSearchParams({ ...fields, hash }).toString();
+}
+
+async function pairViaTelegram(h: Harness, userId = 77): Promise<void> {
+  const issued = h.pairing.issueCode({ userId, username: 'MacroDesk', displayName: 'Macro Desk', chatId: '-1001', chatTitle: 'Alpha Desk', chatType: 'supergroup' });
+  expect(issued.ok).toBe(true);
+  const code = issued.ok ? issued.issued.code : '';
+  const r = await api<{ ok: boolean }>(h, 'POST', '/api/pair', { code });
+  expect(r.status).toBe(200);
+}
+
+async function liveSignal(h: Harness, over: Partial<IncomingTelegramMessage> = {}): Promise<HydratedSignal> {
+  h.tg!.port.follow(over.chatId ?? '-1001');
+  expect(await h.glint.ingestTelegramMessage(tgMessage(over))).toBe('HUD');
+  return h.glint.getSignals()[0];
+}
+
+/* ------------------------------ tests ------------------------------------ */
+
+describe('health + demo mode', () => {
+  it('reports integrations truthfully and labels demo seeds (hydrated with live-API data)', async () => {
+    const h = await startHarness({ hlConfigured: false, env: { HL_TESTNET_AGENT_PRIVATE_KEY: '' } });
+    const { data } = await api<{
+      demoMode: boolean;
+      pairingMode: string;
+      integrations: Record<string, Record<string, unknown>>;
+      pairing: { paired: boolean };
+    }>(h, 'GET', '/api/health');
+    expect(data.demoMode).toBe(true);
+    expect(data.pairingMode).toBe('DEMO_BYPASS');
+    expect(data.integrations.telegram.configured).toBe(false);
+    expect(data.integrations.telegram.live).toBe(false);
+    expect(data.integrations.hyperliquid.tradingConfigured).toBe(false);
+    expect(data.integrations.hyperliquid.network).toBe('testnet');
+    expect(data.integrations.stt.configured).toBe(false);
+    expect(data.pairing.paired).toBe(false);
+
+    const sig = await api<{ signals: HydratedSignal[] }>(h, 'GET', '/api/signals');
+    expect(sig.data.signals).toHaveLength(4);
+    for (const s of sig.data.signals) {
+      expect(s.demo).toBe(true);
+      expect(s.source).toBe('DEMO_SEED');
+      expect(s.signal.chatId).toBe('demo');
+    }
+    const eth = sig.data.signals.find((s) => s.signal.detectedTicker === 'ETH')!;
+    expect(eth.hyperliquid.markPx).toBe(ETH_MARK);
+    expect(eth.hyperliquid.liveSource).toBe(true);
+    expect(eth.hyperliquid.change24hPct).toBeCloseTo(((ETH_MARK - 1740) / 1740) * 100, 1);
+    expect(eth.polymarket.liveSource).toBe(true);
+    expect(eth.polymarket.yesPriceCents).toBe(56.1);
+    expect(eth.polymarket.delta1hAvailable).toBe(false);
+    const ton = sig.data.signals.find((s) => s.signal.detectedTicker === 'TON')!;
+    expect(ton.hyperliquid.tradable).toBe(false);
+    expect(ton.polymarket.liveSource).toBe(false);
+    expect(ton.polymarket.status).toBe('NO_MARKET');
+    expect(ton.smartDrafts.some((d) => d.actionType === 'HL_ORDER_AND_TG_REPLY')).toBe(false);
+  });
+
+  it('demo pairing bypass is labelled demo, and unpaired execution is blocked by the gate', async () => {
+    const h = await startHarness();
+    const blocked = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: 'demo:901', draftId: 1 });
+    expect(blocked.status).toBe(400);
+    expect(blocked.data.error).toBe('PAIRING_SESSION_ACTIVE');
+    expect(h.hl.placed).toHaveLength(0);
+
+    const bad = await api(h, 'POST', '/api/pair', { code: 'abc' });
+    expect(bad.status).toBe(400);
+    const ok = await api<{ pairing: { demo: boolean; source: string; paired: boolean } }>(h, 'POST', '/api/pair', { code: '123456' });
+    expect(ok.data.pairing).toMatchObject({ demo: true, source: 'DEMO_BYPASS', paired: true });
+  });
+
+  it('a demo signal executes on HL testnet but never fakes a Telegram reply', async () => {
+    const h = await startHarness();
+    await api(h, 'POST', '/api/pair', { code: '123456' });
+    const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: 'demo:901', draftId: 1 });
+    expect(r.status).toBe(200);
+    expect(r.data.receipt.demoSignal).toBe(true);
+    expect(r.data.receipt.telegram.attempted).toBe(false);
+    expect(r.data.receipt.telegram.skippedReason).toBe('DEMO_SIGNAL');
+    expect(r.data.receipt.telegramDeliveredLive).toBe(false);
+  });
+});
+
+describe('pairing (real codes)', () => {
+  it('rejects unknown codes and binds the session to the Telegram user on a valid code', async () => {
+    const h = await startHarness({ telegram: true });
+    const health = await api<{ demoMode: boolean; pairingMode: string }>(h, 'GET', '/api/health');
+    expect(health.data.demoMode).toBe(false);
+    expect(health.data.pairingMode).toBe('TELEGRAM');
+
+    const wrong = await api<{ error: string }>(h, 'POST', '/api/pair', { code: '111-111' });
+    expect(wrong.status).toBe(400);
+    expect(wrong.data.error).toBe('PAIRING_UNKNOWN');
+
+    h.pairing.issueCode({ userId: 77, username: 'MacroDesk', displayName: 'Macro Desk', chatId: '-1001', chatTitle: 'Alpha Desk', chatType: 'supergroup' });
+    const ok = await api<{ pairing: Record<string, unknown> }>(h, 'POST', '/api/pair', { code: '482913' });
+    expect(ok.status).toBe(200);
+    expect(ok.data.pairing).toMatchObject({ paired: true, demo: false, source: 'TELEGRAM', telegramHandle: '@MacroDesk', telegramUserId: 77, code: '482-913' });
+    expect(String(ok.data.pairing.hlTestnetAgentAddress)).toMatch(/^0x[0-9a-fA-F]{40}$/);
+
+    const reuse = await api<{ error: string }>(h, 'POST', '/api/pair', { code: '482913' });
+    expect(reuse.data.error).toBe('PAIRING_USED');
+  });
+});
+
+describe('Telegram signal pipeline', () => {
+  it('hydrates followed HUD-worthy messages, digests noise, ignores unfollowed chats, pushes SSE', async () => {
+    const h = await startHarness({ telegram: true });
+    h.tg!.port.follow('-1001');
+
+    const controller = new AbortController();
+    const res = await fetch(`${h.baseUrl}/api/stream`, { signal: controller.signal });
+    const reader = res.body!.getReader();
+    const chunks: string[] = [];
+    const reading = (async () => {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          chunks.push(new TextDecoder().decode(value));
+        }
+      } catch {
+        /* aborted */
+      }
+    })();
+
+    expect(await h.glint.ingestTelegramMessage(tgMessage())).toBe('HUD');
+    expect(await h.glint.ingestTelegramMessage(tgMessage({ messageId: 43, text: 'gm everyone, coffee time' }))).toBe('DIGEST');
+    expect(await h.glint.ingestTelegramMessage(tgMessage({ chatId: '-999', messageId: 44 }))).toBe('IGNORED');
+
+    const s = h.glint.getSignals()[0];
+    expect(s.signalId).toBe('-1001:42');
+    expect(s.source).toBe('LIVE_TELEGRAM');
+    expect(s.demo).toBe(false);
+    expect(s.signal.detectedTicker).toBe('ETH');
+    expect(s.signal.detectedDirection).toBe('LONG');
+    expect(s.hyperliquid.markPx).toBe(ETH_MARK);
+    expect(s.trackRecord?.hudLabel).toContain('@MacroDesk');
+    expect(s.noise?.reasons).toContain('ticker:ETH');
+
+    const digest = await api<{ totalCount: number }>(h, 'GET', '/api/digest');
+    expect(digest.data.totalCount).toBe(1);
+
+    await new Promise((r) => setTimeout(r, 50));
+    controller.abort();
+    await reading;
+    const stream = chunks.join('');
+    expect(stream).toContain('event: hello');
+    expect(stream).toContain('event: signal');
+    expect(stream).toContain('"signalId":"-1001:42"');
+    expect(stream).toContain('event: digest');
+
+    // the direction call was recorded for the track record
+    await new Promise((r) => setTimeout(r, 20));
+    const tr = await api<{ summary: { pending: number } }>(h, 'GET', '/api/track-record/MacroDesk');
+    expect(tr.data.summary.pending).toBe(1);
+  });
+});
+
+describe('POST /api/execute (server-side trust)', () => {
+  it('ignores client prices, uses the server mark, places a real TP/SL order and threads the Telegram reply', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+
+    const r = await api<{ ok: boolean; receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', {
+      signalId: s.signalId,
+      draftId: 1,
+      // A malicious/buggy client cannot inject prices or sizes:
+      hydrated: { hyperliquid: { markPx: 1 } },
+      draft: { orderSpec: { limitPx: 1, markPx: 1, notionalUsd: 100_000, leverage: 50 } },
+    });
+    expect(r.status).toBe(200);
+    expect(h.hl.port.getMarkPrice).toHaveBeenCalledWith('ETH');
+    expect(h.hl.placed).toHaveLength(1);
+    expect(h.hl.placed[0]).toMatchObject({ coin: 'ETH', isBuy: true, notionalUsd: 250, leverage: 2, takeProfitPct: 3, stopLossPct: 1.5 });
+    expect(h.hl.placed[0].slippageBps).toBeLessThanOrEqual(35);
+
+    const rc = r.data.receipt;
+    expect(rc.oid).toBe('12345');
+    expect(rc.explorerUrl).toMatch(/^https:\/\/app\.hyperliquid-testnet\.xyz\/explorer\/tx\/0x/);
+    expect(rc.txHash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(rc.hlExecutedLiveTestnet).toBe(true);
+    expect(rc.status).toBe('FILLED');
+    expect(rc.serverMarkPx).toBe(ETH_MARK);
+    expect(rc.safety.markSource).toBe('SERVER_LIVE');
+    expect(rc.safety.hudSummaryLine).toMatch(/^RISK PASS: 9\/9 CHECKS/);
+    expect(rc.telegramDeliveredLive).toBe(true);
+    expect('orderHash' in rc).toBe(false);
+
+    const reply = h.tg!.sent.find((m) => m.chatId === '-1001')!;
+    expect(reply.replyTo).toBe(42);
+    expect(reply.text).toContain('oid 12345');
+    expect(reply.text).toContain('https://app.hyperliquid-testnet.xyz/explorer/tx/');
+
+    const dup = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(dup.status).toBe(400);
+    expect(dup.data.error).toBe('DUPLICATE_REPLAY_GUARD');
+    expect(h.hl.placed).toHaveLength(1);
+
+    const execs = await api<{ executions: ExecutionReceipt[] }>(h, 'GET', '/api/executions');
+    expect(execs.data.executions).toHaveLength(1);
+  });
+
+  it('returns an honest HL_NOT_CONFIGURED error with no receipt and no Telegram reply', async () => {
+    const h = await startHarness({ telegram: true, hlConfigured: false });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    const r = await api<{ ok: boolean; error: string; receipt?: unknown }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(r.status).toBe(503);
+    expect(r.data).toMatchObject({ ok: false, error: 'HL_NOT_CONFIGURED' });
+    expect(r.data.receipt).toBeUndefined();
+    expect(h.tg!.sent.filter((m) => m.chatId === '-1001')).toHaveLength(0);
+  });
+
+  it('refuses to execute when the server cannot fetch the mark itself', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    (h.hl.port.getMarkPrice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: 'HL_REQUEST_FAILED', detail: 'timeout' });
+    const r = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(r.status).toBe(502);
+    expect(r.data.error).toBe('HL_MARK_UNAVAILABLE');
+    expect(h.hl.placed).toHaveLength(0);
+  });
+
+  it('on an exchange rejection: no Telegram reply, the error is surfaced and a retry is allowed', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    h.hl.setNextOrder((p) => ({ ok: false, status: 'error', error: 'HL_ORDER_REJECTED', detail: 'Order could not immediately match', coin: p.coin, isBuy: p.isBuy, oids: [], legs: [], warnings: [] }));
+    const r = await api<{ error: string; message: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(r.status).toBe(422);
+    expect(r.data.error).toBe('HL_ORDER_REJECTED');
+    expect(r.data.message).toContain('could not immediately match');
+    expect(h.tg!.sent.filter((m) => m.chatId === '-1001')).toHaveLength(0);
+
+    h.hl.setNextOrder((p) => ({ ok: true, status: 'resting', coin: p.coin, isBuy: p.isBuy, oid: 5, oids: [5], legs: [], warnings: [], limitPx: '1688', requestedSz: '0.14' }));
+    const retry = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(retry.status).toBe(200);
+    expect(retry.data.receipt.status).toBe('RESTING');
+    expect(retry.data.receipt.fillPx).toBeNull();
+  });
+
+  it('flags PROTECTION_FAILED when the entry fills but TP/SL is rejected', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    h.hl.setNextOrder((p) => ({ ok: false, status: 'filled', error: 'HL_TPSL_REJECTED', detail: 'trigger rejected', coin: p.coin, isBuy: p.isBuy, oid: 9, oids: [9], avgPx: ETH_MARK, totalSz: 0.1, legs: [], warnings: [], takeProfitPx: '1', stopLossPx: '1' }));
+    const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(r.status).toBe(200);
+    expect(r.data.receipt.status).toBe('PROTECTION_FAILED');
+    expect(r.data.receipt.hlExecutedLiveTestnet).toBe(true);
+    expect(r.data.receipt.warnings.join(' ')).toContain('HL_TPSL_REJECTED');
+  });
+
+  it('compiles voice transcripts server-side and enforces Mini App limits that only tighten', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    const auth = { Authorization: `tma ${signInitData({ id: 77, first_name: 'Macro', username: 'MacroDesk' })}` };
+
+    const loose = await api<{ settings: { risk: { maxNotionalUsd: number; maxLeverage: number } }; adjusted: string[] }>(
+      h, 'POST', '/api/miniapp/settings', { settings: { risk: { maxNotionalUsd: 10_000, maxLeverage: 20, maxSlippageBps: 500 }, guardian: { enabled: true, liqDistancePct: 10, takeProfitUsd: 50, stopLossUsd: 25 }, noiseFilter: { enabled: true } } }, auth,
+    );
+    expect(loose.data.settings.risk.maxNotionalUsd).toBe(500);
+    expect(loose.data.settings.risk.maxLeverage).toBe(3);
+    expect(loose.data.adjusted).toContain('risk.maxNotionalUsd');
+
+    await api(h, 'POST', '/api/miniapp/settings', { settings: { risk: { maxNotionalUsd: 100, maxLeverage: 2, maxSlippageBps: 20 } } }, auth);
+    const big = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 'voice', voiceTranscript: 'Long ETH 300' });
+    expect(big.status).toBe(400);
+    expect(big.data.error).toBe('MAX_NOTIONAL_CAP');
+
+    const small = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 'voice', voiceTranscript: 'Short ETH 80' });
+    expect(small.status).toBe(200);
+    expect(small.data.receipt.draftSource).toBe('VOICE_STT');
+    expect(h.hl.placed.at(-1)).toMatchObject({ coin: 'ETH', isBuy: false, notionalUsd: 80, slippageBps: 20 });
+  });
+
+  it('paper-logs Polymarket drafts with real odds, labelled PAPER', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    const draft2 = s.smartDrafts.find((d) => d.id === 2)!;
+    expect(draft2.actionType).toBe('POLY_PAPER_AND_TG_REPLY');
+    const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 2 });
+    expect(r.status).toBe(200);
+    expect(r.data.receipt.status).toBe('PAPER_LOGGED');
+    expect(r.data.receipt.paper?.priceCents).toBe(56.1);
+    expect(r.data.receipt.paper?.note).toContain('PAPER ONLY');
+    expect(r.data.receipt.oid).toBeNull();
+    expect(r.data.receipt.hlExecutedLiveTestnet).toBe(false);
+    expect(h.hl.placed).toHaveLength(0);
+  });
+
+  it('builds a real ton:// link for invoices, or fails honestly without a recipient', async () => {
+    const noAddr = await startHarness({ telegram: true });
+    const s1 = await liveSignal(noAddr, { messageId: 50, text: 'Can you settle 180 USDT for the audit?' });
+    await pairViaTelegram(noAddr);
+    expect(s1.gramWallet.linkStatus).toBe('NO_RECIPIENT');
+    const fail = await api<{ error: string }>(noAddr, 'POST', '/api/execute', { signalId: s1.signalId, draftId: 3 });
+    expect(fail.status).toBe(409);
+    expect(fail.data.error).toBe('TON_RECIPIENT_MISSING');
+
+    const h = await startHarness({ telegram: true, env: { GLINT_TON_RECIPIENT_ADDRESS: TON_ADDR } });
+    const s = await liveSignal(h, { messageId: 51, text: 'Can you settle 180 USDT for the audit?' });
+    await pairViaTelegram(h);
+    expect(s.gramWallet.linkStatus).toBe('READY');
+    expect(s.gramWallet.tonUri).toMatch(/^ton:\/\/transfer\//);
+    const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3 });
+    expect(r.status).toBe(200);
+    expect(r.data.receipt.status).toBe('LINK_READY');
+    expect(r.data.receipt.ton?.tonUri).toMatch(/^ton:\/\/transfer\//);
+    expect(r.data.receipt.ton?.dmDelivered).toBe(true);
+    expect(h.tg!.sent.some((m) => m.chatId === 77 && m.text.includes('tonkeeper'))).toBe(true);
+  });
+
+  it('finds TON addresses inside message text', () => {
+    expect(findTonAddressInText(`pay me at ${TON_ADDR} thanks`)).toBe(TON_ADDR);
+    expect(findTonAddressInText('no address here')).toBeNull();
+  });
+});
+
+describe('voice transcription', () => {
+  function sinePcmBase64(seconds = 0.5): string {
+    const n = Math.floor(16_000 * seconds);
+    const buf = Buffer.alloc(n * 2);
+    for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin((i / 16_000) * 2 * Math.PI * 440) * 8000), i * 2);
+    return buf.toString('base64');
+  }
+
+  it('returns STT_NOT_CONFIGURED (503) without a key and never invents a transcript', async () => {
+    const h = await startHarness();
+    const r = await api<{ ok: boolean; error: string; transcript?: string }>(h, 'POST', '/api/voice/transcribe', { pcmBase64: sinePcmBase64() });
+    expect(r.status).toBe(503);
+    expect(r.data).toMatchObject({ ok: false, error: 'STT_NOT_CONFIGURED' });
+    expect(r.data.transcript).toBeUndefined();
+    expect(h.sttFetch).not.toHaveBeenCalled();
+  });
+
+  it('sends WAV audio to Groq Whisper and returns the real transcript', async () => {
+    const h = await startHarness({ env: { GROQ_API_KEY: 'gsk_test' } });
+    const r = await api<{ ok: boolean; transcript: string; engine: string; audioSeconds: number }>(h, 'POST', '/api/voice/transcribe', { pcmBase64: sinePcmBase64(), sampleRate: 16000 });
+    expect(r.status).toBe(200);
+    expect(r.data).toMatchObject({ ok: true, transcript: 'Long ETH 250', engine: 'groq-whisper-large-v3-turbo', audioSeconds: 0.5 });
+    expect(h.sttFetch).toHaveBeenCalledTimes(1);
+    const bad = await api(h, 'POST', '/api/voice/transcribe', { pcmBase64: sinePcmBase64(), sampleRate: 3 });
+    expect(bad.status).toBe(400);
+  });
+});
+
+describe('position guardian', () => {
+  it('alerts near liquidation and closes reduce-only through the gate on one tap', async () => {
+    const h = await startHarness({
+      telegram: true,
+      positions: [{ coin: 'ETH', szi: '0.5', entryPx: '1700', positionValue: String(0.5 * ETH_MARK), unrealizedPnl: '-7.7', liquidationPx: '1640' }],
+    });
+    const alerts = await h.glint.runGuardianOnce();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].kind).toBe('LIQ_NEAR');
+    const g = await api<{ alerts: Array<{ alertId: string; hudLine: string }> }>(h, 'GET', '/api/guardian');
+    const alertId = g.data.alerts[0].alertId;
+
+    const unpaired = await api<{ error: string }>(h, 'POST', '/api/guardian/close', { alertId });
+    expect(unpaired.status).toBe(400);
+    expect(unpaired.data.error).toBe('PAIRING_SESSION_ACTIVE');
+
+    await pairViaTelegram(h);
+    const r = await api<{ ok: boolean; oid: string }>(h, 'POST', '/api/guardian/close', { alertId });
+    expect(r.status).toBe(200);
+    expect(r.data.oid).toBe('999');
+    expect(h.hl.closed).toEqual([{ coin: 'ETH', fraction: 1, slippageBps: 25 }]);
+    const again = await api<{ error: string }>(h, 'POST', '/api/guardian/close', { alertId });
+    expect(again.data.error).toBe('ALERT_ALREADY_HANDLED');
+  });
+
+  it('builds a 50% close draft from the real position and calls closePosition', async () => {
+    const h = await startHarness({
+      telegram: true,
+      positions: [{ coin: 'ETH', szi: '0.2', entryPx: '1600', positionValue: String(0.2 * ETH_MARK), unrealizedPnl: '16.9', liquidationPx: null }],
+    });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    expect(s.hyperliquid.openPosition.side).toBe('LONG');
+    expect(s.smartDrafts[1].actionType).toBe('HL_CLOSE_AND_TG_REPLY');
+    const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 2 });
+    expect(r.status).toBe(200);
+    expect(r.data.receipt.sideLabel).toBe('CLOSE');
+    expect(h.hl.closed[0]).toMatchObject({ coin: 'ETH', fraction: 0.5 });
+  });
+});
+
+describe('Telegram Mini App API', () => {
+  it('requires valid initData', async () => {
+    const h = await startHarness({ telegram: true });
+    expect((await api(h, 'GET', '/api/miniapp/state')).status).toBe(401);
+    const forged = signInitData({ id: 1, first_name: 'X' }, '999:WRONG_TOKEN_abcdefghijklmnopqrstu');
+    expect((await api(h, 'GET', '/api/miniapp/state', undefined, { Authorization: `tma ${forged}` })).status).toBe(401);
+  });
+
+  it('pairs via a Mini App code verified by the glasses, lists chats and follows', async () => {
+    const h = await startHarness({ telegram: true, env: { GLINT_TELEGRAM_OWNER_IDS: '55' } });
+    const auth = { Authorization: `tma ${signInitData({ id: 55, first_name: 'Ife', username: 'wearer' })}` };
+    const stranger = { Authorization: `tma ${signInitData({ id: 66, first_name: 'Eve' })}` };
+    expect((await api(h, 'GET', '/api/miniapp/state', undefined, stranger)).status).toBe(403);
+
+    const st = await api<{ user: { id: number }; pairing: { status: string }; integrations: Record<string, unknown>; ceilings: unknown }>(h, 'GET', '/api/miniapp/state', undefined, auth);
+    expect(st.status).toBe(200);
+    expect(st.data.user.id).toBe(55);
+    expect(st.data.pairing.status).toBe('UNPAIRED');
+    expect(st.data.integrations).toEqual({ telegramBot: true, hyperliquidAgent: true, hyperliquidNetwork: 'testnet' });
+
+    const p = await api<{ pairing: { status: string; code: string } }>(h, 'POST', '/api/miniapp/pair', {}, auth);
+    expect(p.data.pairing.status).toBe('PENDING');
+    expect(p.data.pairing.code).toMatch(/^\d{3}-\d{3}$/);
+    const verify = await api<{ pairing: { telegramHandle: string; telegramUserId: number } }>(h, 'POST', '/api/pair', { code: p.data.pairing.code });
+    expect(verify.data.pairing).toMatchObject({ telegramHandle: '@wearer', telegramUserId: 55 });
+    const after = await api<{ pairing: { status: string } }>(h, 'GET', '/api/miniapp/state', undefined, auth);
+    expect(after.data.pairing.status).toBe('PAIRED');
+
+    // chats the bot has seen appear and can be followed
+    await h.glint.ingestTelegramMessage(tgMessage({ chatId: '-2002', chatTitle: 'Seen Group' }));
+    const unknown = await api(h, 'POST', '/api/miniapp/follow', { chatId: '-3003', follow: true }, auth);
+    expect(unknown.status).toBe(404);
+    const f = await api<{ chats: Array<{ chatId: string; followed: boolean; title: string }> }>(h, 'POST', '/api/miniapp/follow', { chatId: '-2002', follow: true }, auth);
+    expect(f.data.chats.find((c) => c.chatId === '-2002')).toMatchObject({ followed: true, title: 'Seen Group' });
+    expect(h.tg!.port.isFollowing('-2002')).toBe(true);
+
+    const ex = await api<{ executions: unknown[] }>(h, 'GET', '/api/miniapp/executions?limit=5', undefined, auth);
+    expect(ex.data.executions).toEqual([]);
+  });
+});
+
+describe('real TelegramBot wired into the server', () => {
+  it('a group message reaches the store and the threaded reply goes through the Bot API', async () => {
+    const calls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const tgFetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = url.split('/').pop()!;
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      calls.push({ method, body });
+      const result = method === 'sendMessage' ? { message_id: 555, chat: { id: Number(body.chat_id), type: 'supergroup' }, date: 1 } : true;
+      return new Response(JSON.stringify({ ok: true, result }), { status: 200 });
+    });
+    const state: MockState = { ethMark: ETH_MARK, positions: [] };
+    const hl = fakeHl(state);
+    const pairing = new PairingManager({ randomInt: () => 123456 });
+    let bot: TelegramBot | null = null;
+    const glint = createGlintServer({
+      env: { TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_DEFAULT_CHAT_ID: '-1001', HL_TESTNET_ACCOUNT_ADDRESS: ACCOUNT, HL_TESTNET_AGENT_PRIVATE_KEY: AGENT_KEY },
+      hl: hl.port,
+      marketData: createMarketData({ fetchImpl: hlInfoFetch(state) as never, ctxTtlMs: 0, stateTtlMs: 0 }),
+      polymarket: async () => polyOk(),
+      stt: (req) => transcribePcm(req),
+      trackRecord: null,
+      pairing,
+      settings: createSettingsStore({ ceilings: resolveCeilings({}), persist: false }),
+      createTelegram: (h) => {
+        const r = TelegramBot.fromEnv(
+          { pairing: h.pairing, onMessage: h.onMessage, onFollowChange: h.onFollowChange, requireFollow: false, fetchImpl: tgFetch as never },
+          { TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_DEFAULT_CHAT_ID: '-1001' },
+        );
+        if (!r.ok) return { error: r.error };
+        bot = r.bot;
+        return r.bot;
+      },
+      log: () => undefined,
+    });
+    const server: Server = await new Promise((resolve) => {
+      const s = glint.app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const addr = server.address();
+    const h = { baseUrl: typeof addr === 'object' && addr ? `http://127.0.0.1:${addr.port}` : '' } as Harness;
+    try {
+      await bot!.handleUpdate({
+        update_id: 1,
+        message: { message_id: 900, from: { id: 77, is_bot: false, first_name: 'Macro', username: 'MacroDesk' }, chat: { id: -1001, type: 'supergroup', title: 'Alpha Desk' }, date: Math.floor(Date.now() / 1000), text: 'Short SOL here, breakdown confirmed' },
       });
-    });
-  });
+      const sig = glint.getSignals()[0];
+      expect(sig).toMatchObject({ signalId: '-1001:900', source: 'LIVE_TELEGRAM' });
+      expect(sig.signal.detectedTicker).toBe('SOL');
+      expect(sig.signal.detectedDirection).toBe('SHORT');
 
-  afterAll(async () => {
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
-  });
-
-  it('serves health & initial hydrated Telegram signals via /api/health and /api/signals', async () => {
-    const healthRes = await fetch(`${baseUrl}/api/health`);
-    expect(healthRes.ok).toBe(true);
-    const health = (await healthRes.json()) as {
-      ok: boolean;
-      sdkVersion: string;
-      pretextVersion: string;
-      signalCount: number;
-    };
-    expect(health.ok).toBe(true);
-    expect(health.sdkVersion).toBe('0.0.16');
-    expect(health.pretextVersion).toBe('0.1.4');
-    expect(health.signalCount).toBeGreaterThanOrEqual(4);
-
-    const sigRes = await fetch(`${baseUrl}/api/signals`);
-    expect(sigRes.ok).toBe(true);
-    const sigData = (await sigRes.json()) as {
-      signals: HydratedSignal[];
-      pairing: PairingSession;
-    };
-    expect(sigData.signals.length).toBeGreaterThanOrEqual(4);
-    expect(sigData.pairing.paired).toBe(true);
-  });
-
-  it('pairs a 6-digit Telegram WebView session code via POST /api/pair', async () => {
-    const res = await fetch(`${baseUrl}/api/pair`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        code: '774-209',
-        telegramHandle: '@dubai_finalist',
-        telegramChatTitle: 'Daos Hub Finale VIP',
-      }),
-    });
-    expect(res.ok).toBe(true);
-    const body = (await res.json()) as { ok: boolean; pairing: PairingSession };
-    expect(body.ok).toBe(true);
-    expect(body.pairing.code).toBe('774-209');
-    expect(body.pairing.telegramHandle).toBe('@dubai_finalist');
-  });
-
-  it('injects and hydrates a live Telegram signal via POST /api/signals/inject', async () => {
-    const res = await fetch(`${baseUrl}/api/signals/inject`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        senderHandle: '@TVMAlpha',
-        chatTitle: 'TVM Ventures Deal Room',
-        rawText: 'SOL breaking 218 on volume — opening 2x Hyperliquid Testnet long',
-        coin: 'SOL',
-        direction: 'LONG',
-      }),
-    });
-    expect(res.ok).toBe(true);
-    const data = (await res.json()) as { ok: boolean; hydrated: HydratedSignal };
-    expect(data.ok).toBe(true);
-    expect(data.hydrated.hyperliquid.coin).toBe('SOL');
-    expect(data.hydrated.smartDrafts.length).toBe(3);
-  });
-
-  it('executes a valid dual-write order and vetoes a duplicate replay via POST /api/execute', async () => {
-    const sigRes = await fetch(`${baseUrl}/api/signals`);
-    const { signals } = (await sigRes.json()) as { signals: HydratedSignal[] };
-    const target = signals[0];
-    const draft = target.smartDrafts[0];
-
-    // First execution passes all 8 safety gate checks
-    const execRes = await fetch(`${baseUrl}/api/execute`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hydrated: target, draft }),
-    });
-    expect(execRes.ok).toBe(true);
-    const execData = (await execRes.json()) as {
-      ok: boolean;
-      receipt: DualExecutionReceipt;
-    };
-    expect(execData.ok).toBe(true);
-    expect(execData.receipt.orderHash).toMatch(/^0xhl7e57/);
-    expect(execData.receipt.telegramReplySent).toContain(execData.receipt.orderHash);
-
-    // Immediate duplicate replay is deterministically blocked by DUPLICATE_REPLAY_GUARD
-    const dupRes = await fetch(`${baseUrl}/api/execute`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hydrated: target, draft }),
-    });
-    expect(dupRes.status).toBe(400);
-    const dupData = (await dupRes.json()) as { ok: boolean; error: string };
-    expect(dupData.ok).toBe(false);
-    expect(dupData.error).toBe('DUPLICATE_REPLAY_GUARD');
+      const code = pairing.issueCode({ userId: 77, username: 'MacroDesk', displayName: 'Macro', chatId: '-1001', chatTitle: 'Alpha Desk', chatType: 'supergroup' });
+      await api(h, 'POST', '/api/pair', { code: code.ok ? code.issued.code : '' });
+      const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { messageId: 900, chatId: '-1001', draftId: 1 });
+      expect(r.status).toBe(200);
+      expect(r.data.receipt.telegram).toMatchObject({ attempted: true, delivered: true, messageId: 555, replyToMessageId: 900 });
+      const send = calls.find((c) => c.method === 'sendMessage')!;
+      expect(send.body.chat_id).toBe('-1001');
+      expect(send.body.reply_parameters).toMatchObject({ message_id: 900 });
+      expect(String(send.body.text)).toContain('oid 12345');
+    } finally {
+      await glint.stop();
+      server.closeAllConnections?.();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 });

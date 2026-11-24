@@ -95,7 +95,7 @@ describe('Glint Even G2 HUD — Official SDK, Pretext & Store Review Verificatio
     await new Promise((r) => setTimeout(r, 10));
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
     expect(hud.getSnapshot().safetyEvaluation?.passed).toBe(true);
-    expect(bridge.text('main')).toContain('RISK PASS: 8/8 CHECKS');
+    expect(bridge.text('main')).toMatch(/RISK PASS: (\d+)\/\1 CHECKS/);
 
     // 4. Single Tap -> Atomic Dual-Write Execution (Hyperliquid Testnet + Telegram Reply Receipt)
     bridge.tap();
