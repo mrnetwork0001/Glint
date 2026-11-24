@@ -20,8 +20,10 @@
   "dependencies": {
     "@evenrealities/even_hub_sdk": "^0.0.16",
     "@evenrealities/pretext": "^0.1.4",
+    "@nktkas/hyperliquid": "^0.33.3",
     "cors": "^2.8.6",
     "express": "^5.1.0",
+    "viem": "^2.58.6",
     "ws": "^8.18.1"
   },
   "devDependencies": {
