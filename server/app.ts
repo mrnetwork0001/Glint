@@ -14,7 +14,7 @@
  */
 import crypto from 'node:crypto';
 import cors from 'cors';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
   DEMO_CHAT_ID,
@@ -32,6 +32,7 @@ import {
   type DraftOptions,
 } from '../src/domain/voice_compiler.ts';
 import { parseSignal } from '../src/domain/signal_parser.ts';
+import { draftFingerprint } from '../src/domain/draft_fingerprint.ts';
 import { appendDigest, scoreMessage, summarizeDigest, type DigestItem } from '../src/domain/noise_filter.ts';
 import { buildTonTransferLinks, detectInvoiceRequest, validateTonAddress, type InvoiceRequest } from '../src/domain/ton_links.ts';
 import {
@@ -141,6 +142,8 @@ const PLACEHOLDER_ADDRESSES = new Set([
   '0x000000000000000000000000000000000000dead',
 ]);
 const MAX_SIGNALS = 60;
+/** Local Vite dev origins allowed by CORS by default (see GLINT_CORS_ORIGINS). */
+export const DEFAULT_CORS_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 const MAX_EXECUTIONS = 200;
 
 type ApiError = { status: number; error: string; message: string; extra?: Record<string, unknown> };
@@ -270,14 +273,28 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   })();
   const accountAddress = accountAddressFromEnv(env);
   const agentAddress = agentAddressFromEnv(env);
+  /** Telegram user ids allowed to pair and to use the Mini App. Empty = nobody (deny by default). */
+  const ownerIds = parseAllowedUserIds(env.GLINT_TELEGRAM_OWNER_IDS);
+  /** DEMO_BYPASS only: the one code that pairs (GLINT_DEMO_PAIR_CODE, else random, printed at start). */
+  const demoPairCode = demoPairingBypass
+    ? (normalizePairingCode(env.GLINT_DEMO_PAIR_CODE) ?? normalizePairingCode(String(crypto.randomInt(0, 1_000_000)).padStart(6, '0'))!)
+    : null;
+  const demoPairFailures: number[] = [];
+  const autoCloseUnprotected = envFlag(env.GLINT_AUTO_CLOSE_UNPROTECTED) ?? true;
 
   let pairingSession: PairingSession = { ...UNPAIRED_SESSION, hlTestnetAgentAddress: agentAddress, hlTestnetAccountAddress: accountAddress ?? '' };
+  /**
+   * Bearer token handed to the device that completed POST /api/pair. Every action endpoint checks
+   * it, so a paired session is bound to that device, not to "whoever can reach the server".
+   */
+  let sessionToken: string | null = null;
   let signals: HydratedSignal[] = [];
   let digest: DigestItem[] = [];
   const executions: ExecutionReceipt[] = [];
   const miniappExecutions: MiniAppExecution[] = [];
   const replayKeys = new Set<string>();
   const inflight = new Set<string>();
+  const closeInflight = new Set<string>();
   const miniappCodes = new Map<number, { code: string; expiresAt: number }>();
   let manualSeq = 0;
 
@@ -465,7 +482,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       error: null,
     };
     if (!invoice) return base;
-    const recipient = findTonAddressInText(signal.rawText) ?? tonRecipientEnv;
+    // The operator's configured wallet wins. An address typed in the chat is only a fallback, and the
+    // HUD line shows it (shortened) so the wearer sees who would be paid before signing.
+    const recipient = tonRecipientEnv ?? findTonAddressInText(signal.rawText);
     if (!recipient) {
       base.error = 'No TON recipient: set GLINT_TON_RECIPIENT_ADDRESS or include a TON address in the message';
       base.hudLine = `No TON wallet address for ${invoice.amount} ${invoice.asset}`;
@@ -539,6 +558,19 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   function upsertSignal(h: HydratedSignal): void {
     signals = [h, ...signals.filter((s) => s.signalId !== h.signalId)].slice(0, MAX_SIGNALS);
+  }
+
+  /** Re-hydrates one signal (fresh position -> fresh drafts) and pushes it to the glasses. */
+  async function refreshSignal(signalId: string): Promise<void> {
+    const cur = signals.find((x) => x.signalId === signalId);
+    if (!cur) return;
+    try {
+      const h = await hydrate(cur.signal, metaOf(cur));
+      signals = signals.map((x) => (x.signalId === signalId ? h : x));
+      broadcast('signal', h);
+    } catch (err) {
+      log(`[signals] refresh after execution failed: ${(err as Error).message}`);
+    }
   }
 
   async function refreshAll(): Promise<void> {
@@ -653,6 +685,51 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     };
   }
 
+  function unpairedSession(): PairingSession {
+    return { ...UNPAIRED_SESSION, hlTestnetAgentAddress: agentAddress, hlTestnetAccountAddress: accountAddress ?? '' };
+  }
+
+  function bearerOf(req: Request): string | null {
+    const m = /^Bearer\s+([0-9a-f]{64})$/i.exec((req.get('authorization') ?? '').trim());
+    return m ? m[1].toLowerCase() : null;
+  }
+
+  /** True when the caller presents the token issued by the last successful POST /api/pair. */
+  function callerHasSession(req: Request): boolean {
+    syncPairingFromManager();
+    const t = bearerOf(req);
+    if (!t || !sessionToken || !pairingSession.paired) return false;
+    const a = Buffer.from(t);
+    const b = Buffer.from(sessionToken);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  /** The pairing the safety gate sees for THIS caller: the session only if their token matches. */
+  function gatePairingFor(req: Request): PairingSession {
+    return callerHasSession(req) ? pairingSession : unpairedSession();
+  }
+
+  function requireSession(req: Request, res: Response, next: NextFunction): void {
+    if (callerHasSession(req)) return next();
+    const sent = Boolean(req.get('authorization'));
+    sendError(
+      res,
+      apiError(
+        401,
+        sent ? 'SESSION_INVALID' : 'SESSION_REQUIRED',
+        sent
+          ? 'This device session is no longer valid (unpaired, re-paired elsewhere or server restarted). Pair again.'
+          : 'Pair this device first (POST /api/pair) and send Authorization: Bearer <sessionToken>.',
+      ),
+    );
+  }
+
+  function resetPairing(): void {
+    pairingMgr.clearSession();
+    sessionToken = null;
+    pairingSession = unpairedSession();
+  }
+
   /* ------------------------------ execution ----------------------------- */
 
   interface ExecRequest {
@@ -661,6 +738,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     chatId?: unknown;
     draftId?: unknown;
     voiceTranscript?: unknown;
+    /** draftFingerprint() of the draft the wearer confirmed (required by /api/execute). */
+    draftFingerprint?: unknown;
   }
 
   interface Prepared {
@@ -671,6 +750,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     safety: ReturnType<typeof evaluateSafetyGate>;
     replayKey: string;
     hlCtx: HyperliquidContext;
+    fingerprint: string;
   }
 
   function findSignal(body: ExecRequest): HydratedSignal | ApiError {
@@ -711,7 +791,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return rebuilt.smartDrafts.find((d) => d.id === draftId) ?? null;
   }
 
-  async function prepare(body: ExecRequest, mode: 'preview' | 'execute'): Promise<Prepared | ApiError> {
+  async function prepare(body: ExecRequest, mode: 'preview' | 'execute', gatePairing: PairingSession): Promise<Prepared | ApiError> {
     const stored = findSignal(body);
     if (isApiError(stored)) return stored;
     const signalId = stored.signalId ?? signalIdOf(stored.signal);
@@ -773,20 +853,45 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       }
     }
 
-    syncPairingFromManager();
+    // 3) The wearer must have confirmed exactly this action (same id can mean a different action
+    //    once a position opened or closed).
+    const fingerprint = draftFingerprint(draft);
+    if (mode === 'execute') {
+      const expected = typeof body.draftFingerprint === 'string' ? body.draftFingerprint : '';
+      if (!expected) {
+        return apiError(400, 'DRAFT_FINGERPRINT_REQUIRED', 'Send draftFingerprint of the draft the wearer confirmed (returned by /api/execute/preview).', { draft, draftFingerprint: fingerprint });
+      }
+      if (expected !== fingerprint) {
+        return apiError(409, 'DRAFT_CHANGED', `Draft ${String(effectiveDraftId)} is now "${draft.hudLine}", not what was confirmed. Review it again.`, { draft, draftFingerprint: fingerprint });
+      }
+    }
+
+    // 4) TON-denominated payments are capped by their USD value (server-fetched TON mark).
+    let gateDraft = draft;
+    if (draft.actionType === 'GRAM_TRANSFER_AND_TG_REPLY' && draft.orderSpec && (rebuilt.gramWallet.asset ?? 'USDT') === 'TON') {
+      const tonPx = await deps.marketData
+        .getAssetContexts(true)
+        .then((all) => all.TON?.markPx ?? 0)
+        .catch(() => 0);
+      if (!(tonPx > 0)) return apiError(502, 'TON_PRICE_UNAVAILABLE', 'Could not fetch a TON price to check the payment against the USD cap. Nothing was sent.');
+      gateDraft = { ...draft, orderSpec: { ...draft.orderSpec, notionalUsd: Math.round(draft.orderSpec.notionalUsd * tonPx * 100) / 100, markPx: tonPx } };
+    }
+
     const replayKey = serverReplayKey(signalId, draft);
+    const isEntry = draft.actionType === 'HL_ORDER_AND_TG_REPLY';
     const safety = evaluateSafetyGate({
       hydrated: rebuilt,
-      draft,
-      pairing: pairingSession,
+      draft: gateDraft,
+      pairing: gatePairing,
       recentExecutionKeys: replayKeys,
       bounds: effectiveBounds(),
       serverMark,
       requireServerMark: true,
       replayKey,
       now: now(),
+      openPositionLeverage: isEntry && hlCtx.coin === draft.orderSpec?.coin && hlCtx.openPosition.side !== 'FLAT' ? hlCtx.openPosition.leverage : 0,
     });
-    return { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx };
+    return { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx, fingerprint };
   }
 
   function canReplyTo(h: HydratedSignal): { ok: true } | { ok: false; reason: string } {
@@ -819,7 +924,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return `exe_${now()}_${crypto.randomBytes(3).toString('hex')}`;
   }
 
-  function hlReplyText(base: string, r: HlOrderResult | HlCloseResult, isClose: boolean): string {
+  function hlReplyText(base: string, r: HlOrderResult | HlCloseResult, isClose: boolean, autoClosed = false): string {
     const lines = [base];
     if (r.status === 'filled') {
       lines.push(`${isClose ? 'Closed' : 'Filled'} ${r.totalSz ?? '?'} ${r.coin} @ $${fmtUsd(r.avgPx)} | oid ${r.oid ?? '?'}`);
@@ -827,16 +932,22 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       lines.push(`Resting ${r.requestedSz ?? '?'} ${r.coin} @ $${r.limitPx ?? '?'} | oid ${r.oid ?? '?'}`);
     }
     if (!isClose && (r.takeProfitPx || r.stopLossPx)) {
-      lines.push(r.ok ? `TP $${r.takeProfitPx ?? '-'} / SL $${r.stopLossPx ?? '-'}` : 'TP/SL rejected - managing manually');
+      lines.push(
+        r.ok
+          ? `TP $${r.takeProfitPx ?? '-'} / SL $${r.stopLossPx ?? '-'}`
+          : autoClosed
+            ? 'TP/SL rejected - position closed again automatically'
+            : 'TP/SL rejected - position is unprotected',
+      );
     }
     if (r.explorerUrl) lines.push(r.explorerUrl);
     return lines.join('\n');
   }
 
-  async function execute(body: ExecRequest): Promise<{ status: number; json: unknown }> {
-    const prep = await prepare(body, 'execute');
+  async function execute(body: ExecRequest, gatePairing: PairingSession): Promise<{ status: number; json: unknown }> {
+    const prep = await prepare(body, 'execute', gatePairing);
     if (isApiError(prep)) return { status: prep.status, json: { ok: false, error: prep.error, message: prep.message, ...(prep.extra ?? {}) } };
-    const { stored, rebuilt, draft, serverMark, safety, replayKey } = prep;
+    const { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx } = prep;
     const signalId = stored.signalId ?? signalIdOf(stored.signal);
 
     if (!safety.passed) {
@@ -860,6 +971,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     let replyText = draft.telegramReplyText;
     let paper: ExecutionReceipt['paper'] = null;
     let ton: ExecutionReceipt['ton'] = null;
+    let protectionClose: HlExecutionDetail | null = null;
 
     try {
       if (draft.actionType === 'HL_ORDER_AND_TG_REPLY' || draft.actionType === 'HL_CLOSE_AND_TG_REPLY') {
@@ -909,11 +1021,37 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         status = r.status === 'resting' ? 'RESTING' : r.ok ? 'FILLED' : 'PROTECTION_FAILED';
         if (!r.ok && r.error) warnings.push(`${r.error}${r.detail ? `: ${r.detail}` : ''}`);
         warnings.push(...(r.warnings ?? []));
-        replyText = hlReplyText(draft.telegramReplyText, r, isClose);
+        if (status === 'PROTECTION_FAILED' && !isClose) {
+          // Every entry must carry a stop-loss. If it could not be attached, take the new risk off
+          // again, but only when we know the coin was flat before (so we close exactly this entry).
+          const wasFlat = hlCtx.positionStatus === 'LIVE' && hlCtx.openPosition.side === 'FLAT';
+          if (autoCloseUnprotected && wasFlat) {
+            const c = await deps.hl.closePosition(order!.coin, 1, { slippageBps: Math.max(effectiveBounds().maxSlippageBps, 50) });
+            protectionClose = hlDetail(c);
+            if (c.status === 'filled') {
+              status = 'PROTECTION_FAILED_CLOSED';
+              warnings.unshift(`AUTO_CLOSED_UNPROTECTED: TP/SL was rejected, so the entry was closed again (oid ${c.oid ?? '?'})`);
+            } else {
+              warnings.unshift(`AUTO_CLOSE_FAILED: ${c.error ?? c.status}${c.detail ? `: ${c.detail}` : ''}. Position is unprotected: close it now.`);
+            }
+          } else {
+            warnings.unshift(
+              wasFlat
+                ? 'UNPROTECTED_POSITION: TP/SL rejected and auto-close is off (GLINT_AUTO_CLOSE_UNPROTECTED=0). Close it now.'
+                : 'UNPROTECTED_POSITION: TP/SL rejected on a coin that already had a position, so it was not auto-closed. Close it now.',
+            );
+          }
+        }
+        replyText = hlReplyText(draft.telegramReplyText, r, isClose, status === 'PROTECTION_FAILED_CLOSED');
         recordMiniAppExecution({
           ...base,
           status: r.status === 'resting' ? 'RESTING' : 'FILLED',
-          error: status === 'PROTECTION_FAILED' ? 'Entry filled but TP/SL was rejected' : null,
+          error:
+            status === 'PROTECTION_FAILED_CLOSED'
+              ? 'Entry filled but TP/SL was rejected; closed again automatically'
+              : status === 'PROTECTION_FAILED'
+                ? 'Entry filled but TP/SL was rejected'
+                : null,
         });
       } else if (draft.actionType === 'POLY_PAPER_AND_TG_REPLY') {
         const poly = rebuilt.polymarket;
@@ -937,7 +1075,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         if (poly.url) replyText = `${draft.telegramReplyText}\n${poly.url}`;
       } else if (draft.actionType === 'GRAM_TRANSFER_AND_TG_REPLY') {
         const gram = rebuilt.gramWallet;
-        const recipient = gram.recipientAddress ?? findTonAddressInText(stored.signal.rawText) ?? tonRecipientEnv;
+        const recipient = gram.recipientAddress ?? tonRecipientEnv ?? findTonAddressInText(stored.signal.rawText);
         if (!recipient) {
           replayKeys.delete(replayKey);
           return {
@@ -968,6 +1106,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           note: 'Non-custodial: the transfer only happens when you sign it in your own TON wallet.',
         };
         warnings.push(...links.warnings);
+        if (!tonRecipientEnv) warnings.push(`RECIPIENT_FROM_MESSAGE: the address came from the Telegram message (${links.hudLine}); check it before signing.`);
         status = 'LINK_READY';
       }
 
@@ -1022,6 +1161,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         serverMarkPx: serverMark?.markPx ?? null,
         hlExecutedLiveTestnet: Boolean(hl && (hl.status === 'filled' || hl.status === 'resting')),
         hl,
+        protectionClose,
         paper,
         ton,
         telegram: tg,
@@ -1036,6 +1176,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       executions.unshift(receipt);
       if (executions.length > MAX_EXECUTIONS) executions.length = MAX_EXECUTIONS;
       broadcast('execution', receipt);
+      void refreshSignal(signalId);
       return { status: 200, json: { ok: true, receipt } };
     } finally {
       inflight.delete(signalId);
@@ -1081,7 +1222,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     }
   }
 
-  async function closeViaGate(coinRaw: unknown, fractionRaw: unknown, tag: string): Promise<{ status: number; json: unknown }> {
+  async function closeViaGate(coinRaw: unknown, fractionRaw: unknown, tag: string, gatePairing: PairingSession): Promise<{ status: number; json: unknown }> {
     if (!isGlintCoin(coinRaw) && !(typeof coinRaw === 'string' && /^[A-Z0-9]{1,12}$/i.test(coinRaw))) {
       return { status: 400, json: { ok: false, error: 'BAD_REQUEST', message: 'coin is required' } };
     }
@@ -1091,6 +1232,19 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     if (!deps.hl.isConfigured()) {
       return { status: 503, json: { ok: false, error: 'HL_NOT_CONFIGURED', message: 'Hyperliquid testnet execution is not configured. Nothing was sent.' } };
     }
+    // One close per coin at a time: a double tap must not close 75% or race two full closes.
+    if (closeInflight.has(coin)) {
+      return { status: 409, json: { ok: false, error: 'EXECUTION_IN_PROGRESS', message: `A ${coin} close is already running` } };
+    }
+    closeInflight.add(coin);
+    try {
+      return await closeViaGateLocked(coin, fraction, tag, gatePairing);
+    } finally {
+      closeInflight.delete(coin);
+    }
+  }
+
+  async function closeViaGateLocked(coin: GlintCoin, fraction: number, tag: string, gatePairing: PairingSession): Promise<{ status: number; json: unknown }> {
     const m = await deps.hl.getMarkPrice(coin);
     if (!('markPx' in m)) return { status: 502, json: { ok: false, error: 'HL_MARK_UNAVAILABLE', message: `${m.error}${m.detail ? `: ${m.detail}` : ''}` } };
     const hlCtx = await buildHlContext(coin, { fresh: true, markOverride: m.markPx });
@@ -1116,12 +1270,11 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       demo: false,
       source: 'MANUAL_INJECT',
     });
-    syncPairingFromManager();
     const replayKey = `guardian:${tag}:${coin}:${fraction}`;
     const safety = evaluateSafetyGate({
       hydrated: pseudo,
       draft,
-      pairing: pairingSession,
+      pairing: gatePairing,
       recentExecutionKeys: replayKeys,
       bounds: effectiveBounds(),
       serverMark: { coin, markPx: m.markPx, fetchedAt: now() },
@@ -1153,6 +1306,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     }
     const result = { ok: true, executionId, coin, fraction, oid: r.oid !== undefined ? String(r.oid) : null, explorerUrl: r.explorerUrl ?? null, txHash: r.txHash ?? null, fillPx: r.avgPx ?? null, hl: detail, safety };
     broadcast('position_closed', result);
+    for (const s of signals) if (s.signal.detectedTicker === coin) void refreshSignal(s.signalId ?? signalIdOf(s.signal));
     return { status: 200, json: result };
   }
 
@@ -1183,9 +1337,16 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   /* ------------------------------ app ----------------------------------- */
 
   const app = express();
-  const corsOrigins = (env.GLINT_CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean);
-  // Default: permissive (dev + Even Hub WebView). Set GLINT_CORS_ORIGINS to an allow-list in shared networks.
-  app.use(corsOrigins.length === 0 || corsOrigins.includes('*') ? cors() : cors({ origin: corsOrigins }));
+  // Behind the Vite dev proxy (or a local tunnel) req.ip is the real client from X-Forwarded-For.
+  app.set('trust proxy', 'loopback');
+  // CORS: only the local Vite origins by default (the glasses app calls /api through the Vite
+  // proxy, which is same-origin and needs no CORS). Add the Even Hub / tunnel origin with
+  // GLINT_CORS_ORIGINS; '*' must be set explicitly.
+  const corsOrigins = [
+    ...DEFAULT_CORS_ORIGINS,
+    ...(env.GLINT_CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean),
+  ];
+  app.use(corsOrigins.includes('*') ? cors() : cors({ origin: corsOrigins }));
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', async (req, res) => {
@@ -1210,6 +1371,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           botUsername: tgStatus?.bot?.username ?? null,
           canReadAllGroupMessages: tgStatus?.bot?.canReadAllGroupMessages ?? null,
           followedChatIds: tgStatus?.followedChatIds ?? [],
+          ownerIdsConfigured: ownerIds.length > 0,
           lastError: tgStatus?.lastError ?? telegramError,
         },
         hyperliquid: {
@@ -1245,6 +1407,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       },
       limits: { ceilings, effective: effectiveBounds(), orderProtection: deps.settings.get().orderProtection },
       pairing: pairingSession,
+      sessionValid: callerHasSession(req),
       signalCount: signals.length,
       liveSignalCount: signals.filter((s) => s.source === 'LIVE_TELEGRAM').length,
       executionCount: executions.length,
@@ -1274,7 +1437,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     res.json({ ok: true, ...summarizeDigest(digest), items: digest.slice(-50).reverse() });
   });
 
-  app.post('/api/signals/inject', async (req, res) => {
+  app.post('/api/signals/inject', requireSession, async (req, res) => {
     const body = (req.body ?? {}) as { rawText?: unknown; senderHandle?: unknown; chatTitle?: unknown; coin?: unknown; direction?: unknown };
     const rawText = typeof body.rawText === 'string' ? body.rawText.trim() : '';
     if (rawText.length < 2 || rawText.length > 1000) return sendError(res, apiError(400, 'BAD_REQUEST', 'rawText (2-1000 chars) is required'));
@@ -1309,9 +1472,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   });
 
   // ---- pairing ----
-  app.get('/api/pair', (_req, res) => {
+  app.get('/api/pair', (req, res) => {
     syncPairingFromManager();
-    res.json({ ok: true, pairing: pairingSession, mode: pairingMode() });
+    res.json({ ok: true, pairing: pairingSession, mode: pairingMode(), sessionValid: callerHasSession(req) });
   });
 
   app.post('/api/pair', (req, res) => {
@@ -1322,6 +1485,12 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       if (!v.ok) {
         const status = v.reason === 'rate_limited' ? 429 : 400;
         return res.status(status).json({ ok: false, error: `PAIRING_${v.reason.toUpperCase()}`, reason: v.reason, message: `Pairing failed: ${v.reason}`, retryAfterMs: v.retryAfterMs ?? null });
+      }
+      if (!ownerIds.includes(v.identity.userId)) {
+        // Defense in depth: codes are only issued to owners, but never pair anyone else.
+        resetPairing();
+        broadcast('pairing', pairingSession);
+        return res.status(403).json({ ok: false, error: 'PAIRING_USER_NOT_ALLOWED', reason: 'user_not_allowed', message: `Telegram user ${v.identity.userId} is not in GLINT_TELEGRAM_OWNER_IDS` });
       }
       pairingSession = {
         code: v.session.code,
@@ -1335,12 +1504,22 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         telegramUserId: v.identity.userId,
         hlTestnetAccountAddress: accountAddress ?? '',
       };
+      sessionToken = crypto.randomBytes(32).toString('hex');
       broadcast('pairing', pairingSession);
-      return res.json({ ok: true, pairing: pairingSession, mode });
+      return res.json({ ok: true, pairing: pairingSession, mode, sessionToken });
     }
     if (mode === 'DEMO_BYPASS') {
       const normalized = normalizePairingCode(code);
       if (!normalized) return res.status(400).json({ ok: false, error: 'PAIRING_INVALID_FORMAT', reason: 'invalid_format', message: 'Code must be 6 digits (NNN-NNN)' });
+      const t = now();
+      while (demoPairFailures.length && t - demoPairFailures[0] > 60_000) demoPairFailures.shift();
+      if (demoPairFailures.length >= 5) {
+        return res.status(429).json({ ok: false, error: 'PAIRING_RATE_LIMITED', reason: 'rate_limited', message: 'Too many wrong codes; wait a minute', retryAfterMs: 60_000 - (t - demoPairFailures[0]) });
+      }
+      if (normalized !== demoPairCode) {
+        demoPairFailures.push(t);
+        return res.status(400).json({ ok: false, error: 'PAIRING_UNKNOWN', reason: 'unknown', message: 'Wrong code. In DEMO mode (no Telegram bot) the code is printed in the server console at startup.' });
+      }
       pairingSession = {
         code: normalized,
         paired: true,
@@ -1353,21 +1532,21 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         telegramUserId: null,
         hlTestnetAccountAddress: accountAddress ?? '',
       };
+      sessionToken = crypto.randomBytes(32).toString('hex');
       broadcast('pairing', pairingSession);
-      return res.json({ ok: true, pairing: pairingSession, mode, warning: 'DEMO pairing: no Telegram bot configured; this session is not bound to a Telegram user.' });
+      return res.json({ ok: true, pairing: pairingSession, mode, sessionToken, warning: 'DEMO pairing: no Telegram bot configured; this session is not bound to a Telegram user.' });
     }
     return res.status(503).json({ ok: false, error: 'TELEGRAM_NOT_CONFIGURED', message: 'Pairing needs TELEGRAM_BOT_TOKEN (send /pair to the bot), or GLINT_DEMO_SEED=1 for the dev-only demo bypass.' });
   });
 
-  app.delete('/api/pair', (_req, res) => {
-    pairingMgr.clearSession();
-    pairingSession = { ...UNPAIRED_SESSION, hlTestnetAgentAddress: agentAddress, hlTestnetAccountAddress: accountAddress ?? '' };
+  app.delete('/api/pair', requireSession, (_req, res) => {
+    resetPairing();
     broadcast('pairing', pairingSession);
     res.json({ ok: true, pairing: pairingSession });
   });
 
   // ---- voice ----
-  app.post('/api/voice/transcribe', async (req, res) => {
+  app.post('/api/voice/transcribe', requireSession, async (req, res) => {
     const body = (req.body ?? {}) as { pcmBase64?: unknown; audio?: unknown; sampleRate?: unknown };
     const sampleRate = body.sampleRate === undefined ? 16_000 : Number(body.sampleRate);
     if (!Number.isInteger(sampleRate) || sampleRate < 8_000 || sampleRate > 48_000) {
@@ -1381,13 +1560,14 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   // ---- execution ----
   app.post('/api/execute/preview', async (req, res) => {
-    const prep = await prepare((req.body ?? {}) as ExecRequest, 'preview');
+    const prep = await prepare((req.body ?? {}) as ExecRequest, 'preview', gatePairingFor(req));
     if (isApiError(prep)) return sendError(res, prep);
     const reply = canReplyTo(prep.stored);
     res.json({
       ok: true,
       signalId: prep.stored.signalId,
       draft: prep.draft,
+      draftFingerprint: prep.fingerprint,
       safety: prep.safety,
       serverMarkPx: prep.serverMark?.markPx ?? null,
       hlConfigured: deps.hl.isConfigured(),
@@ -1396,7 +1576,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   });
 
   app.post('/api/execute', async (req, res) => {
-    const r = await execute((req.body ?? {}) as ExecRequest);
+    const r = await execute((req.body ?? {}) as ExecRequest, gatePairingFor(req));
     res.status(r.status).json(r.json);
   });
 
@@ -1421,7 +1601,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   app.post('/api/positions/close', async (req, res) => {
     const body = (req.body ?? {}) as { coin?: unknown; fraction?: unknown };
-    const r = await closeViaGate(body.coin, body.fraction, `manual_${now()}`);
+    // 5 s replay window per coin+fraction: a repeated tap is refused by the replay guard.
+    const r = await closeViaGate(body.coin, body.fraction, `manual_${Math.floor(now() / 5_000)}`, gatePairingFor(req));
     res.status(r.status).json(r.json);
   });
 
@@ -1444,7 +1625,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     const alert = guardianAlerts.find((a) => a.alertId === alertId);
     if (!alert) return sendError(res, apiError(404, 'ALERT_NOT_FOUND', 'Unknown alertId'));
     if (alert.resolved) return sendError(res, apiError(409, 'ALERT_ALREADY_HANDLED', 'This alert was already acted on'));
-    const r = await closeViaGate(alert.suggestedAction.coin, alert.suggestedAction.fraction, String(alertId));
+    const r = await closeViaGate(alert.suggestedAction.coin, alert.suggestedAction.fraction, String(alertId), gatePairingFor(req));
     if (r.status === 200) alert.resolved = true;
     res.status(r.status).json(r.json);
   });
@@ -1462,8 +1643,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   });
 
   // ---- Telegram Mini App (all behind initData validation) ----
+  // Deny by default: anyone can open a bot's Mini App, so only GLINT_TELEGRAM_OWNER_IDS may use it.
   const tmaAuth = requireTelegramInitData(() => env.TELEGRAM_BOT_TOKEN, {
-    allowedUserIds: parseAllowedUserIds(env.GLINT_TELEGRAM_OWNER_IDS),
+    allowedUserIds: ownerIds,
+    denyWhenEmpty: true,
   });
   app.use('/api/miniapp', tmaAuth);
 
@@ -1536,6 +1719,18 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     res.json({ ok: true, executions: miniappExecutions.slice(0, limit) });
   });
 
+  // Unknown /api routes and body-parser errors answer with the documented JSON shape, never an
+  // HTML page with a stack trace.
+  app.use('/api', (_req, res) => sendError(res, apiError(404, 'NOT_FOUND', 'Unknown API route')));
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const e = err as { status?: number; statusCode?: number; type?: string; expose?: boolean; message?: string };
+    const status = Number(e?.status ?? e?.statusCode) || 500;
+    const code = e?.type === 'entity.parse.failed' ? 'BAD_JSON' : e?.type === 'entity.too.large' ? 'PAYLOAD_TOO_LARGE' : status < 500 ? 'BAD_REQUEST' : 'INTERNAL';
+    if (status >= 500) log(`[http] ${(err as Error)?.stack ?? String(err)}`);
+    if (res.headersSent) return;
+    sendError(res, apiError(status, code, status < 500 && e?.expose ? String(e.message) : status < 500 ? 'Bad request' : 'Internal error'));
+  });
+
   /* ------------------------------ lifecycle ----------------------------- */
 
   const timers: Array<ReturnType<typeof setInterval>> = [];
@@ -1545,6 +1740,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     app,
     ready,
     start() {
+      if (demoPairCode) log(`[glint] DEMO pairing (no Telegram bot): enter code ${demoPairCode} on the glasses`);
+      if (botToken && ownerIds.length === 0) {
+        log('[glint] GLINT_TELEGRAM_OWNER_IDS is empty: /pair and the Mini App refuse everyone. Send /pair to the bot to learn your user id.');
+      }
       telegram?.start();
       if (telegramError && botToken) log(`[telegram] ${telegramError}`);
       if (accountAddress) {

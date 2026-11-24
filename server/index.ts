@@ -74,8 +74,11 @@ export { server };
 
 if (process.env.NODE_ENV !== 'test') {
   const port = Number(env.PORT || 8787);
-  const httpServer = server.app.listen(port, () => {
-    console.log(`[glint] backend listening on http://127.0.0.1:${port}`);
+  // Loopback only by default: the glasses reach the backend through the Vite dev proxy. Set
+  // GLINT_HOST=0.0.0.0 only if you really need the backend itself on the LAN.
+  const host = env.GLINT_HOST?.trim() || '127.0.0.1';
+  const httpServer = server.app.listen(port, host, () => {
+    console.log(`[glint] backend listening on http://${host.includes(':') ? `[${host}]` : host}:${port}`);
     console.log(
       `[glint] telegram=${env.TELEGRAM_BOT_TOKEN ? 'on' : 'off'} hl-trading=${hl.isConfigured() ? 'on' : 'off'} ` +
         `stt=${env.GROQ_API_KEY || env.OPENAI_API_KEY ? 'on' : 'off'} demoSeed=${env.GLINT_DEMO_SEED ?? (env.TELEGRAM_BOT_TOKEN ? '0' : '1')}`,

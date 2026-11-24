@@ -31,7 +31,7 @@ const ETH_MARK = 1684.6;
 
 interface MockState {
   ethMark: number;
-  positions: Array<{ coin: string; szi: string; entryPx: string; positionValue: string; unrealizedPnl: string; liquidationPx: string | null }>;
+  positions: Array<{ coin: string; szi: string; entryPx: string; positionValue: string; unrealizedPnl: string; liquidationPx: string | null; leverage?: { type: 'isolated' | 'cross'; value: number } }>;
 }
 
 function hlInfoFetch(state: MockState) {
@@ -54,7 +54,7 @@ function hlInfoFetch(state: MockState) {
       case 'clearinghouseState':
         return json({
           marginSummary: { accountValue: '1000' },
-          assetPositions: state.positions.map((p) => ({ position: { ...p, leverage: { type: 'isolated', value: 2 } } })),
+          assetPositions: state.positions.map((p) => ({ position: { leverage: { type: 'isolated', value: 2 }, ...p } })),
         });
       case 'allMids':
         return json({ ETH: String(state.ethMark), SOL: '69', BTC: '59500' });
@@ -188,6 +188,8 @@ interface Harness {
   pairing: PairingManager;
   infoFetch: ReturnType<typeof hlInfoFetch>;
   sttFetch: ReturnType<typeof vi.fn>;
+  /** Session token from the last successful POST /api/pair (sent as Bearer by api()). */
+  token: string | null;
 }
 
 const tmpDirs: string[] = [];
@@ -197,6 +199,8 @@ async function startHarness(opts: { env?: Record<string, string | undefined>; te
   const env: Record<string, string | undefined> = {
     HL_TESTNET_ACCOUNT_ADDRESS: ACCOUNT,
     HL_TESTNET_AGENT_PRIVATE_KEY: AGENT_KEY,
+    GLINT_TELEGRAM_OWNER_IDS: '77',
+    GLINT_DEMO_PAIR_CODE: '123-456',
     ...(opts.telegram ? { TELEGRAM_BOT_TOKEN: BOT_TOKEN } : {}),
     ...opts.env,
   };
@@ -241,6 +245,7 @@ async function startHarness(opts: { env?: Record<string, string | undefined>; te
     pairing,
     infoFetch,
     sttFetch,
+    token: null,
     close: async () => {
       await glint.stop();
       server.closeAllConnections?.();
@@ -256,13 +261,27 @@ afterEach(async () => {
   while (tmpDirs.length) fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
 });
 
+/**
+ * Calls the API like the glasses client does: sends the paired session token as Bearer, and for
+ * POST /api/execute first asks /api/execute/preview for the fingerprint of the draft it confirms
+ * (unless the body already carries draftFingerprint).
+ */
 async function api<T = Record<string, unknown>>(h: Harness, method: string, p: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: T }> {
+  const auth: Record<string, string> = h.token && !('Authorization' in headers) ? { Authorization: `Bearer ${h.token}` } : {};
+  let payload = body;
+  if (method === 'POST' && p === '/api/execute' && body && typeof body === 'object' && !('draftFingerprint' in body)) {
+    const pv = await api<{ draftFingerprint?: string }>(h, 'POST', '/api/execute/preview', body, headers);
+    if (pv.data.draftFingerprint) payload = { ...(body as object), draftFingerprint: pv.data.draftFingerprint };
+  }
   const res = await fetch(`${h.baseUrl}${p}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...auth, ...headers },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
   });
-  return { status: res.status, data: (await res.json()) as T };
+  const data = (await res.json()) as T;
+  if (p === '/api/pair' && method === 'POST' && res.ok) h.token = (data as { sessionToken?: string }).sessionToken ?? null;
+  if (p === '/api/pair' && method === 'DELETE' && res.ok) h.token = null;
+  return { status: res.status, data };
 }
 
 function tgMessage(over: Partial<IncomingTelegramMessage> = {}): IncomingTelegramMessage {
@@ -352,8 +371,13 @@ describe('health + demo mode', () => {
 
     const bad = await api(h, 'POST', '/api/pair', { code: 'abc' });
     expect(bad.status).toBe(400);
-    const ok = await api<{ pairing: { demo: boolean; source: string; paired: boolean } }>(h, 'POST', '/api/pair', { code: '123456' });
+    // DEMO bypass: only the server's demo code (GLINT_DEMO_PAIR_CODE / printed at start) pairs.
+    const wrong = await api<{ error: string }>(h, 'POST', '/api/pair', { code: '654321' });
+    expect(wrong.status).toBe(400);
+    expect(wrong.data.error).toBe('PAIRING_UNKNOWN');
+    const ok = await api<{ pairing: { demo: boolean; source: string; paired: boolean }; sessionToken: string }>(h, 'POST', '/api/pair', { code: '123456' });
     expect(ok.data.pairing).toMatchObject({ demo: true, source: 'DEMO_BYPASS', paired: true });
+    expect(ok.data.sessionToken).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('a demo signal executes on HL testnet but never fakes a Telegram reply', async () => {
@@ -504,8 +528,9 @@ describe('POST /api/execute (server-side trust)', () => {
     const h = await startHarness({ telegram: true });
     const s = await liveSignal(h);
     await pairViaTelegram(h);
+    const pv = await api<{ draftFingerprint: string }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 1 });
     (h.hl.port.getMarkPrice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: 'HL_REQUEST_FAILED', detail: 'timeout' });
-    const r = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    const r = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1, draftFingerprint: pv.data.draftFingerprint });
     expect(r.status).toBe(502);
     expect(r.data.error).toBe('HL_MARK_UNAVAILABLE');
     expect(h.hl.placed).toHaveLength(0);
@@ -529,16 +554,31 @@ describe('POST /api/execute (server-side trust)', () => {
     expect(retry.data.receipt.fillPx).toBeNull();
   });
 
-  it('flags PROTECTION_FAILED when the entry fills but TP/SL is rejected', async () => {
+  it('closes an entry again when it fills but TP/SL is rejected (PROTECTION_FAILED_CLOSED)', async () => {
     const h = await startHarness({ telegram: true });
     const s = await liveSignal(h);
     await pairViaTelegram(h);
     h.hl.setNextOrder((p) => ({ ok: false, status: 'filled', error: 'HL_TPSL_REJECTED', detail: 'trigger rejected', coin: p.coin, isBuy: p.isBuy, oid: 9, oids: [9], avgPx: ETH_MARK, totalSz: 0.1, legs: [], warnings: [], takeProfitPx: '1', stopLossPx: '1' }));
     const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
     expect(r.status).toBe(200);
-    expect(r.data.receipt.status).toBe('PROTECTION_FAILED');
+    expect(r.data.receipt.status).toBe('PROTECTION_FAILED_CLOSED');
     expect(r.data.receipt.hlExecutedLiveTestnet).toBe(true);
     expect(r.data.receipt.warnings.join(' ')).toContain('HL_TPSL_REJECTED');
+    expect(r.data.receipt.warnings[0]).toMatch(/AUTO_CLOSED_UNPROTECTED/);
+    expect(h.hl.closed).toEqual([{ coin: 'ETH', fraction: 1, slippageBps: 50 }]);
+    expect(r.data.receipt.protectionClose?.oid).toBe(999);
+    expect(r.data.receipt.telegramReplySent).toContain('closed again automatically');
+  });
+
+  it('keeps PROTECTION_FAILED (and warns) when auto-close is off or the coin already had a position', async () => {
+    const h = await startHarness({ telegram: true, env: { GLINT_AUTO_CLOSE_UNPROTECTED: '0' } });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    h.hl.setNextOrder((p) => ({ ok: false, status: 'filled', error: 'HL_TPSL_REJECTED', detail: 'trigger rejected', coin: p.coin, isBuy: p.isBuy, oid: 9, oids: [9], avgPx: ETH_MARK, totalSz: 0.1, legs: [], warnings: [], takeProfitPx: '1', stopLossPx: '1' }));
+    const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(r.data.receipt.status).toBe('PROTECTION_FAILED');
+    expect(r.data.receipt.warnings[0]).toMatch(/UNPROTECTED_POSITION/);
+    expect(h.hl.closed).toHaveLength(0);
   });
 
   it('compiles voice transcripts server-side and enforces Mini App limits that only tighten', async () => {
@@ -574,7 +614,9 @@ describe('POST /api/execute (server-side trust)', () => {
     const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 2 });
     expect(r.status).toBe(200);
     expect(r.data.receipt.status).toBe('PAPER_LOGGED');
-    expect(r.data.receipt.paper?.priceCents).toBe(56.1);
+    // Bullish ETH signal vs a bearish question ("dip to"): the paper bet is NO, so it agrees.
+    expect(r.data.receipt.paper?.side).toBe('NO');
+    expect(r.data.receipt.paper?.priceCents).toBe(43.9);
     expect(r.data.receipt.paper?.note).toContain('PAPER ONLY');
     expect(r.data.receipt.oid).toBeNull();
     expect(r.data.receipt.hlExecutedLiveTestnet).toBe(false);
@@ -619,6 +661,10 @@ describe('voice transcription', () => {
 
   it('returns STT_NOT_CONFIGURED (503) without a key and never invents a transcript', async () => {
     const h = await startHarness();
+    const unpaired = await api<{ error: string }>(h, 'POST', '/api/voice/transcribe', { pcmBase64: sinePcmBase64() });
+    expect(unpaired.status).toBe(401);
+    expect(unpaired.data.error).toBe('SESSION_REQUIRED');
+    await api(h, 'POST', '/api/pair', { code: '123456' });
     const r = await api<{ ok: boolean; error: string; transcript?: string }>(h, 'POST', '/api/voice/transcribe', { pcmBase64: sinePcmBase64() });
     expect(r.status).toBe(503);
     expect(r.data).toMatchObject({ ok: false, error: 'STT_NOT_CONFIGURED' });
@@ -628,6 +674,7 @@ describe('voice transcription', () => {
 
   it('sends WAV audio to Groq Whisper and returns the real transcript', async () => {
     const h = await startHarness({ env: { GROQ_API_KEY: 'gsk_test' } });
+    await api(h, 'POST', '/api/pair', { code: '123456' });
     const r = await api<{ ok: boolean; transcript: string; engine: string; audioSeconds: number }>(h, 'POST', '/api/voice/transcribe', { pcmBase64: sinePcmBase64(), sampleRate: 16000 });
     expect(r.status).toBe(200);
     expect(r.data).toMatchObject({ ok: true, transcript: 'Long ETH 250', engine: 'groq-whisper-large-v3-turbo', audioSeconds: 0.5 });
@@ -734,7 +781,7 @@ describe('real TelegramBot wired into the server', () => {
     const pairing = new PairingManager({ randomInt: () => 123456 });
     let bot: TelegramBot | null = null;
     const glint = createGlintServer({
-      env: { TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_DEFAULT_CHAT_ID: '-1001', HL_TESTNET_ACCOUNT_ADDRESS: ACCOUNT, HL_TESTNET_AGENT_PRIVATE_KEY: AGENT_KEY },
+      env: { TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_DEFAULT_CHAT_ID: '-1001', HL_TESTNET_ACCOUNT_ADDRESS: ACCOUNT, HL_TESTNET_AGENT_PRIVATE_KEY: AGENT_KEY, GLINT_TELEGRAM_OWNER_IDS: '77' },
       hl: hl.port,
       marketData: createMarketData({ fetchImpl: hlInfoFetch(state) as never, ctxTtlMs: 0, stateTtlMs: 0 }),
       polymarket: async () => polyOk(),
@@ -757,7 +804,7 @@ describe('real TelegramBot wired into the server', () => {
       const s = glint.app.listen(0, '127.0.0.1', () => resolve(s));
     });
     const addr = server.address();
-    const h = { baseUrl: typeof addr === 'object' && addr ? `http://127.0.0.1:${addr.port}` : '' } as Harness;
+    const h = { baseUrl: typeof addr === 'object' && addr ? `http://127.0.0.1:${addr.port}` : '', token: null } as Harness;
     try {
       await bot!.handleUpdate({
         update_id: 1,
@@ -781,6 +828,180 @@ describe('real TelegramBot wired into the server', () => {
       await glint.stop();
       server.closeAllConnections?.();
       await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});
+
+describe('review fixes: device session, draft fingerprint, leverage, hardening', () => {
+  it('binds actions to the paired device: no token, a wrong token or a stale token cannot trade', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    const good = h.token!;
+    expect(good).toMatch(/^[0-9a-f]{64}$/);
+    // Same server, same signal, but another device (no token): the gate's pairing check fails.
+    const other = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 }, { Authorization: '' });
+    expect(other.status).toBe(400);
+    expect(other.data.error).toBe('PAIRING_SESSION_ACTIVE');
+    const wrong = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 }, { Authorization: `Bearer ${'0'.repeat(64)}` });
+    expect(wrong.data.error).toBe('PAIRING_SESSION_ACTIVE');
+    const close = await api<{ error: string }>(h, 'POST', '/api/positions/close', { coin: 'ETH' }, { Authorization: '' });
+    expect(close.status).toBe(409); // flat in the mock: refused before the gate, nothing sent
+    const inject = await api<{ error: string }>(h, 'POST', '/api/signals/inject', { rawText: 'ETH long now' }, { Authorization: '' });
+    expect(inject.status).toBe(401);
+    const unpair = await api<{ error: string }>(h, 'DELETE', '/api/pair', undefined, { Authorization: '' });
+    expect(unpair.status).toBe(401);
+    expect(h.hl.placed).toHaveLength(0);
+
+    const pair = await api<{ sessionValid: boolean }>(h, 'GET', '/api/pair');
+    expect(pair.data.sessionValid).toBe(true);
+    const ok = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(ok.status).toBe(200);
+
+    // Re-pairing (e.g. from another device) invalidates the old token.
+    await pairViaTelegram(h);
+    expect(h.token).not.toBe(good);
+    const stale = await api<{ error: string }>(h, 'POST', '/api/signals/inject', { rawText: 'ETH long now' }, { Authorization: `Bearer ${good}` });
+    expect(stale.status).toBe(401);
+    expect(stale.data.error).toBe('SESSION_INVALID');
+  });
+
+  it('refuses pairing for Telegram users outside GLINT_TELEGRAM_OWNER_IDS', async () => {
+    const h = await startHarness({ telegram: true });
+    const issued = h.pairing.issueCode({ userId: 666, username: 'eve', displayName: 'Eve', chatId: '-1001', chatTitle: 'Alpha Desk', chatType: 'supergroup' });
+    const r = await api<{ error: string; sessionToken?: string }>(h, 'POST', '/api/pair', { code: issued.ok ? issued.issued.code : '' });
+    expect(r.status).toBe(403);
+    expect(r.data.error).toBe('PAIRING_USER_NOT_ALLOWED');
+    expect(r.data.sessionToken).toBeUndefined();
+    expect(h.glint.getPairing().paired).toBe(false);
+  });
+
+  it('409 DRAFT_CHANGED when draft 2 turned from a Polymarket paper bet into a close after a fill', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    // What the HUD showed and the wearer confirmed: "2. POLY PAPER".
+    expect(s.smartDrafts[1].actionType).toBe('POLY_PAPER_AND_TG_REPLY');
+    const confirmed = await api<{ draftFingerprint: string }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 2 });
+    expect(confirmed.data.draftFingerprint).toMatch(/^POLY_PAPER_AND_TG_REPLY\|/);
+
+    // Draft 1 fills, so the account now holds ETH and draft 2 is rebuilt as "close 50%".
+    const d1 = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(d1.status).toBe(200);
+    h.state.positions = [{ coin: 'ETH', szi: '0.1484', entryPx: String(ETH_MARK), positionValue: '250', unrealizedPnl: '0', liquidationPx: '900' }];
+
+    const r = await api<{ error: string; draft: { actionType: string } }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 2, draftFingerprint: confirmed.data.draftFingerprint });
+    expect(r.status).toBe(409);
+    expect(r.data.error).toBe('DRAFT_CHANGED');
+    expect(r.data.draft.actionType).toBe('HL_CLOSE_AND_TG_REPLY');
+    expect(h.hl.closed).toHaveLength(0);
+
+    const missing = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 2, draftFingerprint: '' });
+    expect(missing.data.error).toBe('DRAFT_FINGERPRINT_REQUIRED');
+  });
+
+  it('re-broadcasts the signal after an execution so the glasses get fresh drafts', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    const controller = new AbortController();
+    const res = await fetch(`${h.baseUrl}/api/stream`, { signal: controller.signal });
+    const reader = res.body!.getReader();
+    let text = '';
+    await api(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    const deadline = Date.now() + 2000;
+    while (!/event: signal/.test(text) && Date.now() < deadline) {
+      const chunk = await Promise.race([reader.read(), new Promise<{ value: undefined }>((r) => setTimeout(() => r({ value: undefined }), 200))]);
+      if (chunk.value) text += new TextDecoder().decode(chunk.value);
+    }
+    controller.abort();
+    expect(text).toMatch(/event: execution/);
+    expect(text).toMatch(/event: signal/);
+  });
+
+  it('checks the leverage of an already open position against the cap', async () => {
+    const h = await startHarness({
+      telegram: true,
+      positions: [{ coin: 'ETH', szi: '0.05', entryPx: '1600', positionValue: '84', unrealizedPnl: '4', liquidationPx: '1500', leverage: { type: 'cross', value: 20 } }],
+    });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    const r = await api<{ error: string; message: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 });
+    expect(r.status).toBe(400);
+    expect(r.data.error).toBe('MAX_LEVERAGE_CAP');
+    expect(r.data.message).toMatch(/20\.0x exceeds/);
+    expect(h.hl.placed).toHaveLength(0);
+  });
+
+  it('a double tap on close is refused by the replay guard', async () => {
+    const h = await startHarness({
+      telegram: true,
+      positions: [{ coin: 'ETH', szi: '0.2', entryPx: '1600', positionValue: String(0.2 * ETH_MARK), unrealizedPnl: '16.9', liquidationPx: null }],
+    });
+    await pairViaTelegram(h);
+    const [a, b] = await Promise.all([
+      api<{ ok: boolean; error?: string }>(h, 'POST', '/api/positions/close', { coin: 'ETH', fraction: 0.5 }),
+      api<{ ok: boolean; error?: string }>(h, 'POST', '/api/positions/close', { coin: 'ETH', fraction: 0.5 }),
+    ]);
+    // One closes; the other is refused (409 while the first runs, or 400 replay guard after).
+    const sorted = [a.status, b.status].sort();
+    expect(sorted[0]).toBe(200);
+    expect([400, 409]).toContain(sorted[1]);
+    const again = await api<{ error: string }>(h, 'POST', '/api/positions/close', { coin: 'ETH', fraction: 0.5 });
+    expect(again.data.error).toBe('DUPLICATE_REPLAY_GUARD');
+    expect(h.hl.closed).toHaveLength(1);
+  });
+
+  it('answers malformed JSON and unknown routes with the JSON error shape (no stack trace)', async () => {
+    const h = await startHarness();
+    for (const body of ['garbage', 'null']) {
+      const res = await fetch(`${h.baseUrl}/api/execute`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      expect(res.status).toBe(400);
+      const text = await res.text();
+      expect(JSON.parse(text)).toMatchObject({ ok: false, error: 'BAD_JSON' });
+      expect(text).not.toMatch(/node_modules|at \w+ \(/);
+    }
+    const nf = await api<{ error: string }>(h, 'GET', '/api/nope');
+    expect(nf.status).toBe(404);
+    expect(nf.data.error).toBe('NOT_FOUND');
+  });
+
+  it('CORS allows the local Vite origin but not foreign origins by default', async () => {
+    const h = await startHarness();
+    const pre = (origin: string) =>
+      fetch(`${h.baseUrl}/api/execute`, { method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,authorization' } });
+    expect((await pre('https://evil.example')).headers.get('access-control-allow-origin')).toBeNull();
+    expect((await pre('http://localhost:5173')).headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+  });
+
+  it('Mini App refuses everyone when GLINT_TELEGRAM_OWNER_IDS is empty, and tells the caller their id', async () => {
+    const h = await startHarness({ telegram: true, env: { GLINT_TELEGRAM_OWNER_IDS: '' } });
+    const auth = { Authorization: `tma ${signInitData({ id: 4242, first_name: 'Ife' })}` };
+    const r = await api<{ code: string; error: string }>(h, 'GET', '/api/miniapp/state', undefined, auth);
+    expect(r.status).toBe(403);
+    expect(r.data.code).toBe('USER_NOT_ALLOWED');
+    expect(r.data.error).toContain('GLINT_TELEGRAM_OWNER_IDS=4242');
+  });
+
+  it('prefers the configured TON wallet over an address in the message, and caps TON by its USD value', async () => {
+    const other = encodeFriendlyAddress(0, 'cd'.repeat(32), { bounceable: false });
+    const h = await startHarness({ telegram: true, env: { GLINT_TON_RECIPIENT_ADDRESS: TON_ADDR } });
+    const s = await liveSignal(h, { messageId: 60, text: `Please settle 100 USDT to ${other}` });
+    expect(s.gramWallet.recipientAddress).not.toBe(other);
+    await pairViaTelegram(h);
+    const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3 });
+    expect(r.status).toBe(200);
+    expect(r.data.receipt.ton?.tonUri).not.toContain(other);
+
+    // 300 TON at the testnet TON mark (1.8) is $540: above the $500 ceiling even though 300 < 500.
+    const t = await liveSignal(h, { messageId: 61, text: 'Can you settle 300 TON for the audit?' });
+    if (t.smartDrafts[2].actionType === 'GRAM_TRANSFER_AND_TG_REPLY') {
+      const big = await api<{ error: string; message: string }>(h, 'POST', '/api/execute', { signalId: t.signalId, draftId: 3 });
+      expect(big.status).toBe(400);
+      expect(big.data.error).toBe('MAX_NOTIONAL_CAP');
+      expect(big.data.message).toContain('$540');
+    } else {
+      throw new Error(`expected a TON draft, got ${t.smartDrafts[2].actionType}`);
     }
   });
 });

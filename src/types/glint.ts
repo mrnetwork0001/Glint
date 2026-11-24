@@ -249,6 +249,8 @@ export type ExecutionStatus =
   | 'RESTING'
   /** HL entry FILLED but the TP/SL legs were rejected: warn and offer Close. */
   | 'PROTECTION_FAILED'
+  /** HL entry FILLED, TP/SL rejected, and the server closed the new position again (reduce-only). */
+  | 'PROTECTION_FAILED_CLOSED'
   /** TON/Gram wallet link built; the user still has to sign in their wallet. */
   | 'LINK_READY'
   /** Polymarket paper trade logged with real odds (no real bet). */
@@ -323,6 +325,8 @@ export interface ExecutionReceipt {
   /** True only when Hyperliquid testnet accepted the order (filled or resting). */
   hlExecutedLiveTestnet: boolean;
   hl: HlExecutionDetail | null;
+  /** Automatic reduce-only close sent because the entry's TP/SL legs were rejected (else null). */
+  protectionClose?: HlExecutionDetail | null;
   paper: {
     venue: 'POLYMARKET_PAPER';
     question: string;
