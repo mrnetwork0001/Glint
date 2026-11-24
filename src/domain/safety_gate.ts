@@ -80,6 +80,12 @@ export function evaluateSafetyGate(params: {
   replayKey?: string;
   now?: number;
   maxServerMarkAgeMs?: number;
+  /**
+   * Leverage of a position already open in the order's coin (0 / undefined when flat). A new entry
+   * adds to that position at ITS leverage, so the cap is checked against max(order, open).
+   * Defaults to hydrated.hyperliquid.openPosition when that context is for the order's coin.
+   */
+  openPositionLeverage?: number | null;
 }): SafetyGateEvaluation {
   const startNs = typeof performance !== 'undefined' ? performance.now() : 0;
   const cfg: SafetyBoundsConfig = tightenBounds(params.bounds);
@@ -135,8 +141,14 @@ export function evaluateSafetyGate(params: {
   });
 
   // 4. Leverage cap
-  const leverage = order?.leverage ?? 1.0;
-  const leverageOk = isReduceOnly || (leverage >= 1.0 && leverage <= cfg.maxLeverage);
+  const orderLeverage = order?.leverage ?? 1.0;
+  const ctxPos = hydrated.hyperliquid.coin === order?.coin && hydrated.hyperliquid.openPosition.side !== 'FLAT'
+    ? hydrated.hyperliquid.openPosition.leverage
+    : 0;
+  const openLev = isPerp ? Number(params.openPositionLeverage ?? ctxPos) || 0 : 0;
+  const leverage = Math.max(orderLeverage, openLev);
+  const leverageOk = isReduceOnly || (orderLeverage >= 1.0 && leverage <= cfg.maxLeverage);
+  const openTag = openLev > orderLeverage ? ` (open ${order?.coin} position is ${openLev.toFixed(1)}x)` : '';
   checks.push({
     id: 'MAX_LEVERAGE_CAP',
     name: `Max Leverage <= ${cfg.maxLeverage.toFixed(1)}x`,
@@ -144,8 +156,8 @@ export function evaluateSafetyGate(params: {
     detail: isReduceOnly
       ? 'Reduce-only close: no new leverage'
       : leverageOk
-        ? `${leverage.toFixed(1)}x <= ${cfg.maxLeverage.toFixed(1)}x cap`
-        : `${leverage.toFixed(1)}x exceeds ${cfg.maxLeverage.toFixed(1)}x cap`,
+        ? `${leverage.toFixed(1)}x <= ${cfg.maxLeverage.toFixed(1)}x cap${openTag}`
+        : `${leverage.toFixed(1)}x exceeds ${cfg.maxLeverage.toFixed(1)}x cap${openTag}`,
   });
 
   // 5. Price band against the reference mark (server-fetched on the server)
