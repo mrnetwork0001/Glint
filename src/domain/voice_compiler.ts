@@ -170,6 +170,19 @@ function closeDraft(
   };
 }
 
+/** True when the market question is phrased bearishly ("dip to", "below", "fall under"...). */
+export function isBearishQuestion(question: string): boolean {
+  return /\b(dip|dips|below|fall|falls|drop|drops|under|crash|crashes|lower|down)\b/i.test(question);
+}
+
+/**
+ * Picks the Polymarket side that AGREES with the signal: a bullish signal buys YES on a bullish
+ * question and NO on a bearish one ("Will ETH dip to $1,500?"), and vice versa.
+ */
+export function polyNoMatchesSignal(question: string, isBull: boolean): boolean {
+  return isBearishQuestion(question) === isBull;
+}
+
 function polyDraft(
   id: 1 | 2 | 3,
   hl: HyperliquidContext,
@@ -260,7 +273,7 @@ export function buildSmartDraftsForSignal(
   const draft2: SmartDraft = hasPosition(hl) && hl.markPx > 0
     ? closeDraft(2, hl, 0.5, o, 'AI_PRESET')
     : isPolyLive(poly)
-      ? polyDraft(2, hl, poly, false, 100, 'AI_PRESET')
+      ? polyDraft(2, hl, poly, polyNoMatchesSignal(poly.question, isBull), 100, 'AI_PRESET')
       : replyDraft(
           2,
           `TG Reply: "Passing on ${hl.coin} for now"`,
