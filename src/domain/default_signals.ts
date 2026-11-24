@@ -1,4 +1,4 @@
-import { buildSmartDraftsForSignal } from './voice_compiler.ts';
+import { buildSmartDraftsForSignal, type DraftOptions } from './voice_compiler.ts';
 import type {
   GramWalletContext,
   HydratedSignal,
@@ -14,44 +14,89 @@ export const WHITELISTED_ORIGINS = {
   TELEGRAM_DEEP_LINK: 'https://t.me',
 } as const;
 
+/**
+ * DEMO pairing session for the offline client preview / simulator only. It is labelled
+ * `demo: true`; the server never starts paired and never uses this session.
+ */
 export const DEFAULT_PAIRING_SESSION: PairingSession = {
-  code: '482-910',
+  code: '000-000',
   paired: true,
-  telegramHandle: '@mrnetwork_it',
-  telegramChatTitle: 'Daos Hub Dubai VIP Alpha',
-  hlTestnetAgentAddress: '0x71C95911E9a5D330f4D621842EC243EE1343292e',
+  telegramHandle: '@demo_wearer',
+  telegramChatTitle: 'DEMO (offline preview)',
+  hlTestnetAgentAddress: '',
   pairedAt: Date.now() - 120_000,
+  demo: true,
+  source: 'DEMO_BYPASS',
+  telegramUserId: null,
+  hlTestnetAccountAddress: '',
 };
 
-export function createHydratedSignal(params: {
-  signal: TelegramSignal;
-  hyperliquid: HyperliquidContext;
-  polymarket: PolymarketContext;
-  gramWallet: GramWalletContext;
-}): HydratedSignal {
+/** The server's initial state: nothing is paired until a real code is verified. */
+export const UNPAIRED_SESSION: PairingSession = {
+  code: '',
+  paired: false,
+  telegramHandle: '',
+  telegramChatTitle: '',
+  hlTestnetAgentAddress: '',
+  pairedAt: 0,
+  demo: false,
+  telegramUserId: null,
+  hlTestnetAccountAddress: '',
+};
+
+/** Chat id used for every demo seed signal (never a real Telegram chat). */
+export const DEMO_CHAT_ID = 'demo';
+
+export function signalIdOf(signal: Pick<TelegramSignal, 'chatId' | 'messageId'>): string {
+  return `${signal.chatId}:${signal.messageId}`;
+}
+
+export function createHydratedSignal(
+  params: {
+    signal: TelegramSignal;
+    hyperliquid: HyperliquidContext;
+    polymarket: PolymarketContext;
+    gramWallet: GramWalletContext;
+  } & Partial<Omit<HydratedSignal, 'signal' | 'hyperliquid' | 'polymarket' | 'gramWallet' | 'smartDrafts'>>,
+  draftOptions?: DraftOptions,
+): HydratedSignal {
   const smartDrafts = buildSmartDraftsForSignal(
     params.signal,
     params.hyperliquid,
     params.polymarket,
-    params.gramWallet
+    params.gramWallet,
+    draftOptions,
   );
   return {
+    signalId: signalIdOf(params.signal),
     ...params,
     smartDrafts,
   };
 }
 
-export function getInitialHydratedSignals(): HydratedSignal[] {
-  const now = Date.now();
+/**
+ * DEMO seed messages (text only). The server hydrates these with REAL Hyperliquid testnet and
+ * Polymarket data when GLINT_DEMO_SEED is on; they are always labelled demo and can never be
+ * replied to in Telegram (they are not real messages).
+ */
+export function getDemoSeedMessages(now = Date.now()): TelegramSignal[] {
+  return getInitialHydratedSignals(now).map((h) => h.signal);
+}
+
+/**
+ * Fully static DEMO cards for the offline client preview (simulator without backend).
+ * Every number here is made up: `demo: true`, `liveSource: false`, status 'DEMO'.
+ */
+export function getInitialHydratedSignals(now = Date.now()): HydratedSignal[] {
 
   const ethSignal: TelegramSignal = {
     messageId: 901,
-    chatId: '-100219847102',
-    chatTitle: 'Daos Hub Macro Desk',
+    chatId: DEMO_CHAT_ID,
+    chatTitle: 'DEMO Macro Desk',
     senderHandle: '@MacroDesk',
     rawText:
-      'ETH breaking 3,450 resistance after spot ETF inflow surge — adding 2x long exposure on Hyperliquid.',
-    distilledText: 'ETH breaking 3,450 on ETF inflow surge - adding 2x long here',
+      'ETH breaking resistance after a spot ETF inflow surge - adding 2x long exposure on Hyperliquid now.',
+    distilledText: 'ETH breaking resistance on ETF inflow surge - adding 2x long now',
     timestamp: now - 4_000,
     detectedTicker: 'ETH',
     detectedDirection: 'LONG',
@@ -64,8 +109,9 @@ export function getInitialHydratedSignals(): HydratedSignal[] {
     change24hPct: 4.8,
     fundingRateBp: 1.4,
     sparklinePts: [3310, 3342, 3335, 3380, 3405, 3398, 3429, 3452.4],
-    liveSource: true,
+    liveSource: false,
     endpointUrl: `${WHITELISTED_ORIGINS.HYPERLIQUID_TESTNET}/info`,
+    positionStatus: 'DEMO',
     openPosition: {
       szi: 0.45,
       entryPx: 3295.0,
@@ -81,24 +127,27 @@ export function getInitialHydratedSignals(): HydratedSignal[] {
     yesPriceCents: 68,
     delta1hCents: 9,
     volumeUsd: 4_820_000,
-    liveSource: true,
+    liveSource: false,
     endpointUrl: `${WHITELISTED_ORIGINS.POLYMARKET_CLOB}/markets`,
+    status: 'DEMO',
   };
 
   const ethGram: GramWalletContext = {
     recipientHandle: '@MacroDesk',
     suggestedUsdt: 150,
-    deepLink: `${WHITELISTED_ORIGINS.TELEGRAM_DEEP_LINK}/wallet?startattach=send-USDT-150`,
+    deepLink: '',
+    asset: 'USDT',
+    linkStatus: 'DEMO',
   };
 
   const solSignal: TelegramSignal = {
     messageId: 902,
-    chatId: '-100219847102',
-    chatTitle: 'TVM Founders War-Room',
+    chatId: DEMO_CHAT_ID,
+    chatTitle: 'DEMO War-Room',
     senderHandle: '@SolanaFlow',
     rawText:
-      'SOL perp funding turning positive as Firedancer validator throughput hits record — watching 215 breakout.',
-    distilledText: 'SOL perp funding flipping positive on Firedancer record - 215 breakout',
+      'SOL perp funding turning positive as validator throughput hits a record - long the breakout.',
+    distilledText: 'SOL funding flipping positive on throughput record - long breakout',
     timestamp: now - 25_000,
     detectedTicker: 'SOL',
     detectedDirection: 'LONG',
@@ -111,8 +160,9 @@ export function getInitialHydratedSignals(): HydratedSignal[] {
     change24hPct: 6.4,
     fundingRateBp: 2.1,
     sparklinePts: [199.5, 202.1, 204.8, 203.9, 208.4, 211.0, 213.2, 214.8],
-    liveSource: true,
+    liveSource: false,
     endpointUrl: `${WHITELISTED_ORIGINS.HYPERLIQUID_TESTNET}/info`,
+    positionStatus: 'DEMO',
     openPosition: {
       szi: 8.0,
       entryPx: 196.2,
@@ -128,24 +178,27 @@ export function getInitialHydratedSignals(): HydratedSignal[] {
     yesPriceCents: 74,
     delta1hCents: 11,
     volumeUsd: 3_190_000,
-    liveSource: true,
+    liveSource: false,
     endpointUrl: `${WHITELISTED_ORIGINS.POLYMARKET_CLOB}/markets`,
+    status: 'DEMO',
   };
 
   const solGram: GramWalletContext = {
     recipientHandle: '@SolanaFlow',
     suggestedUsdt: 200,
-    deepLink: `${WHITELISTED_ORIGINS.TELEGRAM_DEEP_LINK}/wallet?startattach=send-USDT-200`,
+    deepLink: '',
+    asset: 'USDT',
+    linkStatus: 'DEMO',
   };
 
   const btcSignal: TelegramSignal = {
     messageId: 903,
-    chatId: '-100219847102',
-    chatTitle: 'Dubai OTC Desk',
+    chatId: DEMO_CHAT_ID,
+    chatTitle: 'DEMO OTC Desk',
     senderHandle: '@DubaiDesk',
     rawText:
-      'BTC testing 98,500 psychological wall before FOMC minutes — trimming leveraged longs or hedging short.',
-    distilledText: 'BTC testing 98,500 wall ahead of FOMC - hedging short exposure',
+      'BTC rejected at the range high before FOMC minutes - hedging with a short here.',
+    distilledText: 'BTC rejected at range high ahead of FOMC - hedging short',
     timestamp: now - 68_000,
     detectedTicker: 'BTC',
     detectedDirection: 'SHORT',
@@ -158,8 +211,9 @@ export function getInitialHydratedSignals(): HydratedSignal[] {
     change24hPct: -1.2,
     fundingRateBp: 0.9,
     sparklinePts: [99400, 99120, 99280, 98950, 98710, 98800, 98590, 98420],
-    liveSource: true,
+    liveSource: false,
     endpointUrl: `${WHITELISTED_ORIGINS.HYPERLIQUID_TESTNET}/info`,
+    positionStatus: 'DEMO',
     openPosition: {
       szi: 0.05,
       entryPx: 95200.0,
@@ -175,23 +229,26 @@ export function getInitialHydratedSignals(): HydratedSignal[] {
     yesPriceCents: 61,
     delta1hCents: -4,
     volumeUsd: 9_450_000,
-    liveSource: true,
+    liveSource: false,
     endpointUrl: `${WHITELISTED_ORIGINS.POLYMARKET_CLOB}/markets`,
+    status: 'DEMO',
   };
 
   const btcGram: GramWalletContext = {
     recipientHandle: '@DubaiDesk',
     suggestedUsdt: 250,
-    deepLink: `${WHITELISTED_ORIGINS.TELEGRAM_DEEP_LINK}/wallet?startattach=send-USDT-250`,
+    deepLink: '',
+    asset: 'USDT',
+    linkStatus: 'DEMO',
   };
 
   const tonSignal: TelegramSignal = {
     messageId: 904,
-    chatId: '-100219847102',
-    chatTitle: 'TVM Ventures Syndicate',
+    chatId: DEMO_CHAT_ID,
+    chatTitle: 'DEMO Ventures Syndicate',
     senderHandle: '@TVMPartner',
     rawText:
-      'TON ecosystem mini-app settlement volume up 18% this week — can we settle the 180 USDT audit tranche via Gram Wallet?',
+      'TON mini-app settlement volume up 18% this week - can you settle 180 USDT for the audit tranche?',
     distilledText: 'TON mini-app volume +18% - settle 180 USDT tranche via Gram Wallet?',
     timestamp: now - 140_000,
     detectedTicker: 'TON',
@@ -201,12 +258,14 @@ export function getInitialHydratedSignals(): HydratedSignal[] {
 
   const tonHl: HyperliquidContext = {
     coin: 'TON',
+    tradable: false,
     markPx: 6.48,
     change24hPct: 5.9,
     fundingRateBp: 1.1,
     sparklinePts: [6.08, 6.14, 6.19, 6.22, 6.31, 6.39, 6.44, 6.48],
-    liveSource: true,
+    liveSource: false,
     endpointUrl: `${WHITELISTED_ORIGINS.HYPERLIQUID_TESTNET}/info`,
+    positionStatus: 'DEMO',
     openPosition: {
       szi: 120,
       entryPx: 5.95,
@@ -222,36 +281,44 @@ export function getInitialHydratedSignals(): HydratedSignal[] {
     yesPriceCents: 82,
     delta1hCents: 3,
     volumeUsd: 1_640_000,
-    liveSource: true,
+    liveSource: false,
     endpointUrl: `${WHITELISTED_ORIGINS.POLYMARKET_CLOB}/markets`,
+    status: 'DEMO',
   };
 
   const tonGram: GramWalletContext = {
     recipientHandle: '@TVMPartner',
     suggestedUsdt: 180,
-    deepLink: `${WHITELISTED_ORIGINS.TELEGRAM_DEEP_LINK}/wallet?startattach=send-USDT-180`,
+    deepLink: '',
+    asset: 'USDT',
+    linkStatus: 'DEMO',
   };
 
+  const demoMeta = { demo: true, source: 'DEMO_SEED' as const, trackRecord: null, noise: null, invoice: null };
   return [
     createHydratedSignal({
+      ...demoMeta,
       signal: ethSignal,
       hyperliquid: ethHl,
       polymarket: ethPoly,
       gramWallet: ethGram,
     }),
     createHydratedSignal({
+      ...demoMeta,
       signal: solSignal,
       hyperliquid: solHl,
       polymarket: solPoly,
       gramWallet: solGram,
     }),
     createHydratedSignal({
+      ...demoMeta,
       signal: btcSignal,
       hyperliquid: btcHl,
       polymarket: btcPoly,
       gramWallet: btcGram,
     }),
     createHydratedSignal({
+      ...demoMeta,
       signal: tonSignal,
       hyperliquid: tonHl,
       polymarket: tonPoly,
