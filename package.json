@@ -16,7 +16,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm run build && npm test && evenhub pack app.json dist -o glint.ehpk && maticsh-urls .",
-    "import:telegram": "tsx scripts/import_telegram_export.ts"
+    "import:telegram": "tsx scripts/import_telegram_export.ts",
+    "build:site": "vite build --config vite.site.config.ts"
   },
   "dependencies": {
     "@evenrealities/even_hub_sdk": "^0.0.16",
