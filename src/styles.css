@@ -400,3 +400,110 @@ body {
 .check-fail {
   color: var(--accent-red);
 }
+
+/* ---- honest status / provenance markers ---- */
+.status-pill.warn {
+  border-color: var(--accent-amber);
+  color: var(--accent-amber);
+}
+
+.tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  vertical-align: middle;
+}
+
+.tag-demo {
+  color: var(--accent-amber);
+}
+
+.tag-manual {
+  color: #7fb7ff;
+}
+
+.tag-live {
+  color: var(--g2-bright-4);
+}
+
+.card-meta {
+  margin-top: 4px;
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  word-break: break-word;
+}
+
+.item-card.muted {
+  color: var(--text-muted);
+}
+
+.item-card.err,
+.form-msg.err,
+.err {
+  color: var(--accent-red);
+}
+
+.item-card.alert {
+  border-color: var(--accent-red);
+}
+
+.ok {
+  color: var(--g2-bright-4);
+}
+
+.warn {
+  color: var(--accent-amber);
+}
+
+.health-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 5px 0;
+  border-bottom: 1px dashed var(--border-green);
+}
+
+.health-row > span:first-child {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.health-row > span:last-child {
+  text-align: right;
+}
+
+.form-msg {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  min-height: 1em;
+}
+
+.form-msg.ok {
+  color: var(--g2-bright-4);
+}
+
+.form-msg.muted {
+  color: var(--text-muted);
+}
+
+textarea.input-dark {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--font-mono);
+}
+
+.item-card a,
+.card-meta a {
+  color: var(--g2-bright-3);
+}
+
+.item-card[data-signal-key] {
+  cursor: pointer;
+}
