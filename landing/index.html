@@ -252,19 +252,20 @@
               <div class="gate__intro">
                 <h3>A safety check you can read</h3>
                 <p>
-                  Before anything is sent, a fixed set of rules runs on the server. No AI decides
+                  Before anything is sent, nine fixed rules run on the server. No AI decides
                   whether your order goes through. If one rule fails, nothing is sent, and the glasses
                   tell you which one.
                 </p>
               </div>
               <ul class="checks">
-                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Testnet only</strong><span>Orders can only go to Hyperliquid testnet or a paper trade.</span></div></li>
-                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>$500 per order, at most</strong><span>Lower it in settings. You cannot raise it.</span></div></li>
-                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>3&times; leverage, at most</strong><span>Anything higher is refused.</span></div></li>
-                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Price close to market</strong><span>Within 1.5% of the live price, so a stale or misheard number is caught.</span></div></li>
-                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Slippage limit</strong><span>Expected slippage must stay under 0.35%.</span></div></li>
-                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>No double sends</strong><span>The same action on the same message can only run once.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Testnet only</strong><span>Orders can only go to Hyperliquid testnet, a Polymarket paper trade, or a payment link you sign in your own wallet.</span></div></li>
                 <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Paired account</strong><span>Your glasses must be paired with your Telegram account.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>$10 to $500 per order</strong><span>Hyperliquid will not take an order under $10. You can lower the $500 ceiling in settings, but not raise it.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>3&times; leverage, at most</strong><span>Anything higher is refused, including adding to a position that is already above it.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Price close to market</strong><span>Within 1.5% of the live price, which the server fetches itself, so a stale or misheard number is caught.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Slippage limit</strong><span>Expected slippage must stay at or under 0.35%.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>Stop-loss and take-profit</strong><span>Every new position must go out with both attached, or it is not sent.</span></div></li>
+                <li><span class="checks__mark" aria-hidden="true"></span><div><strong>No double sends</strong><span>The same action on the same message can only run once.</span></div></li>
                 <li><span class="checks__mark" aria-hidden="true"></span><div><strong>A sensible reply</strong><span>The message to the group is between 2 and 280 characters.</span></div></li>
               </ul>
             </article>

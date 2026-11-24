@@ -87,7 +87,7 @@ const FRAMES: Record<string, Frame> = {
       '1. HL TESTNET: BUY $250 ETH @ ~$3,452.40 (2.0x)',
       { t: '   SL $3,383.40   TP $3,590.50   attached', l: 3 },
       '2. TG: reply @MacroDesk "In ETH long @ $3,452"',
-      { t: '3. 8/8 CHECKS PASS | $250<=$500 | 2.0x<=3.0x', l: 3 },
+      { t: '3. 9/9 CHECKS PASS | $250<=$500 | 2.0x<=3.0x', l: 3 },
     ],
     ftr: '[TAP] Execute both         [2x TAP] Cancel',
     caption: 'Exactly what will be sent, with stop-loss, take-profit and the result of every check.',
