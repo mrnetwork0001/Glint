@@ -332,6 +332,34 @@ describe('TelegramBot commands', () => {
     expect(pairing.verifyCode(code)).toMatchObject({ ok: false, reason: 'used' });
   });
 
+  it('/pair only issues codes to GLINT_TELEGRAM_OWNER_IDS (deny by default from env)', async () => {
+    const sendOk = () => ok({ message_id: 1, chat: { id: 1 }, date: 1 });
+    // No owner configured: nobody gets a code, the caller is told their id.
+    const a = fakeTelegram({ sendMessage: sendOk });
+    const pairingA = new PairingManager();
+    const fromEnvA = TelegramBot.fromEnv({ fetchImpl: a.fetchImpl, pairing: pairingA }, { TELEGRAM_BOT_TOKEN: TOKEN });
+    expect(fromEnvA.ok).toBe(true);
+    if (!fromEnvA.ok) return;
+    await fromEnvA.bot.handleUpdate(textUpdate(1, '/pair'));
+    const textA = String(a.calls.filter((c) => c.method === 'sendMessage').at(-1)?.params.text);
+    expect(textA).toMatch(/GLINT_TELEGRAM_OWNER_IDS=42/);
+    expect(textA).not.toMatch(/\d{3}-\d{3}/);
+
+    // Someone else is the owner: refused.
+    const b = fakeTelegram({ sendMessage: sendOk });
+    const fromEnvB = TelegramBot.fromEnv({ fetchImpl: b.fetchImpl, pairing: new PairingManager() }, { TELEGRAM_BOT_TOKEN: TOKEN, GLINT_TELEGRAM_OWNER_IDS: '999' });
+    if (!fromEnvB.ok) throw new Error('bot');
+    await fromEnvB.bot.handleUpdate(textUpdate(1, '/pair'));
+    expect(String(b.calls.filter((c) => c.method === 'sendMessage').at(-1)?.params.text)).toMatch(/only pairs with its owner/);
+
+    // The owner gets a code.
+    const c = fakeTelegram({ sendMessage: sendOk });
+    const fromEnvC = TelegramBot.fromEnv({ fetchImpl: c.fetchImpl, pairing: new PairingManager() }, { TELEGRAM_BOT_TOKEN: TOKEN, GLINT_TELEGRAM_OWNER_IDS: '999, 42' });
+    if (!fromEnvC.ok) throw new Error('bot');
+    await fromEnvC.bot.handleUpdate(textUpdate(1, '/pair'));
+    expect(c.calls.filter((x) => x.method === 'sendMessage').some((x) => /\d{3}-\d{3}/.test(String(x.params.text)))).toBe(true);
+  });
+
   it('/follow and /unfollow toggle the followed list in groups only', async () => {
     const onFollow = vi.fn();
     const { bot: b, calls } = botWith(new PairingManager(), onFollow);

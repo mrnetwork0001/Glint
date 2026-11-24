@@ -224,6 +224,11 @@ export interface RequireTelegramInitDataOptions {
    * Strongly recommended: anyone can open a bot's Mini App.
    */
   allowedUserIds?: readonly number[];
+  /**
+   * When true and `allowedUserIds` is empty, every user is refused (403 USER_NOT_ALLOWED) and the
+   * error tells the caller their own user id so the operator can add it. Default false.
+   */
+  denyWhenEmpty?: boolean;
 }
 
 /** Error body returned by the middleware. */
@@ -268,6 +273,15 @@ export function requireTelegramInitData(
     if (!result.ok) {
       const body: TelegramAuthErrorBody = { ok: false, code: result.reason, error: result.message };
       res.status(STATUS_BY_REASON[result.reason]).json(body);
+      return;
+    }
+    if (allowed.length === 0 && options.denyWhenEmpty) {
+      const body: TelegramAuthErrorBody = {
+        ok: false,
+        code: 'USER_NOT_ALLOWED',
+        error: `No owner is configured on this Glint server. If this is your server, set GLINT_TELEGRAM_OWNER_IDS=${result.data.user.id} in its .env and restart it.`,
+      };
+      res.status(403).json(body);
       return;
     }
     if (allowed.length > 0 && !allowed.includes(result.data.user.id)) {

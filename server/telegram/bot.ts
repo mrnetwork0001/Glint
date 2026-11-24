@@ -25,6 +25,7 @@ import {
   telegramHandleOf,
   type TelegramIdentity,
 } from './pairing.ts';
+import { parseAllowedUserIds } from './init_data.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Telegram wire types (subset)                                             */
@@ -147,6 +148,12 @@ export interface TelegramBotOptions {
   initialFollowedChatIds?: Iterable<string>;
   /** Only emit messages from followed chats. Default true. */
   requireFollow?: boolean;
+  /**
+   * Telegram user ids allowed to get a pairing code with /pair (GLINT_TELEGRAM_OWNER_IDS).
+   * undefined = anyone (library default); [] = nobody, and /pair answers with the caller's id so
+   * the operator can add it. TelegramBot.fromEnv always sets it from the environment.
+   */
+  pairingAllowedUserIds?: readonly number[];
   /** When a session is active, only the paired Telegram user may /follow or /unfollow. Default true. */
   restrictFollowToPairedUser?: boolean;
   /** getUpdates long-poll timeout in seconds. Default 25. */
@@ -323,6 +330,7 @@ export class TelegramBot {
         ...opts,
         token,
         initialFollowedChatIds: [...fromEnvChats, ...(opts.initialFollowedChatIds ?? [])],
+        pairingAllowedUserIds: opts.pairingAllowedUserIds ?? parseAllowedUserIds(env.GLINT_TELEGRAM_OWNER_IDS),
       });
       return { ok: true, bot };
     } catch (err) {
@@ -654,6 +662,17 @@ export class TelegramBot {
   private async handlePair(msg: TgMessage, n: IncomingTelegramMessage, isGroup: boolean): Promise<void> {
     if (!msg.from || msg.from.is_bot) {
       await this.sendReply(n.chatId, 'Pairing needs a real Telegram user account.', n.messageId);
+      return;
+    }
+    const owners = this.opts.pairingAllowedUserIds;
+    if (owners && !owners.includes(msg.from.id)) {
+      await this.sendReply(
+        n.chatId,
+        owners.length === 0
+          ? `This Glint server has no owner yet. Your Telegram user id is ${msg.from.id}. If this is your server, set GLINT_TELEGRAM_OWNER_IDS=${msg.from.id} in its .env, restart it and send /pair again.`
+          : 'This Glint server only pairs with its owner.',
+        n.messageId,
+      );
       return;
     }
     const identity: TelegramIdentity = {
