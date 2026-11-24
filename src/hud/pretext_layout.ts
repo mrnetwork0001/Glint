@@ -136,6 +136,38 @@ export function fitG2Block(
 }
 
 /**
+ * Word-wraps free text (e.g. a server error message) into at most `maxLines` HUD lines that each fit
+ * `maxPx`. The last line is pixel-truncated when the text does not fit. Every line is sanitized.
+ */
+export function wrapG2Lines(
+  rawText: string,
+  maxPx: number = G2_DISPLAY.CONTENT_WIDTH,
+  maxLines = 2
+): string[] {
+  const clean = sanitizeForG2Font(rawText.replace(/\s+/g, ' ').trim()).text;
+  if (!clean) return [];
+  const words = clean.split(' ');
+  const lines: string[] = [];
+  let current = '';
+  let i = 0;
+  for (; i < words.length; i++) {
+    const candidate = current ? `${current} ${words[i]}` : words[i];
+    if (getTextWidth(candidate) <= maxPx) {
+      current = candidate;
+      continue;
+    }
+    if (current) lines.push(current);
+    current = words[i];
+    if (lines.length === maxLines - 1) break;
+  }
+  if (lines.length < maxLines) {
+    const rest = i < words.length ? [current, ...words.slice(i + 1)].join(' ') : current;
+    if (rest) lines.push(rest);
+  }
+  return lines.slice(0, maxLines).map((l) => pxTruncate(l, maxPx));
+}
+
+/**
  * Generates a compact monochrome grayscale byte buffer (`number[]`) for G2's `ImageContainerProperty`
  * (`120 x 36` pixels, within the 20..288 x 20..144 firmware bounds) plotting a live price sparkline.
  */
@@ -148,16 +180,18 @@ export function generateSparklineRawData(
   const safeHeight = Math.max(20, Math.min(144, height));
   const buf = new Array<number>(safeWidth * safeHeight).fill(0);
 
-  const series = points.length >= 2 ? points : [100, 101, 100.5, 102, 103, 102.8, 104];
-  const minVal = Math.min(...series);
-  const maxVal = Math.max(...series);
-  const span = maxVal - minVal || 1;
-
   // Draw subtle top/bottom horizontal reference ticks
   for (let x = 0; x < safeWidth; x += 4) {
     buf[x] = 64;
     buf[(safeHeight - 1) * safeWidth + x] = 64;
   }
+
+  // No real price history (e.g. market data unavailable): show only the empty frame, never a made-up curve.
+  const series = points.filter((p) => Number.isFinite(p));
+  if (series.length < 2) return buf;
+  const minVal = Math.min(...series);
+  const maxVal = Math.max(...series);
+  const span = maxVal - minVal || 1;
 
   // Plot connected sparkline curve with 16-level green luminance
   let prevX = 0;

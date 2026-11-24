@@ -20,6 +20,7 @@ import {
   type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk';
 import type { EvenGlassesBridgeLike } from './glint_hud.ts';
+import { BrowserMic } from './browser_mic.ts';
 
 export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
   readonly isNativeEvenWebView: boolean;
@@ -28,6 +29,9 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
   private statusListeners = new Set<(status: DeviceStatus) => void>();
   private storage = new Map<string, string>();
   private audioOpen = false;
+  private readonly browserMic = new BrowserMic();
+  /** Last browser-twin microphone error (null when fine or not used). */
+  micError: string | null = null;
 
   constructor() {
     const win =
@@ -57,7 +61,7 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
       try {
         return await this.nativeBridge.createStartUpPageContainer(container);
       } catch {
-        return StartUpPageCreateResult.success;
+        return StartUpPageCreateResult.invalid;
       }
     }
     return StartUpPageCreateResult.success;
@@ -72,7 +76,7 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
       try {
         return await this.nativeBridge.rebuildPageContainer(container);
       } catch {
-        return true;
+        return false;
       }
     }
     return true;
@@ -83,7 +87,7 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
       try {
         return await this.nativeBridge.textContainerUpgrade(container);
       } catch {
-        return true;
+        return false;
       }
     }
     return true;
@@ -96,7 +100,7 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
       try {
         return await this.nativeBridge.updateImageRawData(data);
       } catch {
-        return ImageRawDataUpdateResult.success;
+        return ImageRawDataUpdateResult.imageException;
       }
     }
     return ImageRawDataUpdateResult.success;
@@ -111,10 +115,28 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
       try {
         return await this.nativeBridge.audioControl(isOpen, source);
       } catch {
-        return true;
+        return false;
       }
     }
-    return true;
+    // Desktop browser twin: use the computer's real microphone (no synthetic audio).
+    if (!isOpen) {
+      await this.browserMic.stop();
+      return true;
+    }
+    const ok = await this.browserMic.start((pcm) => {
+      if (!this.audioOpen) return;
+      this.dispatch({
+        audioEvent: new AudioEvent({
+          audioPcm: pcm,
+          source: AudioInputSource.Phone,
+          direction: null,
+          speakerRole: AudioSpeakerRole.Unknown,
+        }),
+      });
+    });
+    this.micError = ok ? null : this.browserMic.lastError;
+    if (!this.audioOpen) await this.browserMic.stop(); // released before the mic opened
+    return ok;
   }
 
   async setLocalStorage(key: string, value: string): Promise<boolean> {
@@ -149,15 +171,8 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
 
   onDeviceStatusChanged(callback: (status: DeviceStatus) => void): () => void {
     this.statusListeners.add(callback);
-    const initial = new DeviceStatus({
-      sn: 'G2-DUBAI-01',
-      connectType: DeviceConnectType.Connected,
-      isWearing: true,
-      batteryLevel: 94,
-      isCharging: false,
-      isInCase: false,
-    });
-    callback(initial);
+    // Real device status only comes from the Even Hub WebView. The desktop twin reports nothing,
+    // so the UI shows "no glasses" instead of a made-up battery level.
     return () => {
       this.statusListeners.delete(callback);
     };
@@ -210,20 +225,6 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
           eventSource: source,
         }),
       });
-      if (this.audioOpen) {
-        const samplePcm = new Uint8Array(640);
-        for (let i = 0; i < samplePcm.length; i++) {
-          samplePcm[i] = (i * 17 + 43) & 0xff;
-        }
-        this.dispatch({
-          audioEvent: new AudioEvent({
-            audioPcm: samplePcm,
-            source: AudioInputSource.Glasses,
-            direction: 0,
-            speakerRole: AudioSpeakerRole.Self,
-          }),
-        });
-      }
     } else if (gesture === 'HOLD_RELEASE') {
       this.dispatch({
         sysEvent: new Sys_ItemEvent({
