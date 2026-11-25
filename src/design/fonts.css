@@ -1,0 +1,61 @@
+/*
+ * Glint type: IBM Plex (SIL OFL 1.1, see landing/fonts/OFL.txt), self-hosted.
+ * --------------------------------------------------------------------------
+ * Shared by the landing page and the glasses console. One copy of each file
+ * lives in landing/fonts/; Vite fingerprints them into assets/ at build time.
+ * Only the seven weights the two pages use are declared.
+ *
+ *   IBM Plex Sans            400, 500, 600   body, UI
+ *   IBM Plex Sans Condensed  500, 600        headings, section numbers
+ *   IBM Plex Mono            400, 500        labels, data, the G2 display
+ */
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("../../landing/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("../../landing/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("../../landing/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Condensed";
+  src: url("../../landing/fonts/ibm-plex-sans-condensed-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Condensed";
+  src: url("../../landing/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("../../landing/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("../../landing/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
