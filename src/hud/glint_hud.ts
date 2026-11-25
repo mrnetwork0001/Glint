@@ -17,15 +17,20 @@ import {
   TextContainerUpgrade,
   type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk';
+import { getTextWidth } from '@evenrealities/pretext';
 import {
   G2_DISPLAY,
   fitG2Block,
   fitG2Line,
   generateSparklineRawData,
+  sanitizeForG2Font,
   wrapG2Lines,
 } from './pretext_layout.ts';
+import { BUSY_OFF, busyExpired, isUrgentAlert, startBusy, summarizeHeld } from '../domain/busy_mode.ts';
 import { defaultReplayKey, evaluateSafetyGate } from '../domain/safety_gate.ts';
+import { secondOpinionForSignal } from '../domain/second_opinion.ts';
 import { compileVoiceCommand } from '../domain/voice_compiler.ts';
+import { classifyVoiceIntent } from '../domain/voice_intent.ts';
 import type { GuardianAlert } from '../domain/position_guardian.ts';
 import type {
   ExecutionReceipt,
@@ -36,6 +41,16 @@ import type {
   SmartDraft,
   TelegramDeliveryDetail,
 } from '../types/glint.ts';
+import type {
+  AskAnswer,
+  AssistSource,
+  BusyState,
+  HeldSummary,
+  PriceAlert,
+  PriceAlertEvent,
+  ThreadAssist,
+  WalletView,
+} from '../types/glint_plus.ts';
 
 /**
  * Minimal bridge interface compatible with both `@evenrealities/even_hub_sdk` EvenAppBridge
@@ -62,13 +77,27 @@ export type GlintHudPhase =
   | 'UNDO_COUNTDOWN'
   | 'EXECUTING'
   | 'GUARDIAN_ALERT'
-  | 'DIGEST';
+  | 'DIGEST'
+  /** Wallet glance: account value, positions with a liquidation meter, TON balance. */
+  | 'WALLET'
+  /** Waiting for the assistant's answer / showing it. */
+  | 'ASKING'
+  | 'ASK_ANSWER'
+  /** Waiting for the thread summary / showing it with 3 replies to pick from. */
+  | 'THREAD_LOADING'
+  | 'THREAD'
+  /** A price alert the wearer set has fired (interrupts like a guardian alert). */
+  | 'PRICE_ALERT'
+  /** Busy mode's quiet frame / the "while you were busy" summary shown when it ends. */
+  | 'BUSY'
+  | 'CATCH_UP';
 
 /** Guardian alert as pushed by the server (`guardian` SSE event). */
 export type HudGuardianAlert = GuardianAlert & { alertId?: string; resolved?: boolean };
 
 export type DraftRef = 1 | 2 | 3 | 'voice';
-export type CommandSource = 'PRESET' | 'STT' | 'TYPED';
+/** SUGGESTED = a reply the assistant proposed and the wearer picked (neither spoken nor typed). */
+export type CommandSource = 'PRESET' | 'STT' | 'TYPED' | 'SUGGESTED';
 
 /** A failure as the client can honestly know it. */
 export interface FailureOutcome {
@@ -94,6 +123,18 @@ export type CloseOutcome = { kind: 'CLOSED'; result: CloseResult } | FailureOutc
 export type TranscribeOutcome =
   | { ok: true; text: string; engine: string; ms: number }
   | { ok: false; error: string; message: string };
+
+/** A failed read / assistant call: the server's code and message, or a client-side one. */
+export interface AssistFailure {
+  ok: false;
+  error: string;
+  message: string;
+}
+
+export type WalletOutcome = { ok: true; wallet: WalletView } | AssistFailure;
+export type AskOutcome = { ok: true; answer: AskAnswer } | AssistFailure;
+export type ThreadOutcome = { ok: true; thread: ThreadAssist } | AssistFailure;
+export type PriceAlertOutcome = { ok: true; alert: PriceAlert } | AssistFailure;
 
 /** Server answer of POST /api/execute/preview (the authoritative safety gate). */
 export interface ServerPreview {
@@ -123,11 +164,27 @@ export interface CloseRequest {
   alertId?: string;
 }
 
+/**
+ * A short confirmation or error of a feature that sends nothing to an exchange or to Telegram
+ * (ask, wallet, price alerts, thread summary, busy mode). `message` is one plain sentence for the
+ * companion; `hudLines` is what the glasses show under the `title` header.
+ */
+export interface HudNotice {
+  kind: 'NOTICE';
+  tone: 'INFO' | 'ERROR';
+  title: string;
+  message: string;
+  hudLines: string[];
+  /** True while the request behind it is still running (e.g. "Setting price alert..."). */
+  pending?: boolean;
+}
+
 export type HudToast =
   | { kind: 'RECEIPT'; receipt: ExecutionReceipt }
   | { kind: 'FAILED'; outcome: FailureOutcome; what: string }
   | { kind: 'CLOSED'; result: CloseResult }
-  | { kind: 'VOICE_ERROR'; error: string; message: string };
+  | { kind: 'VOICE_ERROR'; error: string; message: string }
+  | HudNotice;
 
 export interface DigestView {
   totalCount: number;
@@ -162,6 +219,23 @@ export interface HudSnapshot {
   connected: boolean;
   digestCount: number;
   linkStatus: string;
+  /** The wallet view on screen (WALLET phase, refreshed every 10 s); null while loading, on error and in every other frame. */
+  wallet: WalletView | null;
+  /** Last assistant answer (kept after the frame is left). */
+  askAnswer: AskAnswer | null;
+  /** Last thread summary (kept after the frame is left). */
+  thread: ThreadAssist | null;
+  selectedReplyIndex: number;
+  busy: BusyState;
+  /**
+   * While busy: what is held so far. After busy mode ended: the catch-up summary, until the wearer
+   * has dismissed it. Otherwise null.
+   */
+  held: HeldSummary | null;
+  /** The price alert on screen (PRICE_ALERT phase), else null. */
+  priceAlert: PriceAlertEvent | null;
+  /** Plain sentence of the notice on screen (`toast.kind === 'NOTICE'`), else null. */
+  notice: string | null;
 }
 
 export interface GlintHudCallbacks {
@@ -171,7 +245,16 @@ export interface GlintHudCallbacks {
   /** Sends only ids to the server. Without it nothing is ever executed. */
   onExecute?: (req: ExecuteRequest) => Promise<ExecuteOutcome>;
   onClosePosition?: (req: CloseRequest) => Promise<CloseOutcome>;
-  onTranscribePcm?: (pcmChunks: Uint8Array[], hydrated: HydratedSignal) => Promise<TranscribeOutcome>;
+  /** `hydrated` is the signal on screen, or null when voice is used with no signal (ask, wallet, ...). */
+  onTranscribePcm?: (pcmChunks: Uint8Array[], hydrated: HydratedSignal | null) => Promise<TranscribeOutcome>;
+  /** GET /api/wallet. Without it the wallet frame says that no backend is connected. */
+  onWallet?: () => Promise<WalletOutcome>;
+  /** POST /api/ask: a read-only question for the assistant. It can never trade. */
+  onAsk?: (question: string, focusSignalId: string | null) => Promise<AskOutcome>;
+  /** POST /api/assist/thread: summary + 3 suggested replies for the chat of a signal. */
+  onThreadAssist?: (signalId: string) => Promise<ThreadOutcome>;
+  /** POST /api/alerts: the server parses the spoken text and watches the mark. */
+  onCreatePriceAlert?: (text: string, focusSignalId: string | null) => Promise<PriceAlertOutcome>;
 }
 
 export interface GlintHudOptions {
@@ -183,6 +266,8 @@ export interface GlintHudOptions {
   undoSeconds?: number;
   /** Length of one countdown step in ms (default 1000; tests use a few ms). */
   undoTickMs?: number;
+  /** Clock for busy mode (default Date.now). */
+  now?: () => number;
 }
 
 interface PendingAction {
@@ -193,19 +278,64 @@ interface PendingAction {
   draftId: DraftRef;
   voiceTranscript?: string;
   inputSource: CommandSource;
+  /** Gate line for a SUGGESTED reply: who proposed it. */
+  inputLabel?: string;
   localSafety: SafetyGateEvaluation;
   preview: 'PENDING' | PreviewOutcome | null;
 }
 
+type QueuedInterrupt = { kind: 'GUARDIAN'; alert: HudGuardianAlert } | { kind: 'PRICE'; event: PriceAlertEvent };
+type RawFrame = { header: string; lines: string[]; footer: string };
+
 const MAX_SIGNALS = 50;
 const MAIN_LINES = 5;
+/** localStorage key (via the bridge) of the busy mode state, so it survives a WebView reload. */
+export const BUSY_STORAGE_KEY = 'glint_busy';
+/** The wallet frame refreshes this often while it is open, and blinks danger lines once per tick. */
+export const WALLET_REFRESH_MS = 10_000;
+export const WALLET_TICK_MS = 1_000;
+const WALLET_REFRESH_TICKS = WALLET_REFRESH_MS / WALLET_TICK_MS;
+/** setTimeout cannot wait longer than this (2^31 - 1 ms); longer busy windows re-arm the timer. */
+const MAX_TIMER_MS = 2_147_483_647;
+/** init() waits this long for the stored busy state before starting without it. */
+const STORAGE_READ_TIMEOUT_MS = 1_500;
+/** Telegram dates are whole seconds on another clock: slack when comparing them with the busy start. */
+const HELD_CLOCK_SKEW_MS = 120_000;
+const NO_BACKEND_MESSAGE = 'No Glint backend connected';
+const NO_SIGNAL_MESSAGE = 'No signal on screen for that command';
+
+/** Frames a NEW signal may replace (never while busy). */
 const FOCUSABLE_PHASES: ReadonlySet<GlintHudPhase> = new Set(['GLANCE_READ', 'DIGEST']);
+/** Guardian and price alerts wait in the queue while one of these is on screen. */
 const ALERT_DEFER_PHASES: ReadonlySet<GlintHudPhase> = new Set([
   'UNDO_COUNTDOWN',
   'EXECUTING',
   'VOICE_CAPTURE',
   'VOICE_TRANSCRIBING',
+  'ASKING',
+  'THREAD_LOADING',
 ]);
+/** No new command, menu choice or voice capture can start from these. */
+const NO_ACTION_PHASES: ReadonlySet<GlintHudPhase> = new Set([
+  'UNDO_COUNTDOWN',
+  'EXECUTING',
+  'VOICE_TRANSCRIBING',
+  'GUARDIAN_ALERT',
+  'PRICE_ALERT',
+  'ASKING',
+  'THREAD_LOADING',
+]);
+/** Frames that come back after an alert was dismissed (everything else returns home). */
+const RESTORABLE_PHASES: ReadonlySet<GlintHudPhase> = new Set([
+  'INTENT_WRITE',
+  'DIGEST',
+  'WALLET',
+  'ASK_ANSWER',
+  'THREAD',
+  'RECEIPT_TOAST',
+]);
+/** Frames with nothing in progress: busy mode may replace them the moment it is switched. */
+const IDLE_PHASES: ReadonlySet<GlintHudPhase> = new Set(['GLANCE_READ', 'DIGEST', 'BUSY', 'CATCH_UP']);
 
 export function signalKeyOf(h: HydratedSignal): string {
   return h.signalId ?? `${h.signal.chatId}:${h.signal.messageId}`;
@@ -297,6 +427,83 @@ export function undoHeaderLine(remaining: number): string {
   return `EXECUTING IN ${remaining}.. 2x TAP = UNDO`;
 }
 
+/** Who answered: "CLAUDE opus-5-5", "GROQ llama-3.3-70b-versatile", or RULES for a deterministic answer. */
+export function assistLabel(source: AssistSource, model?: string | null): string {
+  if (source === 'RULES') return 'RULES (no AI model)';
+  const short = (model ?? '').split('/').pop()?.replace(/^claude-/i, '').trim() ?? '';
+  return short ? `${source} ${short}` : source;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Local time as ASCII "14:05", with the date ("14:05 Nov 27") when it is not the same day as `now`. */
+export function clockLabel(at: number, now: number = at): string {
+  const d = new Date(at);
+  if (!Number.isFinite(d.getTime())) return '--:--';
+  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const n = new Date(now);
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay ? hhmm : `${hhmm} ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+function fitsHud(text: string, maxPx: number): boolean {
+  return getTextWidth(sanitizeForG2Font(text).text) <= maxPx;
+}
+
+/**
+ * Header with one part that may be shortened (a chat title), so the part after it (who wrote the
+ * summary) is never the one the 420 px header container cuts off.
+ */
+function fitHeader(prefix: string, flex: string, suffix: string): string {
+  let mid = flex.replace(/\s+/g, ' ').trim();
+  if (fitsHud(`${prefix}${mid}${suffix}`, G2_DISPLAY.HEADER_WIDTH)) return `${prefix}${mid}${suffix}`;
+  while (mid.length > 1 && !fitsHud(`${prefix}${mid}..${suffix}`, G2_DISPLAY.HEADER_WIDTH)) mid = mid.slice(0, -1).trimEnd();
+  return `${prefix}${mid}..${suffix}`;
+}
+
+/**
+ * Footers are one line. Takes the first candidate that fits with `suffix` (digest count, link
+ * status), so a long status shortens the gesture hints instead of being cut off itself.
+ */
+function fitFooter(candidates: string[], suffix = ''): string {
+  for (const c of candidates) {
+    if (fitsHud(`${c}${suffix}`, G2_DISPLAY.CONTENT_WIDTH)) return `${c}${suffix}`;
+  }
+  return `${candidates[candidates.length - 1] ?? ''}${suffix}`;
+}
+
+function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * Body lines for a failed request: the server's own message, except for the session errors, whose
+ * message is written for developers ("POST /api/pair ... Bearer"); the wearer just needs to pair.
+ */
+function failureLines(f: Pick<AssistFailure, 'error' | 'message'>, fallback: string): string[] {
+  if (f.error === 'SESSION_REQUIRED' || f.error === 'SESSION_INVALID') {
+    return ['This device is not paired with the Glint server.', 'Pair it first: send /pair to the Glint bot for a code.'];
+  }
+  return wrapG2Lines(f.message || fallback, G2_DISPLAY.CONTENT_WIDTH, 3);
+}
+
+function failureFromError(err: unknown): AssistFailure {
+  return { ok: false, error: 'CLIENT_ERROR', message: err instanceof Error ? err.message : String(err) };
+}
+
+/** Validates a stored busy state; anything else (missing, corrupt, off) is "not busy". */
+function parseBusyState(raw: string, now: number): BusyState | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<BusyState> | null;
+    if (!v || v.enabled !== true) return null;
+    const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+    return { enabled: true, since: num(v.since) ?? now, until: num(v.until) };
+  } catch {
+    return null;
+  }
+}
+
 /* ------------------------------- controller ------------------------------- */
 
 /**
@@ -304,7 +511,26 @@ export function undoHeaderLine(remaining: number): string {
  * `@evenrealities/even_hub_sdk` and `@evenrealities/pretext`.
  *
  * Honesty rules: the HUD never invents a receipt, order id, hash, transcript or "pass" result.
- * Everything that claims an action happened comes from the server's response.
+ * Everything that claims an action happened comes from the server's response. The same holds for
+ * the assistant-era frames: wallet lines, answers, summaries and price alerts are shown as the
+ * server sent them (labelled RULES when no language model wrote them), and a failed request shows
+ * the failure, never a stand-in value.
+ *
+ * Gestures per frame (the footer of each frame says the same):
+ *   feed / idle     tap = drafts, 2x tap = wallet, swipe = next / previous signal, hold = voice
+ *   drafts          swipe = pick, tap = safety gate, 2x tap = back
+ *   safety gate     tap = start the undo countdown, 2x tap = cancel
+ *   undo countdown  2x tap = undo (nothing sent)
+ *   wallet          swipe = page, tap / 2x tap = back
+ *   ask answer      tap / 2x tap = back, hold = ask again
+ *   thread          swipe = pick a reply, tap = safety gate for `reply <text>`, 2x tap = back
+ *   guardian alert  tap = close the position, 2x tap = dismiss
+ *   price alert     tap / 2x tap = dismiss
+ *   busy            2x tap = end busy mode (then the catch-up summary), hold = voice
+ *   catch-up        tap / 2x tap = continue (held alerts, then the feed)
+ * Everything that sends something (an order, a paper trade, a wallet link, a Telegram reply) goes
+ * safety gate -> undo countdown -> server. Questions, the wallet, summaries and busy mode send
+ * nothing; a price alert only asks the server to watch a price.
  */
 export class GlintHudController {
   private bridge: EvenGlassesBridgeLike;
@@ -313,6 +539,7 @@ export class GlintHudController {
   private callbacks: GlintHudCallbacks;
   private readonly undoSeconds: number;
   private readonly undoTickMs: number;
+  private readonly now: () => number;
 
   private phase: GlintHudPhase = 'GLANCE_READ';
   private activeKey: string | null = null;
@@ -332,14 +559,54 @@ export class GlintHudController {
   private guardianAlert: HudGuardianAlert | null = null;
   private alertQueue: HudGuardianAlert[] = [];
   private seenAlertIds = new Set<string>();
+  /** Frame to restore after the alert on screen; GLANCE_READ means "home" (feed, or BUSY while busy). */
   private alertReturnPhase: GlintHudPhase = 'GLANCE_READ';
+
+  private priceAlert: PriceAlertEvent | null = null;
+  private priceAlertQueue: PriceAlertEvent[] = [];
+  private seenPriceAlertIds = new Set<string>();
+
+  private wallet: WalletView | null = null;
+  private walletError: AssistFailure | null = null;
+  private walletLoading = false;
+  private walletPage = 0;
+  private walletTicks = 0;
+  private walletBlinkOn = true;
+  private walletTimer: ReturnType<typeof setInterval> | null = null;
+
+  private askQuestion = '';
+  private askSource: CommandSource = 'TYPED';
+  private askAnswer: AskAnswer | null = null;
+  private askSeq = 0;
+  private askInFlight = false;
+
+  private thread: ThreadAssist | null = null;
+  private threadSignalKey: string | null = null;
+  private threadNotice: string | null = null;
+  private selectedReplyIndex = 0;
+  private threadSeq = 0;
+  private threadInFlight = false;
+
+  private busy: BusyState = BUSY_OFF;
+  /** True while the busy state on screen came from storage (the HUD did not see it start). */
+  private busyRestored = false;
+  private busyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Held while busy. Kept until the catch-up frame is dismissed, so nothing is dropped unseen. */
+  private heldSignals = new Map<string, HydratedSignal>();
+  private heldAlerts: HudGuardianAlert[] = [];
+  private heldPriceAlerts: PriceAlertEvent[] = [];
+  /** Summary to show (or being shown) after busy mode ended; null once dismissed. */
+  private catchUp: HeldSummary | null = null;
 
   private digest: DigestView = { totalCount: 0, chats: [] };
   private linkStatus = 'CONNECTING';
 
   private pageCreated = false;
+  /** Set by destroy(): no timer may be (re)started afterwards, e.g. by a late server answer. */
+  private destroyed = false;
   private micActive = false;
   private pcmChunks: Uint8Array[] = [];
+  private transcribeSeq = 0;
   private pcmBytesCaptured = 0;
   private lastVoiceTranscript = '';
   private voiceSource: CommandSource | null = null;
@@ -362,6 +629,7 @@ export class GlintHudController {
     this.callbacks = params.callbacks ?? {};
     this.undoSeconds = Math.max(1, Math.floor(params.undoSeconds ?? 3));
     this.undoTickMs = Math.max(1, params.undoTickMs ?? 1000);
+    this.now = params.now ?? (() => Date.now());
     this.activeKey = this.signals[0] ? signalKeyOf(this.signals[0]) : null;
   }
 
@@ -370,6 +638,7 @@ export class GlintHudController {
    * temple touchpad, R1 ring, menu and microphone events.
    */
   async init(): Promise<void> {
+    await this.restoreBusy();
     const frames = this.composeContainerTexts();
     this.currentHeader = frames.header;
     this.currentMain = frames.main;
@@ -433,6 +702,9 @@ export class GlintHudController {
           new MenuItemProperty({ itemID: 3, itemName: 'Next Signal' }),
           new MenuItemProperty({ itemID: 4, itemName: 'Safety Gate' }),
           new MenuItemProperty({ itemID: 5, itemName: 'Digest' }),
+          new MenuItemProperty({ itemID: 6, itemName: 'Wallet' }),
+          new MenuItemProperty({ itemID: 7, itemName: 'Thread summary' }),
+          new MenuItemProperty({ itemID: 8, itemName: 'Busy mode' }),
         ],
       }),
     };
@@ -467,7 +739,10 @@ export class GlintHudController {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.clearCountdown();
+    this.stopWalletTimer();
+    this.clearBusyTimer();
     this.unsubEvents?.();
     this.unsubStatus?.();
   }
@@ -511,7 +786,7 @@ export class GlintHudController {
       toast: this.toast,
       countdownRemaining: this.countdownRemaining,
       guardianAlert: this.guardianAlert,
-      queuedAlerts: this.alertQueue.length,
+      queuedAlerts: this.queuedCount(),
       micActive: this.micActive,
       pcmBytesCaptured: this.pcmBytesCaptured,
       lastVoiceTranscript: this.lastVoiceTranscript,
@@ -521,13 +796,22 @@ export class GlintHudController {
       connected: this.connected,
       digestCount: this.digest.totalCount,
       linkStatus: this.linkStatus,
+      wallet: this.wallet,
+      askAnswer: this.askAnswer,
+      thread: this.thread,
+      selectedReplyIndex: this.selectedReplyIndex,
+      busy: this.busy,
+      held: this.busy.enabled ? this.heldSummary() : this.catchUp,
+      priceAlert: this.priceAlert,
+      notice: this.toast?.kind === 'NOTICE' ? this.toast.message : null,
     };
   }
 
   /**
    * Inserts or updates a hydrated signal (realtime stream / polling). A NEW signal takes over the
-   * glasses only while the wearer is reading the feed; during a draft, gate, countdown, receipt or
-   * alert it is queued silently so it never interrupts an action. Updates are applied in place.
+   * glasses only while the wearer is reading the feed; during a draft, gate, countdown, receipt,
+   * alert, wallet or answer it is queued silently so it never interrupts. While busy it is stored
+   * and counted for the catch-up summary, and never takes the display. Updates are applied in place.
    */
   async pushSignal(hydrated: HydratedSignal): Promise<void> {
     const key = signalKeyOf(hydrated);
@@ -535,13 +819,29 @@ export class GlintHudController {
     const isActive = key === this.activeKey;
     if (idx >= 0) {
       this.signals[idx] = hydrated;
+      if (this.heldSignals.has(key)) this.heldSignals.set(key, hydrated);
       if (isActive) await this.refreshHudContainers(this.phase === 'GLANCE_READ');
       else this.notifyState();
       return;
     }
     this.signals.unshift(hydrated);
     if (this.signals.length > MAX_SIGNALS) this.signals.length = MAX_SIGNALS;
-    if (this.activeKey === null || FOCUSABLE_PHASES.has(this.phase)) {
+    if (this.activeKey === null) this.activeKey = key;
+    if (this.busy.enabled) {
+      // New to this HUD while busy = held. After a WebView reload the server re-sends its whole
+      // list, so then only messages from the busy window count (with slack for clock skew).
+      const fromBusyWindow = hydrated.signal.timestamp >= (this.busy.since ?? 0) - HELD_CLOCK_SKEW_MS;
+      if (!this.busyRestored || fromBusyWindow) {
+        this.heldSignals.set(key, hydrated);
+      } else if (this.phase === 'BUSY') {
+        // A card from before busy mode (re-sent after a reload): it is the feed the wearer already
+        // had, so the newest of them is where the feed stands when busy mode ends. No frame changes.
+        this.activeKey = key;
+      }
+      await this.refreshHudContainers(false);
+      return;
+    }
+    if (FOCUSABLE_PHASES.has(this.phase)) {
       this.activeKey = key;
       this.selectedDraftIndex = 0;
       this.phase = 'GLANCE_READ';
@@ -551,12 +851,15 @@ export class GlintHudController {
     await this.refreshHudContainers(false);
   }
 
-  /** Companion click on a feed card: shows that signal (ignored while an action is in flight). */
+  /**
+   * Companion click on a feed card: shows that signal (ignored while an action is in flight, and
+   * while busy mode hides the feed).
+   */
   async focusSignal(key: string): Promise<void> {
-    if (!this.canStartAction() || this.micActive) return;
+    if (!this.canStartAction() || this.micActive || this.busy.enabled) return;
     if (!this.signals.some((s) => signalKeyOf(s) === key)) return;
     this.activeKey = key;
-    await this.goFeed();
+    await this.goHome();
   }
 
   async updatePairing(pairing: PairingSession): Promise<void> {
@@ -579,30 +882,133 @@ export class GlintHudController {
     await this.refreshHudContainers(false);
   }
 
-  /** Interrupts with a guardian alert (deferred while an action is in flight). */
+  /**
+   * Interrupts with a guardian alert (deferred while an action is in flight). While busy only
+   * urgent alerts (near liquidation, stop level) interrupt; the others are held for the catch-up.
+   */
   async pushGuardianAlert(alert: HudGuardianAlert): Promise<void> {
     if (alert.resolved) return;
     const id = alert.alertId ?? `${alert.suggestedAction.coin}:${alert.kind}:${alert.at}`;
     if (this.seenAlertIds.has(id)) return;
     this.seenAlertIds.add(id);
-    if (this.guardianAlert || ALERT_DEFER_PHASES.has(this.phase)) {
-      this.alertQueue.push(alert);
-      this.notifyState();
+    if (this.busy.enabled && !isUrgentAlert(alert)) {
+      this.heldAlerts.push(alert);
+      await this.refreshHudContainers(false);
       return;
     }
-    await this.showAlert(alert);
+    if (this.interruptBlocked()) {
+      this.alertQueue.push(alert);
+      await this.refreshHudContainers(false); // an alert on screen shows how many more are waiting
+      return;
+    }
+    await this.presentInterrupt({ kind: 'GUARDIAN', alert }, true);
+  }
+
+  /**
+   * A price alert the wearer set has fired (`price_alert` realtime event). Same queue rules as a
+   * guardian alert: never over a countdown, a send, a transcription or another alert. Held while busy.
+   */
+  async pushPriceAlert(event: PriceAlertEvent): Promise<void> {
+    const id = event?.alert?.id;
+    if (typeof id !== 'string' || !id || this.seenPriceAlertIds.has(id)) return;
+    this.seenPriceAlertIds.add(id);
+    if (this.busy.enabled) {
+      this.heldPriceAlerts.push(event);
+      await this.refreshHudContainers(false);
+      return;
+    }
+    if (this.interruptBlocked()) {
+      this.priceAlertQueue.push(event);
+      await this.refreshHudContainers(false);
+      return;
+    }
+    await this.presentInterrupt({ kind: 'PRICE', event }, true);
+  }
+
+  /**
+   * Turns busy mode on (optionally with an auto-off after `minutes`) or off. The state changes at
+   * once; the frame changes at once only when nothing is in progress on screen, otherwise the
+   * busy / catch-up frame appears when the wearer gets back.
+   */
+  async setBusy(enable: boolean, minutes: number | null = null): Promise<void> {
+    await this.applyBusy(enable, minutes, IDLE_PHASES.has(this.phase) && !this.micActive);
+  }
+
+  /** Opens the wallet glance (refreshes on open and every 10 s while it is open). */
+  async openWallet(): Promise<void> {
+    if (!this.canStartAction()) return;
+    await this.enterWallet();
+  }
+
+  /** Asks the assistant for a summary of the current signal's chat and 3 replies to pick from. */
+  async openThreadAssist(): Promise<void> {
+    if (!this.canStartAction()) return;
+    await this.enterThread();
+  }
+
+  /** Asks the read-only assistant a question. Ignored while another question is on its way. */
+  async ask(question: string, source: CommandSource = 'TYPED'): Promise<void> {
+    const q = question.trim();
+    if (q.length < 2 || !this.canStartAction()) return;
+    this.lastVoiceTranscript = q;
+    this.voiceSource = source;
+    await this.enterAsk(q, source);
   }
 
   /**
    * Applies a command transcript: from speech-to-text (`STT`) or the browser twin's typed
-   * fallback (`TYPED`). Compiles it locally for the preview; the server rebuilds it on execute.
+   * fallback (`TYPED`). `classifyVoiceIntent` decides what it is first: a question, a price alert,
+   * the wallet, busy mode and the thread summary never reach the trade compiler. A trade / reply
+   * command is compiled locally for the preview; the server rebuilds it on execute.
    */
   async applyVoiceTranscript(transcript: string, source: CommandSource = 'TYPED'): Promise<void> {
+    if (!this.canStartAction()) return;
+    await this.routeTranscript(transcript, source);
+  }
+
+  private async routeTranscript(transcript: string, source: CommandSource): Promise<void> {
     const text = transcript.trim();
-    const hydrated = this.getCurrentSignal();
-    if (!hydrated || text.length < 2 || !this.canStartAction()) return;
+    if (text.length < 2) return;
+    if (this.micActive) await this.stopMic(); // a typed command replaces a capture in progress
     this.lastVoiceTranscript = text;
     this.voiceSource = source;
+    const intent = classifyVoiceIntent(text);
+    switch (intent.kind) {
+      case 'ASK':
+        await this.enterAsk(intent.question, source);
+        return;
+      case 'PRICE_ALERT':
+        await this.createPriceAlert(intent.text);
+        return;
+      case 'WALLET':
+        await this.enterWallet();
+        return;
+      case 'BUSY':
+        if (!intent.enable && !this.busy.enabled) {
+          await this.showNotice('BUSY MODE IS OFF', 'Busy mode was not on.');
+          return;
+        }
+        await this.applyBusy(intent.enable, intent.minutes, true);
+        return;
+      case 'THREAD':
+        await this.enterThread();
+        return;
+      default:
+        break;
+    }
+    const hydrated = this.getCurrentSignal();
+    if (!hydrated) {
+      await this.showNotice('NO SIGNAL', `${NO_SIGNAL_MESSAGE}.`, 'ERROR', [
+        NO_SIGNAL_MESSAGE,
+        `Command: "${text}"`,
+        'Nothing was compiled or sent.',
+      ]);
+      return;
+    }
+    await this.enterTradeCommand(hydrated, text, source);
+  }
+
+  private async enterTradeCommand(hydrated: HydratedSignal, text: string, source: CommandSource): Promise<void> {
     const compiled = compileVoiceCommand(
       text,
       hydrated.signal,
@@ -635,23 +1041,44 @@ export class GlintHudController {
       const itemID = event.menuItemClickEvent.itemID;
       this.lastInputSourceLabel = 'G2 OS MENU';
       if (!this.canStartAction()) return;
+      if (itemID === 2) {
+        await this.startVoiceCapture();
+        return;
+      }
+      if (itemID < 1 || itemID > 8) return;
+      if (this.micActive) await this.stopMic(); // any other menu choice ends a capture in progress
       if (itemID === 1) {
-        if (!this.getCurrentSignal()) return;
+        if (!this.getCurrentSignal()) {
+          await this.showNoSignalNotice();
+          return;
+        }
         this.resetToFeedState();
         this.phase = 'INTENT_WRITE';
         await this.refreshHudContainers(false);
-      } else if (itemID === 2) {
-        await this.startVoiceCapture();
       } else if (itemID === 3) {
+        if (this.busy.enabled) {
+          await this.showNotice('BUSY MODE IS ON', 'The feed is hidden while busy mode is on.', 'INFO', [
+            'The feed is hidden while busy mode is on.',
+            'End busy mode to see the signals that were held.',
+          ]);
+          return;
+        }
         await this.cycleSignal(1);
       } else if (itemID === 4) {
         const h = this.getCurrentSignal();
         const d = this.getActiveDraft();
         if (h && d) await this.enterSafetyGate(h, d, d.id, 'PRESET');
+        else await this.showNoSignalNotice();
       } else if (itemID === 5) {
         this.resetToFeedState();
         this.phase = 'DIGEST';
         await this.refreshHudContainers(false);
+      } else if (itemID === 6) {
+        await this.enterWallet();
+      } else if (itemID === 7) {
+        await this.enterThread();
+      } else if (itemID === 8) {
+        await this.applyBusy(!this.busy.enabled, null, true);
       }
       return;
     }
@@ -708,11 +1135,12 @@ export class GlintHudController {
   /* --------------------------------- voice --------------------------------- */
 
   private canStartAction(): boolean {
-    return !['UNDO_COUNTDOWN', 'EXECUTING', 'VOICE_TRANSCRIBING', 'GUARDIAN_ALERT'].includes(this.phase);
+    return !NO_ACTION_PHASES.has(this.phase);
   }
 
+  /** Voice works with or without a signal on screen: only trade / thread commands need one. */
   private async startVoiceCapture(): Promise<void> {
-    if (!this.pageCreated || this.micActive || !this.canStartAction() || !this.getCurrentSignal()) return;
+    if (!this.pageCreated || this.micActive || !this.canStartAction()) return;
     this.resetToFeedState();
     this.pcmChunks = [];
     this.pcmBytesCaptured = 0;
@@ -730,11 +1158,6 @@ export class GlintHudController {
 
   private async stopVoiceCaptureAndTranscribe(): Promise<void> {
     await this.stopMic();
-    const hydrated = this.getCurrentSignal();
-    if (!hydrated) {
-      await this.goFeed();
-      return;
-    }
     if (this.pcmBytesCaptured === 0) {
       await this.showToast({
         kind: 'VOICE_ERROR',
@@ -748,20 +1171,28 @@ export class GlintHudController {
       return;
     }
     this.phase = 'VOICE_TRANSCRIBING';
+    const seq = ++this.transcribeSeq;
     await this.refreshHudContainers(false);
     let r: TranscribeOutcome;
     try {
-      r = await this.callbacks.onTranscribePcm(this.pcmChunks, hydrated);
+      r = await this.callbacks.onTranscribePcm(this.pcmChunks, this.getCurrentSignal());
     } catch (err) {
       r = { ok: false, error: 'CLIENT_ERROR', message: (err as Error).message };
     }
-    if (this.phase !== 'VOICE_TRANSCRIBING') return; // cancelled meanwhile
+    // Cancelled meanwhile (or cancelled and superseded by a newer recording): drop this transcript.
+    if (this.phase !== 'VOICE_TRANSCRIBING' || this.transcribeSeq !== seq) return;
     if (!r.ok) {
       await this.showToast({ kind: 'VOICE_ERROR', error: r.error, message: r.message });
       return;
     }
-    this.phase = 'GLANCE_READ';
-    await this.applyVoiceTranscript(r.text, 'STT');
+    if (r.text.trim().length < 2) {
+      await this.showToast({ kind: 'VOICE_ERROR', error: 'STT_EMPTY_TRANSCRIPT', message: 'Speech-to-text heard too little to make a command.' });
+      return;
+    }
+    await this.routeTranscript(r.text, 'STT');
+    // Defensive: every route shows its own frame. (The seq check keeps this from touching a newer
+    // recording that started while a slow route, e.g. a question, was still running.)
+    if (this.phase === 'VOICE_TRANSCRIBING' && this.transcribeSeq === seq) await this.goHome();
   }
 
   /* -------------------------------- gestures ------------------------------- */
@@ -789,19 +1220,30 @@ export class GlintHudController {
       case 'GUARDIAN_ALERT':
         await this.closeFromAlert();
         return;
+      case 'PRICE_ALERT':
+        await this.dismissInterrupt();
+        return;
       case 'RECEIPT_TOAST':
         if (this.toast?.kind === 'RECEIPT' && this.toast.receipt.status === 'PROTECTION_FAILED') {
           const r = this.toast.receipt;
           await this.runClose({ coin: r.coin, fraction: 1 }, `CLOSE 100% ${r.coin} (unprotected)`);
           return;
         }
-        await this.goFeed();
+        await this.goHome();
         return;
       case 'DIGEST':
-        await this.goFeed();
+      case 'WALLET':
+      case 'ASK_ANSWER':
+        await this.goHome();
+        return;
+      case 'THREAD':
+        await this.sendSelectedReply();
+        return;
+      case 'CATCH_UP':
+        await this.dismissCatchUp();
         return;
       default:
-        return; // UNDO_COUNTDOWN / EXECUTING / VOICE_TRANSCRIBING ignore single taps
+        return; // UNDO_COUNTDOWN / EXECUTING / VOICE_TRANSCRIBING / ASKING / THREAD_LOADING / BUSY ignore single taps
     }
   }
 
@@ -814,16 +1256,26 @@ export class GlintHudController {
       return;
     }
     if (this.phase === 'EXECUTING') return; // already sent: cannot be undone from here
-    if (this.phase === 'GUARDIAN_ALERT') {
-      await this.dismissAlert();
+    if (this.phase === 'GUARDIAN_ALERT' || this.phase === 'PRICE_ALERT') {
+      await this.dismissInterrupt();
       return;
     }
     if (this.micActive) await this.stopMic();
     if (this.phase === 'GLANCE_READ') {
-      await this.cycleSignal(1);
+      await this.enterWallet(); // swipe moves between signals; double tap is the wallet glance
       return;
     }
-    await this.goFeed();
+    if (this.phase === 'BUSY') {
+      await this.applyBusy(false, null, true);
+      return;
+    }
+    if (this.phase === 'CATCH_UP') {
+      await this.dismissCatchUp();
+      return;
+    }
+    // Everything else goes back: drafts, gate, receipt, digest, wallet, answer, thread, and it
+    // cancels a transcription / question / summary that is still on its way (its result is dropped).
+    await this.goHome();
   }
 
   private async onScroll(delta: -1 | 1): Promise<void> {
@@ -839,9 +1291,24 @@ export class GlintHudController {
       await this.refreshHudContainers(false);
       return;
     }
+    if (this.phase === 'WALLET') {
+      const pages = this.walletPageCount();
+      if (pages < 2) return;
+      this.walletPage = (this.walletPage + delta + pages) % pages;
+      await this.refreshHudContainers(false);
+      return;
+    }
+    if (this.phase === 'THREAD') {
+      const total = this.thread?.replies.length ?? 0;
+      if (total === 0) return;
+      this.selectedReplyIndex = (this.selectedReplyIndex + delta + total) % total;
+      this.threadNotice = null;
+      await this.refreshHudContainers(false);
+      return;
+    }
     if (this.phase === 'RECEIPT_TOAST' || this.phase === 'DIGEST') {
       if (this.toast?.kind === 'RECEIPT' && this.toast.receipt.status === 'PROTECTION_FAILED') return;
-      await this.goFeed();
+      await this.goHome();
     }
   }
 
@@ -865,14 +1332,415 @@ export class GlintHudController {
     this.pending = null;
     this.gateNotice = null;
     this.toast = null;
+    this.threadNotice = null;
   }
 
-  private async goFeed(): Promise<void> {
+  /**
+   * Back to the resting frame: the busy frame while busy mode is on, the catch-up summary when it
+   * just ended with something held, else the feed.
+   */
+  private async goHome(): Promise<void> {
     this.resetToFeedState();
     this.selectedDraftIndex = 0;
-    this.phase = 'GLANCE_READ';
-    await this.refreshHudContainers(true);
+    this.phase = this.busy.enabled ? 'BUSY' : this.catchUp ? 'CATCH_UP' : 'GLANCE_READ';
+    await this.refreshHudContainers(this.phase === 'GLANCE_READ');
     await this.maybeShowQueuedAlert();
+  }
+
+  /** A short confirmation / error frame (RECEIPT_TOAST phase, `notice` in the snapshot). Tap goes back. */
+  private async showNotice(
+    title: string,
+    message: string,
+    tone: HudNotice['tone'] = 'INFO',
+    hudLines?: string[],
+    pending = false
+  ): Promise<HudNotice> {
+    const notice: HudNotice = {
+      kind: 'NOTICE',
+      tone,
+      title,
+      message,
+      hudLines: hudLines ?? wrapG2Lines(message, G2_DISPLAY.CONTENT_WIDTH, 4),
+      pending,
+    };
+    if (this.micActive) await this.stopMic();
+    this.pending = null;
+    this.gateNotice = null;
+    await this.showToast(notice);
+    return notice;
+  }
+
+  private async showNoSignalNotice(): Promise<void> {
+    await this.showNotice('NO SIGNAL', `${NO_SIGNAL_MESSAGE}.`, 'ERROR', [NO_SIGNAL_MESSAGE, 'Nothing was compiled or sent.']);
+  }
+
+  /* --------------------------------- wallet -------------------------------- */
+
+  private async enterWallet(): Promise<void> {
+    if (this.micActive) await this.stopMic();
+    this.resetToFeedState();
+    // Never show a wallet from an earlier visit as if it were current: start from "Loading".
+    this.wallet = null;
+    this.walletError = null;
+    this.walletPage = 0;
+    this.phase = 'WALLET';
+    await this.refreshHudContainers(false); // starts the wallet timer
+    await this.refreshWallet();
+  }
+
+  private async refreshWallet(): Promise<void> {
+    const onWallet = this.callbacks.onWallet;
+    if (!onWallet) {
+      this.wallet = null;
+      this.walletError = { ok: false, error: 'NO_BACKEND', message: NO_BACKEND_MESSAGE };
+      if (this.phase === 'WALLET') await this.refreshHudContainers(false);
+      return;
+    }
+    if (this.walletLoading) return; // one request at a time
+    this.walletLoading = true;
+    let r: WalletOutcome;
+    try {
+      r = await onWallet();
+    } catch (err) {
+      r = failureFromError(err);
+    }
+    this.walletLoading = false;
+    if (this.phase !== 'WALLET') return; // the frame was left meanwhile: nothing to show, nothing to keep
+    if (r.ok) {
+      this.wallet = r.wallet;
+      this.walletError = null;
+    } else {
+      // A failed refresh replaces the last view: stale balances are never left on screen.
+      this.wallet = null;
+      this.walletError = r;
+    }
+    const pages = this.walletPageCount();
+    if (this.walletPage >= pages) this.walletPage = Math.max(0, pages - 1);
+    await this.refreshHudContainers(false);
+  }
+
+  private walletPageCount(): number {
+    return Math.max(1, Math.ceil((this.wallet?.hudLines.length ?? 0) / MAIN_LINES));
+  }
+
+  /** HUD lines of positions that are close to liquidation (the wallet view marks them DANGER). */
+  private walletDangerLines(): Set<string> {
+    return new Set((this.wallet?.positions ?? []).filter((p) => p.liqLevel === 'DANGER').map((p) => p.hudLine));
+  }
+
+  /**
+   * One timer for the wallet frame: every tick toggles the "!!" marker of danger lines (a
+   * text-only update), every 10th tick re-fetches the wallet. It runs only while the frame is open.
+   */
+  private syncWalletTimer(): void {
+    if (this.phase === 'WALLET' && !this.destroyed) {
+      if (this.walletTimer !== null) return;
+      this.walletTicks = 0;
+      this.walletBlinkOn = true;
+      this.walletTimer = setInterval(() => void this.onWalletTick(), WALLET_TICK_MS);
+      return;
+    }
+    if (this.walletTimer !== null) {
+      // The frame was left: a wallet view is only ever kept while it is on screen and refreshing.
+      this.stopWalletTimer();
+      this.wallet = null;
+      this.walletError = null;
+    }
+  }
+
+  private stopWalletTimer(): void {
+    if (this.walletTimer !== null) clearInterval(this.walletTimer);
+    this.walletTimer = null;
+  }
+
+  private async onWalletTick(): Promise<void> {
+    if (this.phase !== 'WALLET') {
+      this.stopWalletTimer();
+      return;
+    }
+    this.walletTicks += 1;
+    this.walletBlinkOn = !this.walletBlinkOn;
+    if (this.walletDangerLines().size > 0) await this.refreshHudContainers(false);
+    if (this.walletTicks % WALLET_REFRESH_TICKS === 0) await this.refreshWallet();
+  }
+
+  /* ---------------------------------- ask ---------------------------------- */
+
+  private focusSignalId(): string | null {
+    const h = this.getCurrentSignal();
+    return h ? signalKeyOf(h) : null;
+  }
+
+  private async enterAsk(question: string, source: CommandSource): Promise<void> {
+    const q = question.trim().slice(0, 200);
+    if (q.length < 2) return;
+    const onAsk = this.callbacks.onAsk;
+    if (!onAsk) {
+      await this.showNotice('ASK FAILED: NO_BACKEND', `${NO_BACKEND_MESSAGE}.`, 'ERROR', [NO_BACKEND_MESSAGE, 'Glint cannot answer questions without it.']);
+      return;
+    }
+    if (this.askInFlight) {
+      // The wearer left the waiting frame and asked again before the first answer arrived.
+      await this.showNotice('ASK: STILL WORKING', 'Glint is still answering your last question. Try again in a moment.');
+      return;
+    }
+    if (this.micActive) await this.stopMic();
+    this.resetToFeedState();
+    this.askQuestion = q;
+    this.askSource = source;
+    this.askAnswer = null;
+    this.askInFlight = true;
+    const seq = ++this.askSeq;
+    this.phase = 'ASKING';
+    await this.refreshHudContainers(false);
+    let r: AskOutcome;
+    try {
+      r = await onAsk(q, this.focusSignalId());
+    } catch (err) {
+      r = failureFromError(err);
+    }
+    this.askInFlight = false;
+    if (this.phase !== 'ASKING' || this.askSeq !== seq) return; // cancelled meanwhile: the answer is dropped
+    if (!r.ok) {
+      await this.showNotice(`ASK FAILED: ${r.error}`, r.message || 'The assistant did not answer.', 'ERROR', [
+        ...failureLines(r, 'The assistant did not answer.'),
+        'No answer was made up.',
+      ]);
+      return;
+    }
+    this.askAnswer = r.answer;
+    this.phase = 'ASK_ANSWER';
+    await this.refreshHudContainers(false);
+    await this.maybeShowQueuedAlert();
+  }
+
+  /* --------------------------------- thread -------------------------------- */
+
+  private async enterThread(): Promise<void> {
+    const h = this.getCurrentSignal();
+    if (!h) {
+      await this.showNoSignalNotice();
+      return;
+    }
+    const onThreadAssist = this.callbacks.onThreadAssist;
+    if (!onThreadAssist) {
+      await this.showNotice('THREAD FAILED: NO_BACKEND', `${NO_BACKEND_MESSAGE}.`, 'ERROR', [NO_BACKEND_MESSAGE, 'Glint cannot summarize a chat without it.']);
+      return;
+    }
+    if (this.threadInFlight) {
+      await this.showNotice('THREAD: STILL WORKING', 'Glint is still summarizing the last chat. Try again in a moment.');
+      return;
+    }
+    if (this.micActive) await this.stopMic();
+    this.resetToFeedState();
+    const key = signalKeyOf(h);
+    this.threadSignalKey = key;
+    this.thread = null;
+    this.selectedReplyIndex = 0;
+    this.threadInFlight = true;
+    const seq = ++this.threadSeq;
+    this.phase = 'THREAD_LOADING';
+    await this.refreshHudContainers(false);
+    let r: ThreadOutcome;
+    try {
+      r = await onThreadAssist(key);
+    } catch (err) {
+      r = failureFromError(err);
+    }
+    this.threadInFlight = false;
+    if (this.phase !== 'THREAD_LOADING' || this.threadSeq !== seq) return; // cancelled meanwhile
+    if (!r.ok) {
+      await this.showNotice(`THREAD FAILED: ${r.error}`, r.message || 'No summary was returned.', 'ERROR', [
+        ...failureLines(r, 'No summary was returned.'),
+        'No summary was made up. Nothing was sent.',
+      ]);
+      return;
+    }
+    this.thread = r.thread;
+    this.selectedReplyIndex = 0;
+    this.phase = 'THREAD';
+    await this.refreshHudContainers(false);
+    await this.maybeShowQueuedAlert();
+  }
+
+  /**
+   * Sends the picked reply through the normal voice path as `reply <text>`: safety gate, undo
+   * countdown, then the server. Nothing is sent from this frame itself.
+   */
+  private async sendSelectedReply(): Promise<void> {
+    const thread = this.thread;
+    const text = thread?.replies[this.selectedReplyIndex]?.trim();
+    if (!thread || !text) return;
+    const hydrated = this.signals.find((s) => signalKeyOf(s) === this.threadSignalKey);
+    if (!hydrated) {
+      await this.showNoSignalNotice();
+      return;
+    }
+    const transcript = `reply ${text}`;
+    // The command compiler reads trade words anywhere in a sentence ("close", "no", "pay"...). A
+    // suggested reply must only ever become a plain Telegram reply with exactly this text.
+    const compiled = compileVoiceCommand(transcript, hydrated.signal, hydrated.hyperliquid, hydrated.polymarket, hydrated.gramWallet);
+    if (compiled.actionType !== 'TG_REPLY_ONLY' || compiled.orderSpec || compiled.telegramReplyText !== text) {
+      this.threadNotice = 'PICK ANOTHER: this one reads like a trade';
+      await this.refreshHudContainers(false);
+      return;
+    }
+    this.lastVoiceTranscript = transcript;
+    this.voiceSource = 'SUGGESTED';
+    this.activeKey = signalKeyOf(hydrated);
+    await this.enterSafetyGate(hydrated, compiled, 'voice', 'SUGGESTED', transcript, `SUGGESTED REPLY (${thread.source}), picked by you`);
+  }
+
+  /* ------------------------------ price alerts ----------------------------- */
+
+  /** Voice / typed "tell me when ETH hits 1700": the server parses it and watches the mark. */
+  private async createPriceAlert(text: string): Promise<void> {
+    const onCreate = this.callbacks.onCreatePriceAlert;
+    if (!onCreate) {
+      await this.showNotice('ALERT NOT SET: NO_BACKEND', `${NO_BACKEND_MESSAGE}.`, 'ERROR', [NO_BACKEND_MESSAGE, 'No alert was created.']);
+      return;
+    }
+    const waiting = await this.showNotice('SETTING PRICE ALERT...', `Setting a price alert for "${text}".`, 'INFO', [`"${text}"`, 'Asking the server to watch this price.'], true);
+    let r: PriceAlertOutcome;
+    try {
+      r = await onCreate(text, this.focusSignalId());
+    } catch (err) {
+      r = failureFromError(err);
+    }
+    const result: HudNotice = r.ok
+      ? {
+          kind: 'NOTICE',
+          tone: 'INFO',
+          title: 'PRICE ALERT SET',
+          message: `Price alert set: ${r.alert.hudLine}`,
+          hudLines: [r.alert.hudLine, 'The server watches the mark and alerts you here.', `Expires ${clockLabel(r.alert.expiresAt, this.now())}`],
+        }
+      : {
+          kind: 'NOTICE',
+          tone: 'ERROR',
+          title: `ALERT NOT SET: ${r.error}`,
+          message: r.message || 'The price alert was not created.',
+          hudLines: [...failureLines(r, 'The price alert was not created.'), 'No alert was created.'],
+        };
+    if (this.toast === waiting) {
+      // Still the notice the wearer saw last (possibly under an alert that interrupted it).
+      this.toast = result;
+      if (this.phase === 'RECEIPT_TOAST') {
+        await this.refreshHudContainers(false);
+        await this.maybeShowQueuedAlert();
+      } else {
+        this.notifyState();
+      }
+      return;
+    }
+    // The wearer moved on before the server answered: tell them on a resting frame, but never
+    // put a notice over a draft, a gate or anything else they started meanwhile.
+    if (this.phase === 'GLANCE_READ' || this.phase === 'BUSY') await this.showToast(result);
+  }
+
+  /* -------------------------------- busy mode ------------------------------ */
+
+  private heldSummary(): HeldSummary {
+    return summarizeHeld({ signals: [...this.heldSignals.values()], alerts: this.heldAlerts, priceAlerts: this.heldPriceAlerts });
+  }
+
+  private async restoreBusy(): Promise<void> {
+    // Runs before the first frame, so a host that never answers must not keep the HUD from starting.
+    let giveUp: ReturnType<typeof setTimeout> | null = null;
+    let raw = '';
+    try {
+      raw = await Promise.race([
+        this.bridge.getLocalStorage(BUSY_STORAGE_KEY),
+        new Promise<string>((resolve) => {
+          giveUp = setTimeout(() => resolve(''), STORAGE_READ_TIMEOUT_MS);
+        }),
+      ]);
+    } catch {
+      raw = '';
+    }
+    if (giveUp !== null) clearTimeout(giveUp);
+    const stored = parseBusyState(raw, this.now());
+    if (!stored) return;
+    if (busyExpired(stored, this.now())) {
+      // It ran out while the app was closed: nothing was held by this session, so no catch-up.
+      void this.persistBusy();
+      return;
+    }
+    this.busy = stored;
+    this.busyRestored = true;
+    this.phase = 'BUSY';
+    this.scheduleBusyTimer();
+  }
+
+  private async persistBusy(): Promise<void> {
+    try {
+      await this.bridge.setLocalStorage(BUSY_STORAGE_KEY, JSON.stringify(this.busy));
+    } catch {
+      // storage is best effort: busy mode still works for this session
+    }
+  }
+
+  private clearBusyTimer(): void {
+    if (this.busyTimer !== null) clearTimeout(this.busyTimer);
+    this.busyTimer = null;
+  }
+
+  private scheduleBusyTimer(): void {
+    this.clearBusyTimer();
+    const until = this.busy.until;
+    if (!this.busy.enabled || until === null || this.destroyed) return;
+    const delay = Math.min(Math.max(0, until - this.now()), MAX_TIMER_MS);
+    this.busyTimer = setTimeout(() => {
+      this.busyTimer = null;
+      if (busyExpired(this.busy, this.now())) void this.setBusy(false);
+      else this.scheduleBusyTimer();
+    }, delay);
+  }
+
+  /**
+   * `takeDisplay`: show the busy / catch-up frame now (a command of the wearer, or nothing in
+   * progress). Otherwise only the state changes and the frame follows at the next goHome().
+   */
+  private async applyBusy(enable: boolean, minutes: number | null, takeDisplay: boolean): Promise<void> {
+    if (enable) {
+      const fresh = startBusy(this.now(), minutes);
+      // Saying it again only moves the auto-off time; what is already held stays held.
+      if (!this.busy.enabled) this.busyRestored = false;
+      this.busy = this.busy.enabled ? { ...fresh, since: this.busy.since } : fresh;
+      // A catch-up that was not read yet is not lost: its items are still held and summarized next time.
+      this.catchUp = null;
+      this.scheduleBusyTimer();
+    } else {
+      if (!this.busy.enabled) return;
+      const summary = this.heldSummary();
+      this.busy = BUSY_OFF;
+      this.busyRestored = false;
+      this.clearBusyTimer();
+      this.catchUp = summary.signals + summary.alerts + summary.priceAlerts > 0 ? summary : null;
+    }
+    if (takeDisplay) {
+      if (this.micActive) await this.stopMic();
+      await this.goHome();
+    } else {
+      this.notifyState();
+    }
+    await this.persistBusy(); // after the frame: slow storage never delays what the wearer sees
+  }
+
+  /**
+   * Leaves the catch-up frame: the held guardian alerts go into the normal alert queue (their
+   * close action is still useful), the feed moves to the newest held signal. Held price alerts
+   * were read in the summary and are not raised again: their "now" price is stale.
+   */
+  private async dismissCatchUp(): Promise<void> {
+    const newest = this.signals.find((s) => this.heldSignals.has(signalKeyOf(s)));
+    if (newest) this.activeKey = signalKeyOf(newest);
+    this.alertQueue.push(...this.heldAlerts);
+    this.heldAlerts = [];
+    this.heldPriceAlerts = [];
+    this.heldSignals.clear();
+    this.catchUp = null;
+    await this.goHome();
   }
 
   /* ------------------------------ safety gate ------------------------------ */
@@ -891,11 +1759,13 @@ export class GlintHudController {
     draft: SmartDraft,
     draftId: DraftRef,
     inputSource: CommandSource,
-    voiceTranscript?: string
+    voiceTranscript?: string,
+    inputLabel?: string
   ): Promise<void> {
     this.clearCountdown();
     this.toast = null;
     this.gateNotice = null;
+    this.threadNotice = null;
     const pending: PendingAction = {
       seq: ++this.pendingSeq,
       signalKey: signalKeyOf(hydrated),
@@ -904,6 +1774,7 @@ export class GlintHudController {
       draftId,
       voiceTranscript,
       inputSource,
+      inputLabel,
       localSafety: this.evaluateLocal(hydrated, draft),
       preview: this.callbacks.onPreview ? 'PENDING' : null,
     };
@@ -1050,28 +1921,81 @@ export class GlintHudController {
     if (t.kind !== 'RECEIPT' || t.receipt.status !== 'PROTECTION_FAILED') await this.maybeShowQueuedAlert();
   }
 
-  /* -------------------------------- guardian ------------------------------- */
+  /* --------------------------- guardian + price alerts ---------------------- */
 
-  private async showAlert(alert: HudGuardianAlert): Promise<void> {
+  private queuedCount(): number {
+    return this.alertQueue.length + this.priceAlertQueue.length;
+  }
+
+  /** True while an alert must wait: another alert is up, or an action is in flight. */
+  private interruptBlocked(): boolean {
+    return Boolean(this.guardianAlert || this.priceAlert) || ALERT_DEFER_PHASES.has(this.phase);
+  }
+
+  /** Next queued alert: guardian alerts first. While busy only urgent ones; the rest become held. */
+  private takeNextInterrupt(): QueuedInterrupt | null {
+    if (this.busy.enabled) {
+      this.heldAlerts.push(...this.alertQueue.filter((a) => !isUrgentAlert(a)));
+      this.alertQueue = this.alertQueue.filter((a) => isUrgentAlert(a));
+      this.heldPriceAlerts.push(...this.priceAlertQueue);
+      this.priceAlertQueue = [];
+    }
+    const alert = this.alertQueue.shift();
+    if (alert) return { kind: 'GUARDIAN', alert };
+    const event = this.priceAlertQueue.shift();
+    return event ? { kind: 'PRICE', event } : null;
+  }
+
+  /**
+   * Puts an alert on screen. `fresh` = it interrupts a frame (remember where to go back to);
+   * otherwise it follows another alert and keeps that alert's way back.
+   */
+  private async presentInterrupt(next: QueuedInterrupt, fresh: boolean): Promise<void> {
     if (this.micActive) await this.stopMic();
-    this.alertReturnPhase = ['GLANCE_READ', 'INTENT_WRITE', 'DIGEST'].includes(this.phase) ? this.phase : 'GLANCE_READ';
-    if (this.alertReturnPhase === 'GLANCE_READ') this.resetToFeedState();
-    this.guardianAlert = alert;
-    this.phase = 'GUARDIAN_ALERT';
+    if (fresh) {
+      const restorable = RESTORABLE_PHASES.has(this.phase);
+      this.alertReturnPhase = restorable ? this.phase : 'GLANCE_READ';
+      if (!restorable) this.resetToFeedState();
+    }
+    this.guardianAlert = next.kind === 'GUARDIAN' ? next.alert : null;
+    this.priceAlert = next.kind === 'PRICE' ? next.event : null;
+    this.phase = next.kind === 'GUARDIAN' ? 'GUARDIAN_ALERT' : 'PRICE_ALERT';
     await this.refreshHudContainers(false);
   }
 
   private async maybeShowQueuedAlert(): Promise<void> {
-    if (this.guardianAlert || ALERT_DEFER_PHASES.has(this.phase)) return;
-    const next = this.alertQueue.shift();
-    if (next) await this.showAlert(next);
+    if (this.interruptBlocked()) return;
+    const next = this.takeNextInterrupt();
+    if (next) await this.presentInterrupt(next, true);
   }
 
-  private async dismissAlert(): Promise<void> {
+  /** Dismisses the alert on screen: the next queued one follows, else the interrupted frame returns. */
+  private async dismissInterrupt(): Promise<void> {
     this.guardianAlert = null;
-    this.phase = this.alertReturnPhase;
-    await this.refreshHudContainers(this.phase === 'GLANCE_READ');
-    await this.maybeShowQueuedAlert();
+    this.priceAlert = null;
+    const next = this.takeNextInterrupt();
+    if (next) {
+      await this.presentInterrupt(next, false);
+      return;
+    }
+    const back = this.alertReturnPhase;
+    this.alertReturnPhase = 'GLANCE_READ';
+    if (back === 'WALLET') {
+      await this.enterWallet(); // re-fetch: the view under the alert may be minutes old
+      return;
+    }
+    const stillThere =
+      (back === 'INTENT_WRITE' && this.getCurrentSignal() !== null) ||
+      back === 'DIGEST' ||
+      (back === 'ASK_ANSWER' && this.askAnswer !== null) ||
+      (back === 'THREAD' && this.thread !== null) ||
+      (back === 'RECEIPT_TOAST' && this.toast !== null);
+    if (!stillThere) {
+      await this.goHome();
+      return;
+    }
+    this.phase = back;
+    await this.refreshHudContainers(false);
   }
 
   private async closeFromAlert(): Promise<void> {
@@ -1119,10 +2043,13 @@ export class GlintHudController {
     };
   }
 
-  private composeRawFrame(): { header: string; lines: string[]; footer: string } {
+  private composeRawFrame(): RawFrame {
     switch (this.phase) {
       case 'GUARDIAN_ALERT':
         if (this.guardianAlert) return this.guardianFrame(this.guardianAlert);
+        break;
+      case 'PRICE_ALERT':
+        if (this.priceAlert) return this.priceAlertFrame(this.priceAlert);
         break;
       case 'RECEIPT_TOAST':
         if (this.toast) return this.toastFrame(this.toast);
@@ -1141,22 +2068,53 @@ export class GlintHudController {
       case 'SAFETY_GATE':
         if (this.pending) return this.gateFrame(this.pending);
         break;
+      case 'VOICE_CAPTURE':
+        return this.voiceCaptureFrame(this.getCurrentSignal());
+      case 'VOICE_TRANSCRIBING': {
+        const secs = (this.pcmBytesCaptured / 32_000).toFixed(1);
+        return {
+          header: 'TRANSCRIBING VOICE...',
+          lines: [`Sending ${secs}s of G2 mic audio to speech-to-text`, 'Trades and replies then go to the safety gate.'],
+          footer: '[2x TAP] Cancel',
+        };
+      }
+      case 'WALLET':
+        return this.walletFrame();
+      case 'ASKING':
+        return {
+          header: 'ASKING GLINT...',
+          lines: [this.questionLine(), 'Reading live data. Read-only: it cannot trade.'],
+          footer: '[2x TAP] Cancel',
+        };
+      case 'ASK_ANSWER':
+        if (this.askAnswer) return this.askAnswerFrame(this.askAnswer);
+        break;
+      case 'THREAD_LOADING':
+        return {
+          header: 'THREAD | reading the chat...',
+          lines: ['Summarizing the recent messages of this chat.', 'Nothing is sent to Telegram.'],
+          footer: '[2x TAP] Cancel',
+        };
+      case 'THREAD':
+        if (this.thread) return this.threadFrame(this.thread);
+        break;
+      case 'BUSY':
+        return this.busyFrame();
+      case 'CATCH_UP':
+        if (this.catchUp) return this.catchUpFrame(this.catchUp);
+        break;
       default:
         break;
     }
     const h = this.getCurrentSignal();
     if (!h) return this.idleFrame();
     if (this.phase === 'INTENT_WRITE') return this.intentFrame(h);
-    if (this.phase === 'VOICE_CAPTURE') return this.voiceCaptureFrame(h);
-    if (this.phase === 'VOICE_TRANSCRIBING') {
-      const secs = (this.pcmBytesCaptured / 32_000).toFixed(1);
-      return {
-        header: 'TRANSCRIBING VOICE...',
-        lines: [`Sending ${secs}s of G2 mic audio to speech-to-text`, 'Then the command is checked by the safety gate.'],
-        footer: '[2x TAP] Cancel',
-      };
-    }
     return this.glanceFrame(h);
+  }
+
+  /** Where a tap leads from a result / reading frame: the feed, unless busy mode or its catch-up is next. */
+  private backHint(): string {
+    return this.busy.enabled || this.catchUp ? 'Back' : 'Back to feed';
   }
 
   private footerSuffix(): string {
@@ -1166,7 +2124,7 @@ export class GlintHudController {
     return parts.length ? ` | ${parts.join(' | ')}` : '';
   }
 
-  private idleFrame(): { header: string; lines: string[]; footer: string } {
+  private idleFrame(): RawFrame {
     return {
       header: 'GLINT | WAITING FOR SIGNALS',
       lines: [
@@ -1174,12 +2132,16 @@ export class GlintHudController {
         `Realtime link: ${this.linkStatus}`,
         'Post a message with a ticker + direction in a followed group.',
         this.digest.totalCount > 0 ? `${this.digest.totalCount} low-signal messages held in the digest.` : 'Digest: empty',
+        'Hold to ask Glint or set a price alert.',
       ],
-      footer: `[MENU] Digest${this.footerSuffix()}`,
+      footer: fitFooter(
+        ['[2x TAP] Wallet [HOLD] Voice [MENU] More', '[2x] Wallet [HOLD] Voice [MENU] More', '[2x] Wallet [HOLD] Voice', '[2x] Wallet'],
+        this.footerSuffix()
+      ),
     };
   }
 
-  private glanceFrame(h: HydratedSignal): { header: string; lines: string[]; footer: string } {
+  private glanceFrame(h: HydratedSignal): RawFrame {
     const { signal, hyperliquid: hl, polymarket: poly } = h;
     const idx = this.signals.indexOf(h) + 1;
     const header = `${sourceTag(h)} ${signal.senderHandle} | ${signal.chatTitle} ${idx}/${this.signals.length}`;
@@ -1226,35 +2188,62 @@ export class GlintHudController {
       extra = h.demo ? 'DEMO card: seeded message, live market data' : '';
     }
 
+    // Line 5: the second opinion on this call. A NO_DATA opinion says nothing, so the existing
+    // line keeps its place then (and the opinion is shown only when that line is empty).
+    const opinion = h.secondOpinion ?? null;
+    const fifth = opinion && opinion.verdict !== 'NO_DATA' ? opinion.hudLine : extra || (opinion?.hudLine ?? '');
+
     return {
       header,
-      lines: [`"${signal.distilledText}"`, trackLine, hlLine, polyLine, extra].filter((l) => l.length > 0),
-      footer: `[TAP] Drafts [HOLD] Voice [SWIPE] Next${this.footerSuffix()}`,
+      lines: [`"${signal.distilledText}"`, trackLine, hlLine, polyLine, fifth].filter((l) => l.length > 0),
+      footer: fitFooter(
+        [
+          '[TAP] Drafts [2x TAP] Wallet [HOLD] Voice [SWIPE] Next',
+          '[TAP] Drafts [2x] Wallet [HOLD] Voice [SWIPE] Next',
+          '[TAP] Drafts [2x] Wallet [HOLD] Voice',
+          '[TAP] Drafts [2x] Wallet',
+          '[TAP] Drafts',
+        ],
+        this.footerSuffix()
+      ),
     };
   }
 
-  private intentFrame(h: HydratedSignal): { header: string; lines: string[]; footer: string } {
+  private intentFrame(h: HydratedSignal): RawFrame {
     const draftLines = h.smartDrafts.map((d, i) => `${i === this.selectedDraftIndex ? '> ' : '  '}${d.hudLine}`);
     const selected = h.smartDrafts[this.selectedDraftIndex] ?? h.smartDrafts[0];
-    const replyNote = h.source === 'LIVE_TELEGRAM' && !h.demo ? '' : ` (no TG reply: ${h.source === 'MANUAL_INJECT' ? 'manual' : 'demo'})`;
+    // How the entry size was derived from the sender's record (sent by the server with the card).
+    const sizing = selected?.actionType === 'HL_ORDER_AND_TG_REPLY' ? (h.sizing?.hudLine ?? '') : '';
+    const noReply = h.source === 'LIVE_TELEGRAM' && !h.demo ? '' : h.source === 'MANUAL_INJECT' ? 'manual' : 'demo';
+    const replyText = selected?.telegramReplyText ?? '';
+    const replyLine = noReply ? `TG REPLY (not sent, ${noReply}): "${replyText}"` : `TG REPLY: "${replyText}"`;
     return {
       header: `${sourceTag(h)} ACT ON ${h.signal.senderHandle} | DRAFTS`,
-      lines: [...draftLines, `TG REPLY: "${selected?.telegramReplyText ?? ''}"`, replyNote ? `NOTE:${replyNote}` : ''].filter(
-        (l) => l.length > 0
-      ),
+      lines: [...draftLines, sizing, replyLine].filter((l) => l.length > 0),
       footer: '[SWIPE] Cycle  |  [TAP] Safety Gate  |  [2x TAP] Back',
     };
   }
 
-  private voiceCaptureFrame(h: HydratedSignal): { header: string; lines: string[]; footer: string } {
+  private voiceCaptureFrame(h: HydratedSignal | null): RawFrame {
     const secs = (this.pcmBytesCaptured / 32_000).toFixed(1);
+    const listening = `LISTENING... ${secs}s captured (${this.pcmBytesCaptured} B PCM)`;
+    const release = 'Release (or tap) to transcribe. Max 10 seconds.';
     return {
-      header: 'G2 MIC LIVE | SAY A 3-WORD COMMAND',
-      lines: [
-        `LISTENING... ${secs}s captured (${this.pcmBytesCaptured} B PCM)`,
-        `Examples: "Long ${h.hyperliquid.coin} 250" | "Close half" | "Bet 100 Yes"`,
-        'Release (or tap) to transcribe. Max 10 seconds.',
-      ],
+      header: 'G2 MIC LIVE | COMMAND OR QUESTION',
+      lines: h
+        ? [
+            listening,
+            `Trade: "Long ${h.hyperliquid.coin} 250" | "Close half" | "Bet 100 Yes"`,
+            `Ask: "How is my ${h.hyperliquid.coin}?" | "Wallet" | "Busy mode on"`,
+            release,
+          ]
+        : [
+            listening,
+            'Ask: "How is my ETH?" | "Wallet" | "Busy mode on"',
+            'Alert: "Tell me when ETH hits 1700"',
+            'No signal on screen: trade commands need one.',
+            release,
+          ],
       footer: '[RELEASE / TAP] Transcribe  |  [2x TAP] Cancel',
     };
   }
@@ -1291,23 +2280,45 @@ export class GlintHudController {
   private inputLine(p: PendingAction): string {
     if (p.inputSource === 'STT') return `VOICE (speech-to-text): "${p.voiceTranscript ?? ''}"`;
     if (p.inputSource === 'TYPED') return `TYPED COMMAND (not speech): "${p.voiceTranscript ?? ''}"`;
+    if (p.inputSource === 'SUGGESTED') return p.inputLabel ?? 'SUGGESTED REPLY, picked by you';
     return `PRESET DRAFT #${p.draft.id}`;
   }
 
-  private gateFrame(p: PendingAction): { header: string; lines: string[]; footer: string } {
+  /**
+   * Second opinion for the direction this draft actually trades (it may fade the caller). Only for
+   * a Hyperliquid entry on the card's own coin: the card has no evidence about another coin. An
+   * opinion without data says nothing and is left out.
+   */
+  private gateOpinionLine(p: PendingAction, draft: SmartDraft): string {
+    const o = draft.orderSpec;
+    if (draft.actionType !== 'HL_ORDER_AND_TG_REPLY' || !o || o.coin !== p.hydrated.hyperliquid.coin) return '';
+    const opinion = secondOpinionForSignal(p.hydrated, o.isBuy ? 'LONG' : 'SHORT');
+    return opinion && opinion.verdict !== 'NO_DATA' ? opinion.hudLine : '';
+  }
+
+  private gateFrame(p: PendingAction): RawFrame {
     const draft = this.displayDraft(p);
     const block = this.blockReason(p);
     const pv = p.preview;
     const checked = pv && pv !== 'PENDING' && pv.ok ? 'SERVER CHECKED' : 'LOCAL PREVIEW';
     const header = this.gateNotice ?? (block ? `SAFETY VETO | ${block}` : `CONFIRM | ${checked}`);
+    const opinion = this.gateOpinionLine(p, draft);
+    // Five lines. The second opinion takes the place of the least important one and never of the
+    // safety line: the preset label for a preset draft; for a spoken / typed command the Telegram
+    // plan, which the countdown frame repeats before anything is sent.
+    const lines = !opinion
+      ? [describeDraft(draft), protectionLine(draft), this.telegramPlanLine(p), this.safetyLine(p), this.inputLine(p)]
+      : p.inputSource === 'PRESET'
+        ? [describeDraft(draft), protectionLine(draft), opinion, this.telegramPlanLine(p), this.safetyLine(p)]
+        : [describeDraft(draft), protectionLine(draft), opinion, this.safetyLine(p), this.inputLine(p)];
     return {
       header,
-      lines: [describeDraft(draft), protectionLine(draft), this.telegramPlanLine(p), this.safetyLine(p), this.inputLine(p)],
+      lines,
       footer: block ? '[2x TAP] Back & adjust' : `[TAP] Execute (${this.undoSeconds}s undo)  |  [2x TAP] Cancel`,
     };
   }
 
-  private countdownFrame(p: PendingAction): { header: string; lines: string[]; footer: string } {
+  private countdownFrame(p: PendingAction): RawFrame {
     const draft = this.displayDraft(p);
     return {
       header: undoHeaderLine(this.countdownRemaining),
@@ -1321,7 +2332,7 @@ export class GlintHudController {
     };
   }
 
-  private guardianFrame(a: HudGuardianAlert): { header: string; lines: string[]; footer: string } {
+  private guardianFrame(a: HudGuardianAlert): RawFrame {
     const s = a.suggestedAction;
     const kind = a.kind === 'LIQ_NEAR' ? 'NEAR LIQUIDATION' : a.kind === 'PNL_STOP' ? 'STOP LEVEL HIT' : 'PROFIT LEVEL HIT';
     return {
@@ -1330,23 +2341,118 @@ export class GlintHudController {
         a.hudLine,
         `Close ${Math.round(s.fraction * 100)}%: reduce-only ${s.isBuy ? 'BUY' : 'SELL'} ${s.size} ${s.coin}`,
         'Tap sends it to Hyperliquid testnet now (no undo).',
-        this.alertQueue.length > 0 ? `${this.alertQueue.length} more alert(s) waiting` : '',
+        this.queuedCount() > 0 ? `${this.queuedCount()} more alert(s) waiting` : '',
       ].filter((l) => l.length > 0),
       footer: '[TAP] CLOSE POSITION  |  [2x TAP] Dismiss',
     };
   }
 
-  private digestFrame(): { header: string; lines: string[]; footer: string } {
+  private priceAlertFrame(e: PriceAlertEvent): RawFrame {
+    const a = e.alert;
+    return {
+      header: `PRICE ALERT | ${a.coin}`,
+      lines: [
+        e.hudLine,
+        // An alert can wait behind a countdown or another alert: say when it fired, not "now".
+        `Fired at ${clockLabel(e.at, this.now())} (price at that moment)`,
+        a.sourceText ? `You asked: "${a.sourceText}"` : '',
+        this.queuedCount() > 0 ? `${this.queuedCount()} more alert(s) waiting` : '',
+      ].filter((l) => l.length > 0),
+      footer: '[TAP / 2x TAP] Dismiss',
+    };
+  }
+
+  private questionLine(): string {
+    const how = this.askSource === 'STT' ? 'VOICE' : 'TYPED';
+    return `${how} Q: "${this.askQuestion}"`;
+  }
+
+  private askAnswerFrame(a: AskAnswer): RawFrame {
+    const answer = (Array.isArray(a.lines) ? a.lines : []).filter((l) => typeof l === 'string' && l.trim().length > 0).slice(0, 3);
+    const body = answer.length > 0 ? answer : wrapG2Lines(a.answer || 'The assistant sent an empty answer.', G2_DISPLAY.CONTENT_WIDTH, 3);
+    return {
+      header: `ASK | ${assistLabel(a.source, a.model)}`,
+      // Question, up to 3 answer lines, then the server's caveat when there is room for it.
+      lines: [this.questionLine(), ...body, a.note ?? ''].filter((l) => l.length > 0),
+      footer: '[TAP] Back  |  [HOLD] Ask again',
+    };
+  }
+
+  private threadFrame(t: ThreadAssist): RawFrame {
+    const summary = wrapG2Lines(t.summary, G2_DISPLAY.CONTENT_WIDTH, 2);
+    const replies = t.replies.slice(0, 3).map((r, i) => `${i === this.selectedReplyIndex ? '> ' : '  '}${r}`);
+    return {
+      header: this.threadNotice ?? fitHeader('THREAD | ', t.chatTitle, ` | ${t.messageCount} msgs | ${t.source}`),
+      lines: [...summary, ...replies],
+      footer: '[SWIPE] Pick  |  [TAP] Safety gate  |  [2x TAP] Back',
+    };
+  }
+
+  private walletFrame(): RawFrame {
+    const w = this.wallet;
+    if (!w) {
+      const err = this.walletError;
+      if (!err) return { header: 'WALLET', lines: ['Loading wallet...'], footer: '[TAP] Back' };
+      return {
+        header: err.error === 'NO_BACKEND' ? 'WALLET' : `WALLET | ${err.error}`,
+        lines: [...failureLines(err, 'The wallet could not be loaded.'), 'No balances are shown.'],
+        footer: '[TAP] Back',
+      };
+    }
+    const pages = this.walletPageCount();
+    const page = Math.min(this.walletPage, pages - 1);
+    const danger = this.walletDangerLines();
+    const lines = w.hudLines.slice(page * MAIN_LINES, (page + 1) * MAIN_LINES).map((line) => {
+      if (!this.walletBlinkOn || !danger.has(line)) return line;
+      // "!! " costs 13 px; fall back to "!!" before the fit helper would cut the distance off.
+      return fitsHud(`!! ${line}`, G2_DISPLAY.CONTENT_WIDTH) ? `!! ${line}` : `!!${line}`;
+    });
+    const hints = [pages > 1 ? `[SWIPE] Page ${page + 1}/${pages}` : '', danger.size > 0 ? '!! = near liquidation' : '', '[TAP] Back'];
+    return {
+      header: w.headerLine,
+      lines: lines.length > 0 ? lines : ['Nothing to show.'],
+      footer: fitFooter([hints.filter((h) => h.length > 0).join('  |  '), [hints[0], hints[2]].filter((h) => h.length > 0).join('  |  '), '[TAP] Back']),
+    };
+  }
+
+  private busyFrame(): RawFrame {
+    const held = this.heldSummary();
+    const total = held.signals + held.alerts + held.priceAlerts;
+    const until = this.busy.until;
+    return {
+      header: 'BUSY MODE | urgent alerts only',
+      lines: [
+        // Line 1 of the summary is the totals line ("3 signals | 1 alert | 1 price alert").
+        total > 0 ? `Held: ${held.hudLines[0]}` : 'Nothing held yet.',
+        until !== null ? `Auto-off at ${clockLabel(until, this.now())}` : 'On until you turn it off.',
+        'Near-liquidation and stop alerts still interrupt.',
+      ],
+      footer: '[2x TAP] End busy mode  |  [HOLD] Voice',
+    };
+  }
+
+  private catchUpFrame(held: HeldSummary): RawFrame {
+    return {
+      header: 'WHILE YOU WERE BUSY',
+      lines: held.hudLines,
+      footer: this.heldAlerts.length > 0 ? `[TAP] Next: ${plural(this.heldAlerts.length, 'held alert')}` : '[TAP] Back to feed',
+    };
+  }
+
+  private digestFrame(): RawFrame {
     const d = this.digest;
     return {
       header: `DIGEST | ${d.totalCount} held back by noise filter`,
       lines: d.chats.length ? d.chats.slice(0, MAIN_LINES).map((c) => c.hudLine) : ['Nothing held back.'],
-      footer: '[TAP / 2x TAP] Back to feed',
+      footer: `[TAP / 2x TAP] ${this.backHint()}`,
     };
   }
 
-  private toastFrame(t: HudToast): { header: string; lines: string[]; footer: string } {
-    const back = `[TAP] Back to feed${this.footerSuffix()}`;
+  private toastFrame(t: HudToast): RawFrame {
+    const back = `[TAP] ${this.backHint()}${this.footerSuffix()}`;
+    if (t.kind === 'NOTICE') {
+      return { header: t.title, lines: t.hudLines, footer: t.pending ? 'Please wait  |  [TAP] Back' : back };
+    }
     if (t.kind === 'FAILED') {
       const o = t.outcome;
       const header = o.kind === 'UNKNOWN' ? `OUTCOME UNKNOWN: ${o.error}` : `NOT EXECUTED: ${o.error}`;
@@ -1372,7 +2478,7 @@ export class GlintHudController {
       return {
         header: `VOICE FAILED: ${t.error}`,
         lines: [...wrapG2Lines(t.message, G2_DISPLAY.CONTENT_WIDTH, 3), hint, 'No command was compiled.'].filter((l) => l.length > 0),
-        footer: '[HOLD] Retry  |  [TAP] Back to feed',
+        footer: `[HOLD] Retry  |  [TAP] ${this.backHint()}`,
       };
     }
     if (t.kind === 'CLOSED') {
@@ -1390,7 +2496,7 @@ export class GlintHudController {
     return this.receiptFrame(t.receipt, back);
   }
 
-  private receiptFrame(r: ExecutionReceipt, back: string): { header: string; lines: string[]; footer: string } {
+  private receiptFrame(r: ExecutionReceipt, back: string): RawFrame {
     const tg = telegramStatusLine(r.telegram, r.telegramChatTitle);
     if (r.status === 'PROTECTION_FAILED_CLOSED') {
       return {
@@ -1458,6 +2564,7 @@ export class GlintHudController {
   }
 
   private async refreshHudContainers(updateSparkline: boolean): Promise<void> {
+    this.syncWalletTimer(); // the wallet timer lives exactly as long as the wallet frame
     if (!this.pageCreated) {
       this.notifyState();
       return;
