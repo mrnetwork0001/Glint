@@ -100,13 +100,12 @@ a {
 
 .container {
   width: 100%;
-  max-width: calc(var(--container-lg) + 2 * var(--gutter));
   margin-inline: auto;
-  padding-inline: var(--gutter);
+  padding-inline: var(--page-inset-lg);
 }
 
 .container--wide {
-  max-width: calc(var(--container-xl) + 2 * var(--gutter));
+  padding-inline: var(--page-inset-xl);
 }
 
 .eyebrow {
@@ -191,9 +190,8 @@ a {
 }
 
 .nav__inner {
-  max-width: calc(var(--container-xl) + 2 * var(--gutter));
   margin-inline: auto;
-  padding-inline: var(--gutter);
+  padding-inline: var(--page-inset-xl);
   height: 60px;
   display: flex;
   align-items: center;
