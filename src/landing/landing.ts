@@ -1,6 +1,7 @@
 /**
- * Glint landing page: renders G2 display frames (576 x 288, 16-level green)
- * and cycles the hero through the real HUD flow. No dependencies.
+ * Glint landing page ("operating manual"): renders G2 display frames
+ * (576 x 288, 16-level green) into the dark display plates on the paper page,
+ * and cycles the Fig. 1 detail through the real HUD flow. No dependencies.
  *
  * Frame text mirrors what src/hud/glint_hud.ts composes for the hdr / main /
  * ftr text containers and the 120 x 36 `spk` sparkline image container.
@@ -94,6 +95,7 @@ const FRAMES: Record<string, Frame> = {
     duration: 4200,
   },
   undo: undoFrame(UNDO_MS),
+  'undo-mid': undoFrame(1800),
   receipt: {
     kind: 'full',
     hdr: '● FILLED | 0xhl7e57a1c3',
@@ -116,10 +118,6 @@ const FRAMES: Record<string, Frame> = {
     kind: 'strip',
     lines: [{ t: 'GUARDIAN | LIQ $3,120', l: 2 }, 'ETH LONG 4.2% to liq - TAP CLOSE'],
   },
-  'strip-undo': {
-    kind: 'strip',
-    lines: [{ t: 'SENDING IN 2s | 2x TAP TO UNDO', l: 2 }, undoBar(1800, 16)],
-  },
   'strip-voice': {
     kind: 'strip',
     lines: [{ t: 'G2 MIC LIVE | 3 WORDS', l: 2 }, '"Long ETH 250"'],
@@ -132,9 +130,17 @@ const FRAMES: Record<string, Frame> = {
     kind: 'strip',
     lines: [{ t: 'TG @TVMPartner | TVM Ventures', l: 2 }, 'Pay 180 USDT to UQBx...k3Tz'],
   },
-  'strip-receipt': {
+  'strip-poly': {
     kind: 'strip',
-    lines: [{ t: '● FILLED | 0xhl7e57a1c3', l: 3 }, 'TG SENT -> Daos Hub Macro Desk'],
+    lines: [{ t: 'POLY "ETH > $4k Dec 2026" 68c', l: 2 }, 'POLY PAPER: $100 YES @ 68c logged'],
+  },
+  'strip-pass': {
+    kind: 'strip',
+    lines: [{ t: 'RISK PASS: 9/9 CHECKS', l: 3 }, '2.0x <= 3.0x | $250 | SERVER MARK'],
+  },
+  'strip-block': {
+    kind: 'strip',
+    lines: [{ t: 'RISK BLOCK: MAX_LEVERAGE_CAP', l: 4 }, { t: '(4.0x exceeds 3.0x cap)', l: 3 }],
   },
 };
 
