@@ -304,8 +304,8 @@ function renderShell(): void {
             <div class="pad" role="group" aria-labelledby="pad-title">
               ${padButton('btn-tap', 'tap', 'a', 'Tap', '', { subId: 'tap-sub', cls: 'pad__btn--primary' })}
               ${padButton('btn-double-tap', 'double', 'b', 'Double tap', 'Back or undo')}
-              ${padButton('btn-swipe-down', 'next', 'c', 'Swipe down', 'Next')}
-              ${padButton('btn-swipe-up', 'prev', 'c', 'Swipe up', 'Previous')}
+              ${padButton('btn-swipe-down', 'next', 'c↓', 'Swipe down', 'Next')}
+              ${padButton('btn-swipe-up', 'prev', 'c↑', 'Swipe up', 'Previous')}
               ${padButton('btn-voice-hold', 'hold', 'd', 'Hold to talk', 'Click to start', { subId: 'mic-sub', pressed: false })}
               ${padButton('btn-digest', 'menu', 'e', 'Digest', 'Glasses menu: messages held back', { cls: 'pad__btn--menu' })}
             </div>
