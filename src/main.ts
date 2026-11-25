@@ -13,10 +13,13 @@ import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { InteractiveBrowserBridge } from './hud/bridge_adapter.ts';
 import {
   GlintHudController,
+  WALLET_REFRESH_MS,
+  clockLabel,
   explorerRef,
   signalKeyOf,
   type CloseOutcome,
   type DigestView,
+  type GlintHudPhase,
   type HudGuardianAlert,
   type HudSnapshot,
 } from './hud/glint_hud.ts';
@@ -27,6 +30,7 @@ import {
   toCloseOutcome,
   toExecuteOutcome,
   toPreviewOutcome,
+  toPriceAlertListOutcome,
   toPriceAlertOutcome,
   toThreadOutcome,
   toTranscribeOutcome,
@@ -34,9 +38,22 @@ import {
   type RealtimeStatus,
 } from './hud/glint_api.ts';
 import { G2_DISPLAY, generateSparklineRawData, sanitizeForG2Font } from './hud/pretext_layout.ts';
+import { secondOpinionForSignal } from './domain/second_opinion.ts';
+import { LIQ_METER } from './domain/wallet_view.ts';
 import { isHlTestnetExplorerUrl } from './miniapp/api_types.ts';
 import type { ExecutionReceipt, HydratedSignal, PairingSession, SafetyCheckItem, SmartDraft } from './types/glint.ts';
-import type { PriceAlertEvent } from './types/glint_plus.ts';
+import type {
+  AskAnswer,
+  AssistSource,
+  OpinionFactor,
+  PriceAlert,
+  PriceAlertEvent,
+  RecordSizing,
+  SecondOpinion,
+  ThreadAssist,
+  WalletPosition,
+  WalletView,
+} from './types/glint_plus.ts';
 
 const API_BASE: string = (import.meta.env?.VITE_GLINT_API_BASE as string | undefined) ?? '';
 const api = createGlintApi({ base: API_BASE });
@@ -63,6 +80,26 @@ let receipts: ExecutionReceipt[] = [];
 let guardianAlerts: HudGuardianAlert[] = [];
 let lastSnap: HudSnapshot | null = null;
 let digest: DigestView | null = null;
+
+/** Wallet section: the console reads GET /api/wallet itself (the HUD only keeps a wallet while its frame is open). */
+let walletView: WalletView | null = null;
+let walletFailure: { error: string; message: string } | null = null;
+let walletLoading = false;
+const WALLET_SECTION_REFRESH_MS = 30_000;
+
+/** Price alerts as the server lists them (GET /api/alerts, then the `alerts` stream event). */
+let priceAlerts: PriceAlert[] = [];
+let priceAlertsFailure: string | null = null;
+
+/** Last failed question / thread summary, kept after the glasses left the notice frame. */
+let askFailure: { question: string; code: string; message: string } | null = null;
+let threadFailure: { code: string; message: string } | null = null;
+
+/** Second opinion the server returned with the last safety preview (for the draft's own direction). */
+let gateOpinion: { signalId: string; opinion: SecondOpinion | null } | null = null;
+
+/** Signal cards whose second opinion detail is open (the feed is re-rendered on every price update). */
+const openOpinionKeys = new Set<string>();
 
 /* --------------------------------- helpers -------------------------------- */
 
@@ -136,12 +173,37 @@ function flash(id: string, text: string, kind: 'ok' | 'err' | 'muted' = 'muted')
   el.textContent = text;
 }
 
+function flashHtml(id: string, html: string, kind: 'ok' | 'err' | 'muted' = 'muted'): void {
+  const el = $(id);
+  if (!el) return;
+  el.className = `form-msg ${kind}`;
+  el.innerHTML = html;
+}
+
+const SESSION_CODES = new Set(['SESSION_REQUIRED', 'SESSION_INVALID']);
+
+/**
+ * A refusal from the server, as HTML: its own message and code. For an unpaired device the plain
+ * instruction comes first, because the server's sentence is written for API clients.
+ */
+function refusalHtml(code: string, message: string): string {
+  const said = `${esc(message || 'No reason given.')} <code>${esc(code)}</code>`;
+  return SESSION_CODES.has(code)
+    ? `This device is not paired. Pair it in <a href="#pair-title">4 Pairing</a>. <span class="muted">The server said: ${said}</span>`
+    : said;
+}
+
 /** Formats a USD price for the companion (mono, thousands separators, no trailing noise). */
 function usd(v: number | null | undefined, digits?: number): string {
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return 'n/a';
   const n = Number(v);
   const d = digits ?? (Math.abs(n) >= 1000 ? 1 : Math.abs(n) >= 1 ? 2 : 4);
   return `$${n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d })}`;
+}
+
+/** A dollar amount with cents ("$312.40"), for balances. */
+function dollars(v: number): string {
+  return `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function signedPct(v: number): string {
@@ -177,9 +239,16 @@ const hud = new GlintHudController({
   callbacks: {
     onStateChange: (snap) => {
       lastSnap = snap;
+      trackAssistNotices(snap);
       renderHudTwin(snap);
     },
-    onPreview: async (req) => toPreviewOutcome(await api.preview(req)),
+    onPreview: async (req) => {
+      const r = await api.preview(req);
+      // The preview also carries the second opinion for the direction this draft trades.
+      const opinion = (r.data as { secondOpinion?: SecondOpinion | null } | null)?.secondOpinion;
+      gateOpinion = r.ok && opinion !== undefined ? { signalId: req.signalId, opinion } : null;
+      return toPreviewOutcome(r);
+    },
     onExecute: async (req) => {
       const out = toExecuteOutcome(await api.execute(req));
       if (out.kind === 'RECEIPT') upsertReceipt(out.receipt);
@@ -219,7 +288,6 @@ const GLYPHS: Record<string, string> = {
   next: `${STRIP}<circle cx="20" cy="24" r="3.6" class="g-dot" /><path d="M27 24 H59 M54 19.5 L59.5 24 L54 28.5" class="g-ring" />`,
   prev: `${STRIP}<circle cx="60" cy="24" r="3.6" class="g-dot" /><path d="M53 24 H21 M26 19.5 L20.5 24 L26 28.5" class="g-ring" />`,
   hold: `${STRIP}<circle cx="40" cy="24" r="10" class="g-ring g-ring--dash" /><path d="M40 14 V8" class="g-ring" /><circle cx="40" cy="24" r="3.6" class="g-dot" />`,
-  menu: `<path d="M22 15 H58 M22 24 H58 M22 33 H46" class="g-ring" /><circle cx="64" cy="33" r="3.6" class="g-dot" />`,
 };
 
 function padButton(
@@ -230,8 +298,9 @@ function padButton(
   sub: string,
   opts: { subId?: string; cls?: string; pressed?: boolean } = {}
 ): string {
-  return `<button type="button" class="pad__btn ${opts.cls ?? ''}" id="${id}"${opts.pressed !== undefined ? ` aria-pressed="${opts.pressed}"` : ''}>
-    <svg class="pad__glyph" viewBox="0 0 80 48" aria-hidden="true">${GLYPHS[glyph]}</svg>
+  const svg = GLYPHS[glyph];
+  return `<button type="button" class="pad__btn ${opts.cls ?? ''}${svg ? '' : ' pad__btn--text'}" id="${id}"${opts.pressed !== undefined ? ` aria-pressed="${opts.pressed}"` : ''}>
+    ${svg ? `<svg class="pad__glyph" viewBox="0 0 80 48" aria-hidden="true">${svg}</svg>` : ''}
     <span class="pad__name"><span class="pad__n" aria-hidden="true">${n}</span>${label}</span>
     <span class="pad__sub"${opts.subId ? ` id="${opts.subId}"` : ''}>${sub}</span>
   </button>`;
@@ -247,6 +316,17 @@ function head(n: string, title: string, id: string, meta = ''): string {
 
 /** The five frames of the main flow, named as on the landing page (Detail A, A.1 to A.5). */
 const FLOW_STEPS = ['Glance', 'Drafts', 'Check', 'Undo', 'Result'];
+
+/** Items 5 to 8 of the glasses menu (the OS menu of the Even app); 1 to 4 repeat the gestures. */
+const MENU_ITEMS = [
+  { item: 5, label: 'Digest' },
+  { item: 6, label: 'Wallet' },
+  { item: 7, label: 'Thread summary' },
+  { item: 8, label: 'Busy mode' },
+] as const;
+
+const ASK_EXAMPLES = ['How is my ETH?', 'What did I miss?', 'Is this caller any good?'];
+const ALERT_COINS = ['ETH', 'SOL', 'BTC', 'TON'] as const;
 
 const ARROW_BACK = '<svg class="btn__arw" viewBox="0 0 14 10" aria-hidden="true"><path d="M14 5 H2 M6 1 L1.5 5 L6 9" /></svg>';
 
@@ -313,29 +393,51 @@ function renderShell(): void {
             <p class="sub-label" id="pad-title"><span class="sub-label__n">2.1</span>Ring and temple gestures</p>
             <div class="pad" role="group" aria-labelledby="pad-title">
               ${padButton('btn-tap', 'tap', 'a', 'Tap', '', { subId: 'tap-sub', cls: 'pad__btn--primary' })}
-              ${padButton('btn-double-tap', 'double', 'b', 'Double tap', 'Back or undo')}
-              ${padButton('btn-swipe-down', 'next', 'c↓', 'Swipe down', 'Next')}
-              ${padButton('btn-swipe-up', 'prev', 'c↑', 'Swipe up', 'Previous')}
+              ${padButton('btn-double-tap', 'double', 'b', 'Double tap', '', { subId: 'double-sub' })}
+              ${padButton('btn-swipe-down', 'next', 'c↓', 'Swipe down', '', { subId: 'down-sub' })}
+              ${padButton('btn-swipe-up', 'prev', 'c↑', 'Swipe up', '', { subId: 'up-sub' })}
               ${padButton('btn-voice-hold', 'hold', 'd', 'Hold to talk', 'Click to start', { subId: 'mic-sub', pressed: false })}
-              ${padButton('btn-digest', 'menu', 'e', 'Digest', 'Glasses menu: messages held back', { cls: 'pad__btn--menu' })}
             </div>
-            <p class="figcap figcap--sm"><span class="figcap__n">Fig. 2</span><span class="figcap__body">Gesture notation from the manual: the orange dot is the contact point on the ring's touch strip.</span></p>
+            <p class="figcap figcap--sm"><span class="figcap__n">Fig. 2</span><span class="figcap__body">Gesture notation from the manual: the orange dot is the contact point on the ring's touch strip. The line under each gesture says what it does in the frame on the display.</span></p>
             <p class="form-msg" id="mic-status"></p>
+          </section>
 
-            <div class="command">
-              <label class="sub-label" for="typed-input"><span class="sub-label__n">2.2</span>Type a command</label>
+          <section class="panel" aria-labelledby="panel-title">
+            <h3 class="sr-only" id="panel-title">Controls, continued</h3>
+            <div class="panel__col">
+              <p class="sub-label" id="menu-title"><span class="sub-label__n">2.2</span>Glasses menu</p>
+              <div class="pad pad--menu" role="group" aria-labelledby="menu-title">
+                ${MENU_ITEMS.map((m) => padButton(`btn-menu-${m.item}`, '', String(m.item), m.label, '', { subId: `menu-sub-${m.item}`, cls: 'pad__btn--menu' })).join('')}
+              </div>
+              <p class="hint">Items 5 to 8 of the menu on the glasses. Items 1 to 4 repeat the gestures in 2.1.</p>
+            </div>
+
+            <div class="panel__col">
+              <label class="sub-label" for="typed-input"><span class="sub-label__n">2.3</span>Type a command or a question</label>
               <div class="field">
                 <span class="field__prompt" aria-hidden="true">&gt;</span>
-                <input type="text" id="typed-input" class="input input--cmd" maxlength="160" autocomplete="off" spellcheck="false" placeholder="Long ETH 250" aria-describedby="typed-hint" />
+                <input type="text" id="typed-input" class="input input--cmd" maxlength="200" autocomplete="off" spellcheck="false" placeholder="long eth 100" aria-describedby="typed-hint" />
                 <button type="button" class="btn btn--primary" id="btn-typed">Send</button>
               </div>
-              <p class="hint" id="typed-hint">Same as speaking it, but marked as typed on the glasses. Nothing is sent until you confirm with a tap.</p>
-              <div class="suggestions" role="group" aria-label="Example commands">
+              <p class="form-msg" id="typed-msg" aria-live="polite"></p>
+              <p class="hint" id="typed-hint">Takes what you would say: a trade or reply command, a question, or a price alert. It is marked as typed on the glasses. Orders and replies still wait for your tap.</p>
+              <div class="suggestions" role="group" aria-label="Examples">
                 <span class="label" aria-hidden="true">Try</span>
-                ${['Long ETH 250', 'Short BTC 300', 'Close half', 'Bet 100 Yes', 'Reply Watching resistance first']
+                ${['Long ETH 100', 'Close half', 'Bet 100 Yes', 'Reply Watching resistance first', 'How is my ETH?', 'Tell me when ETH hits 1700']
                   .map((t) => `<button type="button" class="suggestion" data-typed="${esc(t)}">${esc(t)}</button>`)
                   .join('')}
               </div>
+            </div>
+
+            <div class="panel__col">
+              <p class="sub-label" id="busy-title"><span class="sub-label__n">2.4</span>Busy mode</p>
+              <div id="busy" aria-live="polite"></div>
+              <div class="actions" role="group" aria-labelledby="busy-title">
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-30">Busy for 30 min</button>
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-on">Busy until I turn it off</button>
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-off">End busy mode</button>
+              </div>
+              <p class="hint">Only near-liquidation and stop alerts interrupt. Signals and other alerts are held and listed when it ends.</p>
             </div>
           </section>
         </div>
@@ -408,21 +510,84 @@ function renderShell(): void {
         </div>
       </div>
 
+      <section class="sec sec--wide" aria-labelledby="wallet-title">
+        ${head('6', 'Wallet', 'wallet-title', '<p class="head__meta" id="wallet-meta"></p>')}
+        <p class="note-line">Read only. The same view opens on the glasses with a double tap on a signal.</p>
+        <div id="wallet"></div>
+        <div class="actions">
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-wallet-refresh">Refresh</button>
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-wallet-show">Show on glasses</button>
+          <p class="form-msg" id="wallet-msg" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <div class="activity">
+        <section class="sec" aria-labelledby="ask-title">
+          ${head('7', 'Ask Glint', 'ask-title')}
+          <p class="note-line">The assistant can only read data. It can never place an order.</p>
+          <div class="suggestions suggestions--lead" role="group" aria-label="Example questions">
+            <span class="label" aria-hidden="true">Ask</span>
+            ${ASK_EXAMPLES.map((q) => `<button type="button" class="suggestion" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}
+          </div>
+          <p class="form-msg" id="ask-msg" aria-live="polite"></p>
+          <div id="ask-answer" class="ask__answer" aria-live="polite"></div>
+
+          <div class="subsec">
+            <p class="sub-label" id="thread-title"><span class="sub-label__n">7.1</span>Thread summary</p>
+            <div id="thread" aria-live="polite"></div>
+            <div class="actions">
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-thread">Summarize this chat</button>
+              <p class="form-msg" id="thread-msg" aria-live="polite"></p>
+            </div>
+          </div>
+        </section>
+
+        <section class="sec" aria-labelledby="price-title">
+          ${head('8', 'Price alerts', 'price-title', '<p class="head__meta"><span class="count" id="price-count"></span><span id="price-meta"></span></p>')}
+          <p class="note-line">The server watches the price and interrupts the glasses when a level is crossed. By voice: “tell me when ETH hits 1700”.</p>
+          <div id="price-alerts"></div>
+
+          <div class="subsec">
+            <p class="sub-label" id="alert-form-title"><span class="sub-label__n">8.1</span>Set an alert</p>
+            <div class="alert-form" role="group" aria-labelledby="alert-form-title">
+              <div>
+                <label class="field-label" for="alert-coin">Coin</label>
+                <select id="alert-coin" class="input">${ALERT_COINS.map((c) => `<option value="${c}">${c}</option>`).join('')}</select>
+              </div>
+              <div>
+                <label class="field-label" for="alert-cond">When it</label>
+                <select id="alert-cond" class="input">
+                  <option value="above">goes above</option>
+                  <option value="below">drops below</option>
+                  <option value="hits">hits</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="alert-price">Price, USD</label>
+                <input type="text" id="alert-price" class="input mono" inputmode="decimal" autocomplete="off" maxlength="14" placeholder="1700" aria-describedby="alert-msg" />
+              </div>
+              <button type="button" class="btn btn--primary" id="btn-alert-create">Set alert</button>
+            </div>
+            <p class="form-msg" id="alert-msg" aria-live="polite"></p>
+          </div>
+        </section>
+      </div>
+
       <section class="sec sec--wide" aria-labelledby="receipts-title">
-        ${head('6', 'Receipts', 'receipts-title', '<p class="head__meta"><span class="count" id="receipt-count"></span></p>')}
+        ${head('9', 'Receipts', 'receipts-title', '<p class="head__meta"><span class="count" id="receipt-count"></span></p>')}
         <p class="note-line">Every receipt comes from the server. Nothing here is simulated.</p>
         <div id="receipts"></div>
       </section>
 
       <div class="activity">
         <section class="sec" aria-labelledby="guardian-title">
-          ${head('7', 'Position alerts', 'guardian-title', '<p class="head__meta"><span class="count" id="guardian-open"></span><span id="guardian-count"></span></p>')}
+          ${head('10', 'Position alerts', 'guardian-title', '<p class="head__meta"><span class="count" id="guardian-open"></span><span id="guardian-count"></span></p>')}
           <p class="note-line">The server watches your Hyperliquid testnet positions and sends alerts here and to the glasses.</p>
           <div id="guardian"></div>
         </section>
         <section class="sec" aria-labelledby="digest-title">
-          ${head('8', 'Digest', 'digest-title', '<p class="head__meta"><span class="count" id="digest-count"></span></p>')}
-          <p class="note-line">Chatter that was kept off the glasses. Press Digest (2.1 e) to see it there.</p>
+          ${head('11', 'Digest', 'digest-title', '<p class="head__meta"><span class="count" id="digest-count"></span></p>')}
+          <p class="note-line">Chatter that was kept off the glasses. Choose Digest in the glasses menu (2.2) to see it there.</p>
           <div id="digest"></div>
         </section>
       </div>
@@ -462,7 +627,7 @@ function drawSparkline(points: number[]): void {
 let lastSparkKey = '';
 
 /** Plain-language name of each HUD frame. */
-const PHASE_NAMES: Record<string, string> = {
+const PHASE_NAMES: Record<GlintHudPhase, string> = {
   GLANCE_READ: 'Glance',
   INTENT_WRITE: 'Choose a draft',
   VOICE_CAPTURE: 'Listening',
@@ -473,10 +638,18 @@ const PHASE_NAMES: Record<string, string> = {
   RECEIPT_TOAST: 'Result',
   GUARDIAN_ALERT: 'Position alert',
   DIGEST: 'Digest',
+  WALLET: 'Wallet',
+  ASKING: 'Asking Glint',
+  ASK_ANSWER: 'Answer',
+  THREAD_LOADING: 'Reading the chat',
+  THREAD: 'Thread summary',
+  PRICE_ALERT: 'Price alert',
+  BUSY: 'Busy mode',
+  CATCH_UP: 'While you were busy',
 };
 
 /** Which of the five flow steps a frame belongs to (-1 = off the main path). */
-const PHASE_STEP: Record<string, number> = {
+const PHASE_STEP: Record<GlintHudPhase, number> = {
   GLANCE_READ: 0,
   INTENT_WRITE: 1,
   VOICE_CAPTURE: 1,
@@ -485,7 +658,32 @@ const PHASE_STEP: Record<string, number> = {
   UNDO_COUNTDOWN: 3,
   EXECUTING: 3,
   RECEIPT_TOAST: 4,
+  GUARDIAN_ALERT: -1,
+  DIGEST: -1,
+  WALLET: -1,
+  ASKING: -1,
+  ASK_ANSWER: -1,
+  THREAD_LOADING: -1,
+  THREAD: -1,
+  PRICE_ALERT: -1,
+  BUSY: -1,
+  CATCH_UP: -1,
 };
+
+/** A notice (alert set, busy mode, a failed question) uses the result frame but is not a result of the main flow. */
+function isNoticeFrame(snap: HudSnapshot): boolean {
+  return snap.phase === 'RECEIPT_TOAST' && snap.toast?.kind === 'NOTICE';
+}
+
+function phaseName(snap: HudSnapshot): string {
+  if (isNoticeFrame(snap)) return 'Notice';
+  if (snap.phase === 'GLANCE_READ' && snap.signalCount === 0) return 'Waiting';
+  return PHASE_NAMES[snap.phase] ?? snap.phase;
+}
+
+function phaseStep(snap: HudSnapshot): number {
+  return isNoticeFrame(snap) ? -1 : (PHASE_STEP[snap.phase] ?? -1);
+}
 
 /** Plain reasons for codes the HUD can veto on that are not one of the nine checks. */
 const VETO_NAMES: Record<string, string> = {
@@ -518,24 +716,141 @@ function vetoText(code: string): string {
   return VETO_NAMES[code] ?? CHECK_FAILURES[code] ?? code;
 }
 
-/** What the Tap button does in each frame. */
-function tapHint(snap: HudSnapshot): string {
-  const map: Record<string, string> = {
-    GLANCE_READ: 'Open the drafts',
-    INTENT_WRITE: 'Check this draft',
-    VOICE_CAPTURE: 'Stop and transcribe',
-    SAFETY_GATE: 'Send, with 3 s to undo',
-    UNDO_COUNTDOWN: 'Ignored. Double tap to undo',
-    EXECUTING: 'Waiting for the server',
-    GUARDIAN_ALERT: 'Close the position',
-    DIGEST: 'Back to signals',
-    VOICE_TRANSCRIBING: 'Transcribing',
+/**
+ * Frames in which the glasses start nothing new: no voice capture, no menu choice, no typed command.
+ * Mirrors NO_ACTION_PHASES in src/hud/glint_hud.ts.
+ */
+const NO_ACTION_FRAMES: ReadonlySet<GlintHudPhase> = new Set([
+  'UNDO_COUNTDOWN',
+  'EXECUTING',
+  'VOICE_TRANSCRIBING',
+  'GUARDIAN_ALERT',
+  'PRICE_ALERT',
+  'ASKING',
+  'THREAD_LOADING',
+]);
+
+/** Body lines of the display: the wallet frame pages its lines this many at a time. */
+const HUD_BODY_LINES = 5;
+
+/** Where "back" leads: the busy frame while busy mode is on, its summary right after, else the feed. */
+function backLabel(snap: HudSnapshot): string {
+  if (snap.busy.enabled) return 'Back to the busy frame';
+  if (snap.held) return 'Back to the summary';
+  return 'Back to signals';
+}
+
+interface PadHints {
+  tap: string;
+  double: string;
+  down: string;
+  up: string;
+  /** True when that gesture changes nothing in this frame. */
+  idle: { tap: boolean; double: boolean; swipe: boolean };
+}
+
+/** What each gesture does in the frame on the display (src/hud/glint_hud.ts: onSingleTap, onDoubleTap, onScroll). */
+function padHints(snap: HudSnapshot): PadHints {
+  const back = backLabel(snap);
+  const none = 'No effect here';
+  const h: PadHints = { tap: none, double: back, down: none, up: none, idle: { tap: true, double: false, swipe: true } };
+  const tap = (text: string) => {
+    h.tap = text;
+    h.idle.tap = false;
   };
-  if (gateVeto(snap)) return 'Blocked. Nothing to send';
-  if (snap.phase === 'RECEIPT_TOAST') {
-    return snap.toast?.kind === 'RECEIPT' && snap.toast.receipt.status === 'PROTECTION_FAILED' ? 'Close the position' : 'Back to signals';
+  const swipe = (down: string, up: string) => {
+    h.down = down;
+    h.up = up;
+    h.idle.swipe = false;
+  };
+  switch (snap.phase) {
+    case 'GLANCE_READ':
+      h.double = 'Open the wallet';
+      if (snap.signalCount > 0) tap('Open the drafts');
+      else h.tap = 'No signal to open yet';
+      if (snap.signalCount > 1) swipe('Next signal', 'Previous signal');
+      else h.down = h.up = snap.signalCount === 1 ? 'Only one signal' : 'No signals yet';
+      break;
+    case 'INTENT_WRITE':
+      tap('Check this draft');
+      swipe('Next draft', 'Previous draft');
+      break;
+    case 'VOICE_CAPTURE':
+      tap('Stop and transcribe');
+      h.double = 'Cancel the recording';
+      break;
+    case 'VOICE_TRANSCRIBING':
+      h.tap = 'Transcribing';
+      h.double = 'Cancel';
+      break;
+    case 'SAFETY_GATE':
+      if (gateVeto(snap)) h.tap = 'Blocked. Nothing to send';
+      else tap('Send, with 3 s to undo');
+      h.double = gateVeto(snap) ? back : 'Cancel. Nothing is sent';
+      break;
+    case 'UNDO_COUNTDOWN':
+      h.tap = 'Ignored during the countdown';
+      h.double = 'Undo. Nothing is sent';
+      break;
+    case 'EXECUTING':
+      h.tap = 'Waiting for the server';
+      h.double = 'Too late to undo';
+      h.idle.double = true;
+      break;
+    case 'RECEIPT_TOAST':
+      if (snap.toast?.kind === 'RECEIPT' && snap.toast.receipt.status === 'PROTECTION_FAILED') {
+        tap('Close the position');
+      } else {
+        tap(back);
+        swipe(back, back);
+      }
+      break;
+    case 'GUARDIAN_ALERT':
+      tap('Close the position');
+      h.double = 'Dismiss the alert';
+      break;
+    case 'PRICE_ALERT':
+      tap('Dismiss the alert');
+      h.double = 'Dismiss the alert';
+      break;
+    case 'DIGEST':
+      tap(back);
+      swipe(back, back);
+      break;
+    case 'WALLET':
+      tap(back);
+      if ((snap.wallet?.hudLines.length ?? 0) > HUD_BODY_LINES) swipe('Next page', 'Previous page');
+      else h.down = h.up = 'One page only';
+      break;
+    case 'ASKING':
+      h.tap = 'Waiting for the answer';
+      h.double = 'Cancel the question';
+      break;
+    case 'ASK_ANSWER':
+      tap(back);
+      break;
+    case 'THREAD_LOADING':
+      h.tap = 'Reading the chat';
+      h.double = 'Cancel the summary';
+      break;
+    case 'THREAD':
+      tap('Take this reply to the safety check');
+      swipe('Next reply', 'Previous reply');
+      break;
+    case 'BUSY':
+      h.tap = 'Ignored in busy mode';
+      h.double = 'End busy mode';
+      break;
+    case 'CATCH_UP': {
+      const next = snap.held && snap.held.alerts > 0 ? 'Continue to the held alerts' : 'Continue to signals';
+      tap(next);
+      h.double = next;
+      break;
+    }
+    default:
+      break;
   }
-  return map[snap.phase] ?? '';
+  return h;
 }
 
 /** One calm sentence under the display: what is happening now, and honest failure states. */
@@ -554,17 +869,25 @@ function outcomeHtml(snap: HudSnapshot): string {
     const bad = r.status === 'PROTECTION_FAILED' || r.status === 'PROTECTION_FAILED_CLOSED';
     return `<span class="tag ${bad ? 'tag--bad' : 'tag--ok'}">${esc(statusLabel(r.status))}</span>${receiptTitle(r)}. The receipt is below.`;
   }
+  // A notice sends nothing to an exchange or to Telegram: the server's or the HUD's own sentence.
+  if (t?.kind === 'NOTICE' && snap.phase === 'RECEIPT_TOAST') {
+    if (t.tone !== 'ERROR') return esc(t.message);
+    const code = /: ([A-Z0-9_]+)$/.exec(t.title)?.[1] ?? '';
+    return `<span class="tag tag--bad">Not done</span>${
+      SESSION_CODES.has(code) ? 'This device is not paired. <a href="#pair-title">Pair it in 4 Pairing</a>' : esc(t.message)
+    }`;
+  }
   switch (snap.phase) {
     case 'GLANCE_READ':
       return snap.signalCount
-        ? `The newest message, with the live price, your position and the odds.${pairing.paired ? '' : ' Pair this device before you can send anything.'}`
-        : 'Waiting for a message you can act on.';
+        ? `The newest message, with the live price, your position, the odds and a second opinion.${pairing.paired ? '' : ' Pair this device before you can send anything.'}`
+        : 'Waiting for a message you can act on. Double tap opens the wallet; hold to ask a question.';
     case 'INTENT_WRITE':
       return 'Swipe to move between drafts. Tap to run the safety checks.';
     case 'VOICE_CAPTURE':
       return 'Listening. Click Hold to talk again to send the audio.';
     case 'VOICE_TRANSCRIBING':
-      return 'Turning your words into a draft.';
+      return 'Turning your words into text.';
     case 'SAFETY_GATE': {
       const veto = gateVeto(snap);
       return veto
@@ -579,6 +902,22 @@ function outcomeHtml(snap: HudSnapshot): string {
       return 'A position needs attention. Tap to close it, double tap to dismiss.';
     case 'DIGEST':
       return 'Messages kept off the display. Tap to go back.';
+    case 'WALLET':
+      return `The wallet frame, read again every <span class="mono">${WALLET_REFRESH_MS / 1000}</span> s while it is open. Tap to go back. <a href="#wallet-title">See 6 Wallet</a>`;
+    case 'ASKING':
+      return 'Glint is reading live data to answer. It cannot place an order. Double tap to cancel.';
+    case 'ASK_ANSWER':
+      return 'The answer, in up to three lines. Tap to go back. <a href="#ask-title">See 7 Ask Glint</a>';
+    case 'THREAD_LOADING':
+      return 'Reading the recent messages of this chat. Nothing is sent to Telegram. Double tap to cancel.';
+    case 'THREAD':
+      return 'Swipe to pick a reply. A tap takes it to the safety checks; nothing is sent before that.';
+    case 'PRICE_ALERT':
+      return 'A price alert you set has fired. Tap or double tap to dismiss it.';
+    case 'BUSY':
+      return 'Busy mode. Only urgent position alerts interrupt; everything else is held. Double tap to end it.';
+    case 'CATCH_UP':
+      return 'What was held while you were busy. Tap to continue.';
     default:
       return '';
   }
@@ -611,8 +950,8 @@ function renderHudTwin(snap: HudSnapshot): void {
      <span>Unsupported glyphs <b>${dropped}</b></span>`
   );
   const phaseLabel = $('phase-label');
-  if (phaseLabel) phaseLabel.textContent = PHASE_NAMES[snap.phase] ?? snap.phase;
-  const step = PHASE_STEP[snap.phase] ?? -1;
+  if (phaseLabel) phaseLabel.textContent = phaseName(snap);
+  const step = phaseStep(snap);
   document.querySelectorAll<HTMLElement>('#flow-steps li').forEach((li, i) => {
     if (i === step) li.setAttribute('aria-current', 'step');
     else li.removeAttribute('aria-current');
@@ -621,14 +960,7 @@ function renderHudTwin(snap: HudSnapshot): void {
   const inputSrc = $('input-src');
   if (inputSrc) inputSrc.textContent = `Last input: ${inputLabel(snap.lastInputSourceLabel)}`;
 
-  const tap = $('tap-sub');
-  if (tap) tap.textContent = tapHint(snap);
-  // Tap does nothing useful while the gate is vetoed or the server is busy: say so visually too.
-  const tapIdle = Boolean(gateVeto(snap)) || snap.phase === 'EXECUTING' || snap.phase === 'UNDO_COUNTDOWN' || snap.phase === 'VOICE_TRANSCRIBING';
-  $('btn-tap')?.classList.toggle('is-idle', tapIdle);
-  const micSub = $('mic-sub');
-  if (micSub) micSub.textContent = snap.micActive ? `Recording ${(snap.pcmBytesCaptured / 32_000).toFixed(1)} s. Click to send` : 'Click to start';
-  $('btn-voice-hold')?.setAttribute('aria-pressed', String(snap.micActive));
+  renderPad(snap);
   const micStatus = $('mic-status');
   if (micStatus) {
     micStatus.textContent = bridge.micError
@@ -642,7 +974,45 @@ function renderHudTwin(snap: HudSnapshot): void {
   renderPills(snap);
   renderFeed(snap);
   renderSafety(snap);
+  renderBusy(snap);
+  renderAsk(snap);
+  renderThread(snap);
+  adoptHudWallet(snap);
 }
+
+/** Labels of the gesture pad and the glasses menu for the frame on the display. */
+function renderPad(snap: HudSnapshot): void {
+  const hints = padHints(snap);
+  const blocked = NO_ACTION_FRAMES.has(snap.phase);
+  const set = (btnId: string, subId: string, text: string, idle: boolean) => {
+    const sub = $(subId);
+    if (sub && sub.textContent !== text) sub.textContent = text;
+    $(btnId)?.classList.toggle('is-idle', idle);
+  };
+  set('btn-tap', 'tap-sub', hints.tap, hints.idle.tap);
+  set('btn-double-tap', 'double-sub', hints.double, hints.idle.double);
+  set('btn-swipe-down', 'down-sub', hints.down, hints.idle.swipe);
+  set('btn-swipe-up', 'up-sub', hints.up, hints.idle.swipe);
+
+  const hold = snap.micActive
+    ? `Recording ${(snap.pcmBytesCaptured / 32_000).toFixed(1)} s. Click to send`
+    : blocked
+      ? 'Not available now'
+      : snap.phase === 'ASK_ANSWER'
+        ? 'Click to ask again'
+        : 'Click to start';
+  set('btn-voice-hold', 'mic-sub', hold, blocked && !snap.micActive);
+  $('btn-voice-hold')?.setAttribute('aria-pressed', String(snap.micActive));
+
+  const menu: Record<number, string> = {
+    5: snap.digestCount ? `${snap.digestCount} held back` : 'Messages held back',
+    6: 'Balances and positions',
+    7: snap.activeSignalKey ? 'Summary and replies' : 'Needs a signal first',
+    8: snap.busy.enabled ? 'On. Choose to end it' : 'Off. Choose to start',
+  };
+  for (const m of MENU_ITEMS) set(`btn-menu-${m.item}`, `menu-sub-${m.item}`, blocked ? 'Not available now' : menu[m.item], blocked);
+}
+
 
 /** A status line with a small printed marker: ink square (ok), orange square (warn), orange triangle (bad), hollow (idle). */
 function status(dot: 'ok' | 'warn' | 'bad' | 'idle' | 'neutral', label: string): string {
@@ -716,11 +1086,124 @@ function renderFeed(snap: HudSnapshot): void {
               </div>
               <p class="signal__text">${esc(h.signal.distilledText)}</p>
               <p class="signal__meta"><span>${esc(track)}</span>${posText}<span>${odds}</span></p>
+              ${opinionDisclosure(h, key)}
             </div>
           </div>`;
       })
       .join('')
   );
+}
+
+/* ------------------------- second opinion and sizing ------------------------ */
+
+const VERDICT_NAMES: Record<SecondOpinion['verdict'], { text: string; dot: 'ok' | 'warn' | 'bad' | 'idle' }> = {
+  SUPPORTS: { text: 'Supports', dot: 'ok' },
+  MIXED: { text: 'Mixed', dot: 'warn' },
+  AGAINST: { text: 'Against', dot: 'bad' },
+  NO_DATA: { text: 'No data', dot: 'idle' },
+};
+
+const FACTOR_NAMES: Record<OpinionFactor['id'], string> = {
+  CALLER: 'Caller record',
+  FUNDING: 'Funding',
+  ODDS: 'Polymarket odds',
+  MOMENTUM: '24h momentum',
+  POSITION: 'Open position',
+};
+
+const STANCE_NAMES: Record<OpinionFactor['stance'], { text: string; dot: 'ok' | 'bad' | 'idle' | null }> = {
+  FOR: { text: 'For', dot: 'ok' },
+  AGAINST: { text: 'Against', dot: 'bad' },
+  NEUTRAL: { text: 'Neutral', dot: 'idle' },
+  NA: { text: 'No data', dot: null },
+};
+
+const TIER_NAMES: Record<RecordSizing['tier'], string> = {
+  PROVEN: 'proven caller',
+  MIXED: 'mixed record',
+  WEAK: 'weak record',
+  UNPROVEN: 'unproven caller',
+};
+
+/** "0.25" -> "0.25×", "1" -> "1×". */
+function times(multiplier: number): string {
+  return `${Number(multiplier.toFixed(2))}×`;
+}
+
+/** One row per factor: name, stance, and the server's own sentence. */
+function factorRows(o: SecondOpinion): string {
+  return o.factors
+    .map((f) => {
+      const st = STANCE_NAMES[f.stance] ?? STANCE_NAMES.NA;
+      return `<tr class="factors__row factors__row--${esc(f.stance.toLowerCase())}">
+        <th scope="row">${esc(FACTOR_NAMES[f.id] ?? f.id)}</th>
+        <td class="factors__stance"><span class="result${st.dot ? '' : ' result--none'}">${st.dot ? `<span class="mk mk--${st.dot}" aria-hidden="true"></span>` : ''}${st.text}</span></td>
+        <td>${esc(f.detail)}</td>
+      </tr>`;
+    })
+    .join('');
+}
+
+function verdictHtml(o: SecondOpinion): string {
+  const v = VERDICT_NAMES[o.verdict] ?? VERDICT_NAMES.NO_DATA;
+  return status(v.dot, v.text);
+}
+
+/** True when the card has a one-tap Hyperliquid entry: only then does a size apply. */
+function hasEntryDraft(h: HydratedSignal): boolean {
+  return h.smartDrafts.some((d) => d.actionType === 'HL_ORDER_AND_TG_REPLY');
+}
+
+/**
+ * Second opinion and size of one signal: verdict and size on one line, the factors and the sizing
+ * reason behind a disclosure. Everything shown is what the server sent with the card.
+ */
+function opinionDisclosure(h: HydratedSignal, key: string): string {
+  const o = h.secondOpinion ?? null;
+  const z = hasEntryDraft(h) ? (h.sizing ?? null) : null;
+  if (!o && !z) return '';
+  const dir = o ? (o.direction === 'LONG' ? 'long' : 'short') : '';
+  const opinion = o
+    ? `<span class="opinion__item"><span class="label">Second opinion</span>${verdictHtml(o)}</span>`
+    : `<span class="opinion__item"><span class="label">Second opinion</span><span class="muted">None, the message has no direction</span></span>`;
+  const size = z
+    ? `<span class="opinion__item"><span class="label">Size</span><span class="mono">${usd(z.notionalUsd, 0)}</span><span class="opinion__why">${
+        z.enabled ? `${times(z.multiplier)} of ${usd(z.baseNotionalUsd, 0)}, ${esc(TIER_NAMES[z.tier] ?? z.tier.toLowerCase())}` : 'sizing by record is off'
+      }</span></span>`
+    : '';
+  const sizeRow = z
+    ? `<tr><th scope="row">Entry size</th><td class="factors__stance"><span class="mono">${usd(z.notionalUsd, 0)}</span></td><td>${
+        z.enabled ? `<span class="mono">${times(z.multiplier)}</span> of the <span class="mono">${usd(z.baseNotionalUsd, 0)}</span> default. ` : ''
+      }${esc(z.reason)}</td></tr>`
+    : '';
+  return `<details class="disclosure opinion" data-opinion-key="${esc(key)}"${openOpinionKeys.has(key) ? ' open' : ''}>
+      <summary>${opinion}${size}</summary>
+      <table class="spec factors">
+        <caption class="sr-only">Second opinion${dir ? ` on going ${dir} ${esc(o?.coin)}` : ''} and entry size</caption>
+        <tbody>${o ? factorRows(o) : ''}${sizeRow}</tbody>
+      </table>
+    </details>`;
+}
+
+/**
+ * Second opinion for the draft on the safety gate, when it is a Hyperliquid entry. In order: the
+ * one the server sent with the preview (computed for the draft's own direction), the same rule
+ * applied to the card the browser holds, then the card's own opinion.
+ */
+function gateSecondOpinion(snap: HudSnapshot): { opinion: SecondOpinion; from: string } | null {
+  const d = snap.activeDraft;
+  const spec = d?.orderSpec;
+  if (!d || d.actionType !== 'HL_ORDER_AND_TG_REPLY' || !spec || !snap.activeSignalKey) return null;
+  const dir = spec.isBuy ? 'LONG' : 'SHORT';
+  const fits = (o: SecondOpinion | null | undefined): o is SecondOpinion => Boolean(o) && o!.direction === dir && o!.coin === spec.coin;
+  if (gateOpinion && gateOpinion.signalId === snap.activeSignalKey && fits(gateOpinion.opinion)) {
+    return { opinion: gateOpinion.opinion, from: 'From the server, for this draft' };
+  }
+  const h = hud.getSignals().find((s) => signalKeyOf(s) === snap.activeSignalKey);
+  if (!h || spec.coin !== h.hyperliquid.coin) return null;
+  const local = secondOpinionForSignal(h, dir);
+  if (fits(local)) return { opinion: local, from: 'Worked out from the signal on the display' };
+  return fits(h.secondOpinion) ? { opinion: h.secondOpinion, from: 'The signal’s own' } : null;
 }
 
 /** Plain names for the server's safety checks (src/domain/safety_gate.ts ids). */
@@ -805,11 +1288,370 @@ function renderSafety(snap: HudSnapshot): void {
         veto ? `<p class="verdict verdict--fail"><span class="mk mk--bad" aria-hidden="true"></span>Still blocked: ${esc(vetoText(veto))}</p>` : ''
       }`
     : `<p class="verdict verdict--fail"><span class="mk mk--bad" aria-hidden="true"></span>Blocked: ${esc(failed ? CHECK_FAILURES[failed.id] ?? failed.name : 'a check failed')}<span class="verdict__count">${passed} of ${ev.checks.length} passed</span></p>`;
+  const second = gateSecondOpinion(snap);
   setHtml(
     'safety',
-    `${d ? `<p class="draft-line"><span class="label">${d.source === 'VOICE_STT' ? 'Spoken draft' : `Draft ${snap.selectedDraftIndex + 1}`}</span><span>${describeDraftPlain(d)}</span></p>` : ''}
+    `${d ? `<p class="draft-line"><span class="label">${esc(draftOrigin(snap, d))}</span><span>${describeDraftPlain(d)}${suggestedReplyText(snap, d)}</span></p>` : ''}
      ${verdict}
-     ${checksTable(ev.checks.map((c) => ({ id: c.id, name: CHECK_NAMES[c.id] ?? c.name, detail: checkDetail(c, d), result: c.passed ? 'pass' : 'fail' })))}`
+     ${checksTable(ev.checks.map((c) => ({ id: c.id, name: CHECK_NAMES[c.id] ?? c.name, detail: checkDetail(c, d), result: c.passed ? 'pass' : 'fail' })))}
+     ${
+       second
+         ? `<div class="subsec">
+              <p class="sub-label"><span class="sub-label__n">5.1</span>Second opinion on this entry</p>
+              <p class="draft-line"><span class="label">${second.opinion.direction === 'LONG' ? 'Long' : 'Short'} ${esc(second.opinion.coin)}</span>${verdictHtml(second.opinion)}<span class="opinion__why">${esc(second.from)}</span></p>
+              <table class="spec factors">
+                <caption class="sr-only">Second opinion factors</caption>
+                <tbody>${factorRows(second.opinion)}</tbody>
+              </table>
+              <p class="hint">Advice only. It is not one of the checks and never blocks or allows an action.</p>
+            </div>`
+         : ''
+     }`
+  );
+}
+
+/** Where the draft on the gate came from: a preset, your voice, the typed field, or a reply Glint suggested. */
+function draftOrigin(snap: HudSnapshot, d: SmartDraft): string {
+  if (d.source !== 'VOICE_STT') return `Draft ${snap.selectedDraftIndex + 1}`;
+  if (snap.voiceSource === 'SUGGESTED') return 'Suggested reply, picked by you';
+  if (snap.voiceSource === 'TYPED') return 'Typed command';
+  return 'Spoken draft';
+}
+
+/** The text of a suggested reply: the wearer picked it but did not write it, so it is shown in full. */
+function suggestedReplyText(snap: HudSnapshot, d: SmartDraft): string {
+  if (d.source !== 'VOICE_STT' || snap.voiceSource !== 'SUGGESTED' || !d.telegramReplyText) return '';
+  const by = snap.thread ? ` and was suggested by ${esc(engineInProse(snap.thread.source))}` : '';
+  return `. It reads <q>${esc(d.telegramReplyText)}</q>${by}.`;
+}
+
+/* ------------------------------- busy mode -------------------------------- */
+
+function plural(n: number, one: string): string {
+  return `${n} ${one}${n === 1 ? '' : 's'}`;
+}
+
+/** The held items as the glasses list them. Their first line only repeats the counts, so it is left out. */
+function heldItemLines(hudLines: string[]): string {
+  const items = hudLines.slice(1);
+  return items.map((l) => `<li>${esc(l)}</li>`).join('');
+}
+
+/** 2.4: the busy state the glasses hold, and what is held back because of it. */
+function renderBusy(snap: HudSnapshot): void {
+  const b = snap.busy;
+  const state = !b.enabled
+    ? status('idle', 'Off')
+    : b.until !== null
+      ? status('warn', `On until <span class="mono">${esc(clockLabel(b.until, Date.now()))}</span>`)
+      : status('warn', 'On until turned off');
+  const since = b.enabled && b.since !== null ? `<span class="busy__since">since <span class="mono">${esc(clockLabel(b.since, Date.now()))}</span></span>` : '';
+  const held = snap.held;
+  let heldHtml = '';
+  if (held) {
+    const total = held.signals + held.alerts + held.priceAlerts;
+    const counts = [
+      held.signals ? plural(held.signals, 'signal') : '',
+      held.alerts ? plural(held.alerts, 'position alert') : '',
+      held.priceAlerts ? plural(held.priceAlerts, 'price alert') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    heldHtml =
+      total === 0
+        ? `<p class="busy__held"><span class="label">Held so far</span><span class="muted">Nothing yet</span></p>`
+        : `<p class="busy__held"><span class="label">${b.enabled ? 'Held so far' : 'Held while you were busy'}</span><span>${esc(counts)}</span></p>
+           <ul class="hudlines" aria-label="The newest, as listed on the glasses">${heldItemLines(held.hudLines)}</ul>
+           ${b.enabled ? '' : '<p class="hint">Tap on the glasses to continue. The summary stays until then.</p>'}`;
+  }
+  setHtml('busy', `<p class="busy__state">${state}${since}</p>${heldHtml}`);
+  const off = $('btn-busy-off') as HTMLButtonElement | null;
+  if (off) off.disabled = !b.enabled;
+}
+
+/* ------------------------------- assistant -------------------------------- */
+
+/** "Claude", "Groq", or the honest name of the fallback. */
+function engineInProse(source: AssistSource): string {
+  return source === 'CLAUDE' ? 'Claude' : source === 'GROQ' ? 'Groq' : 'the rule-based fallback, not a language model';
+}
+
+/** Short tag for who answered. */
+function sourceTag(source: AssistSource): string {
+  const text = source === 'CLAUDE' ? 'Claude' : source === 'GROQ' ? 'Groq' : 'Rules';
+  return `<span class="tag">${text}</span>`;
+}
+
+/** The engine the server will use for the next answer (GET /api/health `assistant`). */
+function engineLine(): string {
+  if (!health) return `<span class="muted">${healthError ? 'Not known: the server is not reachable.' : 'Asking the server.'}</span>`;
+  const a = (health.assistant ?? null) as { provider?: string; model?: string | null; configured?: boolean } | null;
+  if (!a || typeof a.provider !== 'string') return '<span class="muted">The server did not report an engine.</span>';
+  if (a.provider === 'CLAUDE' || a.provider === 'GROQ') {
+    return `${a.provider === 'CLAUDE' ? 'Claude' : 'Groq'}${a.model ? `, model <code>${esc(a.model)}</code>` : ''}`;
+  }
+  // The health report does not say why no model is used (no key, or rules forced by the operator).
+  return `Rule-based answers, no language model. <span class="muted">For model answers add <code>ANTHROPIC_API_KEY</code> or <code>GROQ_API_KEY</code> to .env.</span>`;
+}
+
+/** Remembers a failed question or summary after the wearer has tapped its notice away. */
+function trackAssistNotices(snap: HudSnapshot): void {
+  if (snap.phase === 'ASKING' || snap.askAnswer) askFailure = null;
+  if (snap.phase === 'THREAD_LOADING' || snap.thread) threadFailure = null;
+  const t = snap.toast;
+  if (t?.kind !== 'NOTICE' || t.tone !== 'ERROR') return;
+  const ask = /^ASK FAILED: (.+)$/.exec(t.title);
+  if (ask) askFailure = { question: snap.lastVoiceTranscript, code: ask[1], message: t.message };
+  const thread = /^THREAD FAILED: (.+)$/.exec(t.title);
+  if (thread) threadFailure = { code: thread[1], message: t.message };
+}
+
+/** 7: the engine, and the last question with everything the server said about its answer. */
+function renderAsk(snap: HudSnapshot | null): void {
+  const a: AskAnswer | null = snap?.askAnswer ?? null;
+  const row = (name: string, html: string) => `<tr><th scope="row">${name}</th><td>${html}</td></tr>`;
+  let rows: string;
+  if (snap?.phase === 'ASKING') {
+    rows =
+      row('Question', `<q>${esc(snap.lastVoiceTranscript)}</q>`) +
+      row('Answer', '<span class="muted">Waiting for the server. A double tap on the glasses cancels it.</span>');
+  } else if (askFailure) {
+    rows =
+      row('Question', `<q>${esc(askFailure.question)}</q>`) +
+      row('Answer', `<span class="err">Not answered.</span> ${refusalHtml(askFailure.code, askFailure.message)}`);
+  } else if (a) {
+    const lines = a.lines.length ? a.lines : [a.answer];
+    rows =
+      row('Question', `<q>${esc(a.question)}</q>`) +
+      row('Answer', `<ul class="hudlines" aria-label="As shown on the glasses">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`) +
+      row(
+        'Answered by',
+        `${sourceTag(a.source)}${a.model ? `<code>${esc(a.model)}</code> ` : a.source === 'RULES' ? '<span class="muted">no language model</span> ' : ''}<span class="muted">in</span> <span class="mono">${esc(a.ms)} ms</span>`
+      ) +
+      row('Data read', a.toolsUsed.length ? a.toolsUsed.map((t) => `<code>${esc(t)}</code>`).join(', ') : '<span class="muted">No tool was used</span>') +
+      (a.note ? row('Note', esc(a.note)) : '');
+  } else {
+    rows = row('Last question', '<span class="muted">None yet. Use an example above, type one in 2.3, or hold to talk.</span>');
+  }
+  setHtml(
+    'ask-answer',
+    `<table class="spec spec--compact">
+      <caption class="sr-only">The assistant’s engine, and the last question with its answer</caption>
+      <tbody>${row('Engine', engineLine())}${rows}</tbody>
+    </table>`
+  );
+}
+
+/** 7.1: the chat summary the glasses hold, and the three replies to pick from. */
+function renderThread(snap: HudSnapshot): void {
+  const t: ThreadAssist | null = snap.thread;
+  let html: string;
+  if (snap.phase === 'THREAD_LOADING') {
+    html = `<p class="empty">Reading the recent messages of this chat. Nothing is sent to Telegram.</p>`;
+  } else if (threadFailure) {
+    html = `<p class="empty"><span class="err">No summary.</span> ${refusalHtml(threadFailure.code, threadFailure.message)}</p>`;
+  } else if (t) {
+    const onGate = snap.voiceSource === 'SUGGESTED' && (snap.phase === 'SAFETY_GATE' || snap.phase === 'UNDO_COUNTDOWN' || snap.phase === 'EXECUTING');
+    const mark = snap.phase === 'THREAD' ? 'Selected' : onGate ? 'At the safety check' : '';
+    html = `<p class="draft-line"><span class="label">Chat</span><span>${esc(t.chatTitle)}, ${plural(t.messageCount, 'message')} read</span>${sourceTag(t.source)}</p>
+      <p class="thread__summary">${esc(t.summary)}</p>
+      <ol class="replies" aria-label="Suggested replies">${t.replies
+        .slice(0, 3)
+        .map((r, i) => {
+          const on = Boolean(mark) && i === snap.selectedReplyIndex;
+          return `<li${on ? ' aria-current="true"' : ''}><span class="replies__n" aria-hidden="true">${i + 1}</span><span class="replies__text">${esc(r)}</span>${on ? `<span class="signal__on">${mark}</span>` : ''}</li>`;
+        })
+        .join('')}</ol>
+      ${t.note ? `<p class="hint">${esc(t.note)}</p>` : ''}
+      <p class="hint">${
+        snap.phase === 'THREAD'
+          ? 'Swipe to pick a reply. A tap takes it to the safety checks, then the undo window. Nothing is sent before that.'
+          : 'To send one, open the summary on the glasses and pick it there. It still goes through the safety checks.'
+      }</p>`;
+  } else {
+    html = `<p class="empty">No summary yet. It reads the recent messages in the chat of the signal on the display and suggests three replies.</p>`;
+  }
+  setHtml('thread', html);
+}
+
+/* --------------------------------- wallet --------------------------------- */
+
+function shortAddress(a: string): string {
+  return a.length > 14 ? `${a.slice(0, 8)}…${a.slice(-4)}` : a;
+}
+
+const LIQ_NAMES: Record<WalletPosition['liqLevel'], string> = { SAFE: 'Safe', WATCH: 'Watch', DANGER: 'Danger', NA: 'No liquidation price' };
+
+/** The server's ASCII meter, drawn as a bar with the same number of filled cells, and the text beside it. */
+function meterHtml(p: WalletPosition): string {
+  const cells = /^\[([#-]+)\]$/.exec(p.meter)?.[1];
+  if (!cells) {
+    // No liquidation price from Hyperliquid: an empty dashed frame, never a bar that could read as "at liquidation".
+    return `<span class="meter-cell"><span class="meter meter--na" role="img" aria-label="${LIQ_NAMES.NA}"></span><span class="mono meter__ascii" aria-hidden="true">${esc(p.meter)}</span></span>`;
+  }
+  const filled = cells.split('#').length - 1;
+  const level = p.liqLevel.toLowerCase();
+  return `<span class="meter-cell">
+    <span class="meter meter--${esc(level)}" role="img" aria-label="${filled} of ${cells.length} cells left before liquidation"><span class="meter__fill" style="width:${((filled / cells.length) * 100).toFixed(0)}%"></span></span>
+    <span class="mono meter__ascii" aria-hidden="true">${esc(p.meter)}</span>
+    <span class="meter__level meter__level--${esc(level)}">${LIQ_NAMES[p.liqLevel] ?? esc(p.liqLevel)}</span>
+  </span>`;
+}
+
+function positionsTable(w: WalletView): string {
+  if (w.status !== 'LIVE') return `<p class="empty">No positions to show${w.status === 'NOT_CONFIGURED' ? ' without an account' : ''}.</p>`;
+  if (w.positions.length === 0) return `<p class="empty">No open positions on this account.</p>`;
+  const cell = (label: string, html: string, cls = '') => `<td data-label="${label}"${cls ? ` class="${cls}"` : ''}>${html}</td>`;
+  return `<div class="table-wrap"><table class="ledger ledger--positions">
+    <caption><span class="cap__n">Table 6</span>Open positions, closest to liquidation first</caption>
+    <thead><tr>
+      <th scope="col">Coin</th><th scope="col">Side</th><th scope="col" class="num">Size</th><th scope="col" class="num">Entry</th><th scope="col" class="num">Mark</th>
+      <th scope="col" class="num">PnL</th><th scope="col" class="num">Liq. price</th><th scope="col" class="num">Distance</th><th scope="col">Meter</th>
+    </tr></thead>
+    <tbody>${w.positions
+      .map(
+        (p) => `<tr class="${p.liqLevel === 'DANGER' ? 'is-alert' : ''}">
+          <th scope="row" class="ledger__what mono">${esc(p.coin)}</th>
+          ${cell('Side', `${p.side === 'LONG' ? 'Long' : 'Short'} <span class="mono">${esc(p.leverage)}×</span>`)}
+          ${cell('Size', esc(p.size), 'num mono')}
+          ${cell('Entry', usd(p.entryPx), 'num mono')}
+          ${cell('Mark', p.markPx === null ? 'n/a' : usd(p.markPx), 'num mono')}
+          ${cell('PnL', `<span class="${p.unrealizedPnlUsd > 0 ? 'pos' : p.unrealizedPnlUsd < 0 ? 'neg' : ''}">${signedUsd(p.unrealizedPnlUsd)}</span>`, 'num mono')}
+          ${cell('Liq. price', p.liquidationPx === null ? 'n/a' : usd(p.liquidationPx), 'num mono')}
+          ${cell('Distance', p.liqDistancePct === null ? 'n/a' : `${p.liqDistancePct.toFixed(1)}%`, 'num mono')}
+          ${cell('Meter', meterHtml(p), 'ledger__meter')}
+        </tr>`
+      )
+      .join('')}</tbody>
+  </table></div>
+  <p class="figcap figcap--sm"><span class="figcap__n">Fig. 3</span><span class="figcap__body">Liquidation meter. A full bar is ${LIQ_METER.fullAtPct}% or more from the liquidation price; an empty one is at it. The brackets are the same meter as the glasses print it.</span></p>`;
+}
+
+/** 6: account figures, positions with the liquidation meter, TON balance. Honest when something is not set. */
+function renderWallet(): void {
+  const meta = $('wallet-meta');
+  const w = walletView;
+  if (!w) {
+    if (meta) meta.textContent = '';
+    setHtml(
+      'wallet',
+      walletFailure
+        ? `<p class="empty"><span class="err">The wallet could not be read.</span> ${esc(walletFailure.message)} <code>${esc(walletFailure.error)}</code> No balances are shown.</p>`
+        : `<p class="empty">Reading the wallet from the server.</p>`
+    );
+    return;
+  }
+  if (meta) {
+    const state = w.status === 'LIVE' ? status('ok', 'Live') : w.status === 'UNAVAILABLE' ? status('bad', 'Unavailable') : status('idle', 'Not set up');
+    meta.innerHTML = `${state}<span class="head__sep" aria-hidden="true"> · </span>Hyperliquid testnet<span class="head__sep" aria-hidden="true"> · </span>read ${esc(new Date(w.fetchedAt).toLocaleTimeString())}`;
+  }
+  const env = (name: string) => `<code>${name}</code>`;
+  const account =
+    w.status === 'NOT_CONFIGURED'
+      ? `No Hyperliquid account set. Add ${env('HL_TESTNET_ACCOUNT_ADDRESS')} to .env.`
+      : w.status === 'UNAVAILABLE'
+        ? `<span class="err">Hyperliquid did not answer.</span> ${esc(w.error ?? 'No reason given')}. No balances are shown.`
+        : `<span class="mono" title="${esc(w.account ?? '')}">${esc(shortAddress(w.account ?? ''))}</span>`;
+  const money = (v: number | null, signed = false) =>
+    v === null
+      ? '<span class="muted">n/a</span>'
+      : signed
+        ? `<span class="mono ${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${dollars(Math.abs(v))}</span>`
+        : `<span class="mono">${dollars(v)}</span>`;
+  const t = w.ton;
+  const ton =
+    t.status === 'NOT_CONFIGURED'
+      ? `No TON wallet set. Add ${env('GLINT_TON_WALLET_ADDRESS')} to .env.`
+      : t.status === 'UNAVAILABLE'
+        ? `<span class="err">Balance unavailable.</span> ${esc(t.error ?? 'No reason given')}. No balance is shown.`
+        : `<span class="mono">${esc(t.balanceTon ?? 'n/a')} TON</span>${t.usdValue !== null ? ` <span class="muted">about</span> <span class="mono">${dollars(t.usdValue)}</span>` : ''}${
+            t.address ? `<span class="ledger__sub mono" title="${esc(t.address)}">${esc(shortAddress(t.address))}</span>` : ''
+          }`;
+  const figures =
+    w.status === 'LIVE'
+      ? `<tr><th scope="row">Account value</th><td>${money(w.accountValueUsd)}</td></tr>
+         <tr><th scope="row">Margin used</th><td>${money(w.marginUsedUsd)}</td></tr>
+         <tr><th scope="row">Unrealized PnL</th><td>${money(w.totalUnrealizedPnlUsd, true)}</td></tr>`
+      : '';
+  setHtml(
+    'wallet',
+    `<div class="wallet">
+      <table class="spec spec--compact wallet__account">
+        <caption class="sr-only">Account figures and TON balance</caption>
+        <tbody>
+          <tr><th scope="row">Account</th><td>${account}</td></tr>
+          ${figures}
+          <tr><th scope="row">TON balance</th><td>${ton}</td></tr>
+        </tbody>
+      </table>
+      <div class="wallet__positions">${positionsTable(w)}</div>
+    </div>`
+  );
+}
+
+/** While the wallet frame is open the glasses read the wallet every 10 s: show the newer of the two reads. */
+function adoptHudWallet(snap: HudSnapshot): void {
+  const w = snap.wallet;
+  if (!w || (walletView && walletView.fetchedAt >= w.fetchedAt)) return;
+  walletView = w;
+  walletFailure = null;
+  renderWallet();
+}
+
+/* ------------------------------ price alerts ------------------------------ */
+
+const ALERT_STATUS: Record<PriceAlert['status'], { text: string; cls: string }> = {
+  ACTIVE: { text: 'Active', cls: '' },
+  TRIGGERED: { text: 'Fired', cls: 'tag--signal' },
+  CANCELLED: { text: 'Cancelled', cls: 'tag--off' },
+  EXPIRED: { text: 'Expired', cls: 'tag--off' },
+};
+
+function renderAlerts(): void {
+  const active = priceAlerts.filter((a) => a.status === 'ACTIVE').length;
+  const count = $('price-count');
+  if (count) count.textContent = active ? `${active}` : '';
+  const meta = $('price-meta');
+  const pa = (health?.priceAlerts ?? null) as { pollMs?: number; lastError?: string | null } | null;
+  if (meta) meta.textContent = pa?.pollMs ? `${active} active · checked every ${Math.round(pa.pollMs / 1000)} s` : `${active} active`;
+  // The watcher's own fault report: alerts cannot fire while the price check is failing.
+  const checkFault = pa?.lastError ? `<p class="fault"><span class="err">The last price check failed.</span> ${esc(pa.lastError)}</p>` : '';
+  if (priceAlertsFailure && priceAlerts.length === 0) {
+    setHtml('price-alerts', `<p class="empty"><span class="err">The alert list could not be read.</span> ${esc(priceAlertsFailure)}</p>`);
+    return;
+  }
+  if (priceAlerts.length === 0) {
+    setHtml('price-alerts', `${checkFault}<p class="empty">No price alerts. Set one below, or say it to the glasses.</p>`);
+    return;
+  }
+  const now = Date.now();
+  setHtml(
+    'price-alerts',
+    `${checkFault}<div class="table-wrap"><table class="ledger ledger--price">
+      <caption><span class="cap__n">Table 8</span>Active alerts and the latest that ended, newest first</caption>
+      <thead><tr><th scope="col">Set</th><th scope="col">Coin</th><th scope="col">Condition</th><th scope="col">Status</th><th scope="col">Fired at</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+      <tbody>${priceAlerts
+        .map((a) => {
+          const st = ALERT_STATUS[a.status] ?? { text: a.status, cls: '' };
+          const fired =
+            a.status === 'TRIGGERED' && a.triggeredPx !== null
+              ? `<span class="ledger__lead">Fired at </span><span class="mono">${usd(a.triggeredPx)}</span>${a.triggeredAt !== null ? `<span class="ledger__sub mono">${esc(clockLabel(a.triggeredAt, now))}</span>` : ''}`
+              : a.status === 'ACTIVE'
+                ? `<span class="muted">Not yet</span><span class="ledger__sub">expires <span class="mono">${esc(clockLabel(a.expiresAt, now))}</span></span>`
+                : '<span class="muted">Did not fire</span>';
+          return `<tr>
+            <td class="ledger__time"><time class="mono" datetime="${esc(new Date(a.createdAt).toISOString())}">${esc(clockLabel(a.createdAt, now))}</time></td>
+            <th scope="row" class="ledger__coin mono">${esc(a.coin)}</th>
+            <td class="ledger__what">${a.direction === 'ABOVE' ? 'Above' : 'Below'} <span class="mono">${usd(a.targetPx)}</span>${
+              a.createdPx !== null ? `<span class="ledger__sub">was <span class="mono">${usd(a.createdPx)}</span> when set</span>` : ''
+            }</td>
+            <td class="ledger__status"><span class="tag ${st.cls}">${st.text}</span></td>
+            <td class="ledger__fired">${fired}</td>
+            <td class="ledger__act">${a.status === 'ACTIVE' ? `<button type="button" class="btn btn--ghost btn--sm" data-cancel-alert="${esc(a.id)}" aria-label="Cancel the ${esc(a.coin)} alert at ${esc(usd(a.targetPx))}">Cancel</button>` : ''}</td>
+          </tr>`;
+        })
+        .join('')}</tbody>
+    </table></div>`
   );
 }
 
@@ -868,7 +1710,7 @@ function renderReceipts(): void {
   setHtml(
     'receipts',
     `<div class="table-wrap"><table class="ledger ledger--receipts">
-      <caption><span class="cap__n">Table 6</span>${receipts.length === 1 ? 'The latest receipt' : `Latest ${Math.min(receipts.length, 6)} receipts, newest first`}</caption>
+      <caption><span class="cap__n">Table 9</span>${receipts.length === 1 ? 'The latest receipt' : `Latest ${Math.min(receipts.length, 6)} receipts, newest first`}</caption>
       <thead><tr><th scope="col">Time</th><th scope="col">Action</th><th scope="col">Status</th><th scope="col">Venue and reply</th></tr></thead>
       <tbody>${receipts
         .slice(0, 6)
@@ -965,6 +1807,7 @@ function renderHealth(): void {
       </div>`
     );
     renderPills(lastSnap);
+    renderAsk(lastSnap);
     return;
   }
   const i = (health.integrations ?? {}) as Record<string, Record<string, unknown>>;
@@ -974,6 +1817,9 @@ function renderHealth(): void {
   const stt = i.stt ?? {};
   const ton = i.ton ?? {};
   const guardian = i.guardian ?? {};
+  const assistant = ((health.assistant ?? i.assistant) ?? {}) as { provider?: string; model?: string | null };
+  const tonWallet = ((health.tonWallet ?? i.tonWallet) ?? {}) as { configured?: boolean };
+  const usesModel = assistant.provider === 'CLAUDE' || assistant.provider === 'GROQ';
   const limits = (health.limits ?? {}) as { effective?: Record<string, number>; orderProtection?: Record<string, number> };
   const eff = limits.effective ?? {};
   const prot = limits.orderProtection ?? {};
@@ -1012,10 +1858,26 @@ function renderHealth(): void {
       detail: stt.configured ? `Engines: ${esc((stt.engines as string[] | undefined)?.join(', '))}` : `Set ${env('GROQ_API_KEY')} on the server. Typed commands still work.`,
     },
     {
+      name: 'Assistant',
+      dot: usesModel ? 'ok' : 'idle',
+      state: assistant.provider === 'CLAUDE' ? 'Claude' : assistant.provider === 'GROQ' ? 'Groq' : 'Rules',
+      detail: usesModel
+        ? `Answers questions with ${assistant.provider === 'CLAUDE' ? 'Claude' : 'Groq'}${assistant.model ? `, model <span class="mono">${esc(assistant.model)}</span>` : ''}. Read only: it cannot place an order.`
+        : `Rule-based answers, no language model. For model answers set ${env('ANTHROPIC_API_KEY')} or ${env('GROQ_API_KEY')} on the server.`,
+    },
+    {
       name: 'TON payments',
       dot: ton.recipientConfigured ? 'ok' : 'idle',
       state: ton.recipientConfigured ? 'Ready' : 'No default recipient',
       detail: ton.recipientConfigured ? 'Default recipient set.' : 'Payment links need a recipient in the message, or a default on the server.',
+    },
+    {
+      name: 'TON wallet',
+      dot: tonWallet.configured ? 'ok' : 'idle',
+      state: tonWallet.configured ? 'Set' : 'Not set',
+      detail: tonWallet.configured
+        ? 'Your own wallet address is set. Its balance is read for 6 Wallet, nothing more.'
+        : `No wallet address. Set ${env('GLINT_TON_WALLET_ADDRESS')} on the server to see the balance in 6 Wallet.`,
     },
     {
       name: 'Position alerts',
@@ -1055,6 +1917,8 @@ function renderHealth(): void {
   );
   renderPills(lastSnap);
   renderGuardian();
+  renderAsk(lastSnap);
+  renderAlerts();
 }
 
 function renderPairing(): void {
@@ -1146,11 +2010,45 @@ async function loadGuardian(): Promise<void> {
   for (const a of [...alerts].reverse()) if (!a.resolved && a.at >= fresh) await hud.pushGuardianAlert(a);
 }
 
+/** GET /api/wallet for section 6. A failed read replaces the last view: stale balances are never left on the page. */
+async function loadWallet(): Promise<void> {
+  if (walletLoading) return;
+  walletLoading = true;
+  const r = toWalletOutcome(await api.wallet());
+  walletLoading = false;
+  if (r.ok) {
+    walletView = r.wallet;
+    walletFailure = null;
+  } else {
+    walletView = null;
+    walletFailure = { error: r.error, message: r.message };
+  }
+  renderWallet();
+}
+
+function applyAlerts(list: unknown): void {
+  if (!Array.isArray(list)) return;
+  priceAlerts = (list as PriceAlert[]).filter((a) => a && typeof a.id === 'string' && typeof a.coin === 'string' && typeof a.targetPx === 'number');
+  priceAlertsFailure = null;
+  renderAlerts();
+}
+
+async function loadAlerts(): Promise<void> {
+  const r = toPriceAlertListOutcome(await api.listAlerts());
+  if (r.ok) {
+    applyAlerts(r.alerts);
+  } else {
+    priceAlertsFailure = `${r.message} (${r.error})`;
+    renderAlerts();
+  }
+}
+
 function onStreamEvent(event: string, data: unknown): void {
   switch (event) {
     case 'hello':
       // (Re)connected: resync anything missed while the stream was down.
       void loadSignals();
+      void loadAlerts();
       break;
     case 'signal':
       void hud.pushSignal(data as HydratedSignal);
@@ -1175,9 +2073,16 @@ function onStreamEvent(event: string, data: unknown): void {
     case 'position_closed':
       void loadGuardian();
       break;
-    case 'price_alert':
+    case 'price_alert': {
       // A price alert the wearer set has fired: the HUD shows it (or holds it while busy).
-      void hud.pushPriceAlert(data as PriceAlertEvent);
+      const e = data as PriceAlertEvent;
+      void hud.pushPriceAlert(e);
+      if (e?.alert?.id) applyAlerts(priceAlerts.map((a) => (a.id === e.alert.id ? e.alert : a)));
+      break;
+    }
+    case 'alerts':
+      // The whole list, sent after every create, cancel, trigger and expiry.
+      applyAlerts((data as { alerts?: unknown } | null)?.alerts);
       break;
     default:
       break;
@@ -1196,17 +2101,82 @@ function bindStaticEvents(): void {
   $('btn-voice-hold')?.addEventListener('click', () => {
     bridge.emitGesture(lastSnap?.micActive ? 'HOLD_RELEASE' : 'HOLD_START', EventSourceType.TOUCH_EVENT_FROM_GLASSES_R);
   });
-  $('btn-digest')?.addEventListener('click', () => bridge.emitMenuClick(5));
+  for (const m of MENU_ITEMS) $(`btn-menu-${m.item}`)?.addEventListener('click', () => bridge.emitMenuClick(m.item));
+
+  /** Why the glasses will not start something new right now, or null when they will. */
+  const busyFrame = (): string | null =>
+    lastSnap && NO_ACTION_FRAMES.has(lastSnap.phase) ? `The glasses are in the middle of something (${phaseName(lastSnap).toLowerCase()}). Try again after it.` : null;
 
   // Typed commands take the same route as speech: the HUD classifies them (trade, question,
   // price alert, wallet, busy mode, thread summary) before anything is compiled.
   const runTyped = (text: string) => {
     const t = text.trim();
-    if (t.length >= 2) void hud.applyVoiceTranscript(t, 'TYPED');
+    if (t.length < 2) return;
+    const blocked = busyFrame();
+    flash('typed-msg', blocked ?? '', blocked ? 'err' : 'muted');
+    if (!blocked) void hud.applyVoiceTranscript(t, 'TYPED');
   };
   $('btn-typed')?.addEventListener('click', () => runTyped(($('typed-input') as HTMLInputElement | null)?.value ?? ''));
   $('typed-input')?.addEventListener('keydown', (e) => {
     if ((e as KeyboardEvent).key === 'Enter') runTyped((e.target as HTMLInputElement).value);
+  });
+
+  // 2.4 Busy mode: the state lives on the glasses (and survives a reload through their storage).
+  $('btn-busy-30')?.addEventListener('click', () => void hud.setBusy(true, 30));
+  $('btn-busy-on')?.addEventListener('click', () => void hud.setBusy(true, null));
+  $('btn-busy-off')?.addEventListener('click', () => void hud.setBusy(false));
+
+  // 6 Wallet
+  $('btn-wallet-refresh')?.addEventListener('click', async () => {
+    flash('wallet-msg', 'Reading the wallet...');
+    await loadWallet();
+    flash('wallet-msg', walletFailure ? '' : `Read at ${new Date().toLocaleTimeString()}. It also refreshes every ${WALLET_SECTION_REFRESH_MS / 1000} s.`);
+  });
+  $('btn-wallet-show')?.addEventListener('click', () => {
+    const blocked = busyFrame();
+    if (blocked) {
+      flash('wallet-msg', blocked, 'err');
+      return;
+    }
+    void hud.openWallet();
+    flashHtml('wallet-msg', 'The wallet frame is on the display. <a href="#display-title">See 1 Display</a>');
+  });
+
+  // 7.1 Thread summary
+  $('btn-thread')?.addEventListener('click', () => {
+    const blocked = busyFrame();
+    if (blocked || !lastSnap?.activeSignalKey) {
+      flash('thread-msg', blocked ?? 'No signal on the display to summarize.', 'err');
+      return;
+    }
+    flash('thread-msg', '');
+    void hud.openThreadAssist();
+  });
+
+  // 8.1 Set an alert. The server parses the sentence, the same way it parses a spoken one.
+  const createAlert = async () => {
+    const coin = ($('alert-coin') as HTMLSelectElement | null)?.value ?? '';
+    const cond = ($('alert-cond') as HTMLSelectElement | null)?.value ?? '';
+    const raw = (($('alert-price') as HTMLInputElement | null)?.value ?? '').trim().replace(/[$,\s]/g, '');
+    const price = Number(raw);
+    if (!raw || !Number.isFinite(price) || price <= 0) {
+      flash('alert-msg', 'Enter a price above 0, in US dollars.', 'err');
+      return;
+    }
+    flash('alert-msg', 'Asking the server to watch this price...');
+    const r = toPriceAlertOutcome(await api.createAlert(`alert me when ${coin} ${cond} ${raw}`, lastSnap?.activeSignalKey ?? null));
+    if (r.ok) {
+      flash('alert-msg', `Alert set: ${r.alert.hudLine}.`, 'ok');
+      const input = $('alert-price') as HTMLInputElement | null;
+      if (input) input.value = '';
+      void loadAlerts();
+    } else {
+      flashHtml('alert-msg', `<span class="err">No alert was set.</span> ${refusalHtml(r.error, r.message)}`);
+    }
+  };
+  $('btn-alert-create')?.addEventListener('click', () => void createAlert());
+  $('alert-price')?.addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).key === 'Enter') void createAlert();
   });
 
 
@@ -1262,13 +2232,26 @@ function bindStaticEvents(): void {
       runTyped(typed.dataset.typed ?? '');
       return;
     }
+    const ask = target.closest<HTMLElement>('[data-ask]');
+    if (ask) {
+      const blocked = busyFrame();
+      flash('ask-msg', blocked ?? '', blocked ? 'err' : 'muted');
+      if (!blocked) void hud.ask(ask.dataset.ask ?? '', 'TYPED');
+      return;
+    }
+    const cancel = target.closest<HTMLElement>('[data-cancel-alert]');
+    if (cancel?.dataset.cancelAlert) {
+      void cancelAlert(cancel.dataset.cancelAlert);
+      return;
+    }
     const inj = target.closest<HTMLElement>('[data-inj]');
     if (inj) {
       const ta = $('inj-text') as HTMLTextAreaElement | null;
       if (ta) ta.value = inj.dataset.inj ?? '';
       return;
     }
-    if (target.closest('a')) return;
+    // Links and the second opinion disclosure inside a card do not move the display.
+    if (target.closest('a') || target.closest('.opinion')) return;
     const card = target.closest<HTMLElement>('[data-signal-key]');
     if (card?.dataset.signalKey) void hud.focusSignal(card.dataset.signalKey);
   });
@@ -1279,6 +2262,29 @@ function bindStaticEvents(): void {
       void hud.focusSignal(target.dataset.signalKey);
     }
   });
+  // `toggle` does not bubble: remember which second opinions are open across feed re-renders.
+  document.addEventListener(
+    'toggle',
+    (e) => {
+      const d = e.target as HTMLDetailsElement;
+      const key = d.dataset?.opinionKey;
+      if (!key) return;
+      if (d.open) openOpinionKeys.add(key);
+      else openOpinionKeys.delete(key);
+    },
+    true
+  );
+}
+
+async function cancelAlert(id: string): Promise<void> {
+  flash('alert-msg', 'Cancelling...');
+  const r = toPriceAlertOutcome(await api.cancelAlert(id));
+  if (r.ok) {
+    flash('alert-msg', `Cancelled the ${r.alert.coin} alert ${r.alert.direction === 'ABOVE' ? 'above' : 'below'} ${usd(r.alert.targetPx)}.`);
+    void loadAlerts();
+  } else {
+    flashHtml('alert-msg', `<span class="err">Not cancelled.</span> ${refusalHtml(r.error, r.message)}`);
+  }
 }
 
 /* -------------------------------- bootstrap ------------------------------- */
@@ -1289,11 +2295,16 @@ async function bootstrap(): Promise<void> {
   renderPairing();
   renderGuardian();
   renderDigest();
+  renderWallet();
+  renderAlerts();
+  renderAsk(null);
   await hud.init();
   // Drop a stored session token the server no longer knows (e.g. after a server restart).
   if (api.hasSession()) await api.getPair();
   await Promise.all([loadHealth(), loadSignals().catch(() => false)]);
   await loadGuardian();
+  void loadWallet();
+  void loadAlerts();
   connectRealtime({
     base: API_BASE,
     onEvent: onStreamEvent,
@@ -1305,6 +2316,9 @@ async function bootstrap(): Promise<void> {
     poll: loadSignals,
   });
   setInterval(() => void loadHealth(), 20_000);
+  setInterval(() => {
+    if (!document.hidden) void loadWallet();
+  }, WALLET_SECTION_REFRESH_MS);
 }
 
 void bootstrap();
