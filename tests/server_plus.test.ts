@@ -1,0 +1,1331 @@
+/**
+ * Backend integration tests for the assistant-era features: wallet glance, Ask Glint, thread
+ * summary, voice price alerts, sizing by the sender's record and the second opinion.
+ *
+ * Same style as tests/server.test.ts: the real Express app and the real domain modules, with
+ * every external network call mocked (Hyperliquid info endpoint + venue port, Polymarket,
+ * toncenter, Telegram). No language model is called: the assistant runs on its RULES provider,
+ * or on an injected stand-in where a test needs to hold a request open.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Server } from 'node:http';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createGlintServer, type GlintServer, type HlPort, type TelegramPort } from '../server/app.ts';
+import { createAssistant, type Assistant, type AssistantDataPort } from '../server/assistant/index.ts';
+import { createMarketData } from '../server/market_data.ts';
+import { createSettingsStore } from '../server/settings_store.ts';
+import { createTrackRecordStore, type StoredCall } from '../server/track_record_store.ts';
+import type { BotStatus, IncomingTelegramMessage, SendResult } from '../server/telegram/bot.ts';
+import { buildDataCheckString, computeInitDataHash } from '../server/telegram/init_data.ts';
+import { PairingManager } from '../server/telegram/pairing.ts';
+import type { HlCloseResult, HlOrderResult, PlaceOrderParams } from '../server/venues/hyperliquid.ts';
+import type { PolymarketResult } from '../server/venues/polymarket.ts';
+import { createTonBalance } from '../server/venues/ton_balance.ts';
+import { transcribePcm } from '../server/voice/stt.ts';
+import { PRICE_ALERT_LIMITS } from '../src/domain/price_alerts.ts';
+import { encodeFriendlyAddress } from '../src/domain/ton_links.ts';
+import { DEFAULT_MINIAPP_SETTINGS, resolveCeilings } from '../src/miniapp/settings.ts';
+import type { MiniAppSettings } from '../src/miniapp/api_types.ts';
+import type { ExecutionReceipt, HydratedSignal, SmartDraft } from '../src/types/glint.ts';
+import type { AskAnswer, PriceAlert, PriceAlertEvent, RecordSizing, SecondOpinion, ThreadAssist, WalletView } from '../src/types/glint_plus.ts';
+
+const BOT_TOKEN = '123456:TEST_TOKEN_abcdefghijklmnopqrstuvwxyz';
+const ACCOUNT = '0x1111111111111111111111111111111111111111';
+const AGENT_KEY = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
+/** A valid non-bounceable mainnet wallet address (checksum computed, not a real account). */
+const TON_WALLET = encodeFriendlyAddress(0, 'ab'.repeat(32), { bounceable: false });
+const ETH_MARK = 1684.6;
+const DAY_MS = 86_400_000;
+
+/* ------------------------------ mocks ------------------------------------ */
+
+interface MockState {
+  ethMark: number;
+  positions: Array<{ coin: string; szi: string; entryPx: string; positionValue: string; unrealizedPnl: string; liquidationPx: string | null; leverage?: { type: 'isolated' | 'cross'; value: number } }>;
+  /** Make one info request type answer HTTP 500. */
+  fail: { clearinghouseState?: boolean; allMids?: boolean };
+  /** Drop TON from the asset contexts (no TON USD price). */
+  noTonMark?: boolean;
+}
+
+function hlInfoFetch(state: MockState) {
+  return vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { type: string };
+    const json = (x: unknown) => new Response(JSON.stringify(x), { status: 200, headers: { 'content-type': 'application/json' } });
+    const down = () => new Response('upstream down', { status: 500 });
+    switch (body.type) {
+      case 'metaAndAssetCtxs':
+        return json([
+          { universe: [{ name: 'SOL' }, { name: 'BTC' }, { name: 'ETH' }, ...(state.noTonMark ? [] : [{ name: 'TON', isDelisted: true }])] },
+          [
+            { markPx: '69.0', midPx: '69.0', prevDayPx: '72.0', funding: '0.0000125' },
+            { markPx: '59500', midPx: '59500', prevDayPx: '61000', funding: '0.0000125' },
+            { markPx: String(state.ethMark), midPx: String(state.ethMark), prevDayPx: '1740', funding: '0.0000125' },
+            ...(state.noTonMark ? [] : [{ markPx: '1.8', midPx: null, prevDayPx: '1.8', funding: '0' }]),
+          ],
+        ]);
+      case 'candleSnapshot':
+        return json([1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ c: String(state.ethMark - 8 + i) })));
+      case 'clearinghouseState':
+        if (state.fail.clearinghouseState) return down();
+        return json({
+          marginSummary: { accountValue: '1000', totalMarginUsed: '420.5' },
+          assetPositions: state.positions.map((p) => ({ position: { leverage: { type: 'isolated', value: 2 }, ...p } })),
+        });
+      case 'allMids':
+        if (state.fail.allMids) return down();
+        return json({ ETH: String(state.ethMark), SOL: '69', BTC: '59500' });
+      default:
+        return new Response('null', { status: 500 });
+    }
+  });
+}
+
+function fakeHl(state: MockState) {
+  const placed: PlaceOrderParams[] = [];
+  const port: HlPort = {
+    isConfigured: () => true,
+    getMarkPrice: vi.fn(async (coin: string) =>
+      coin === 'ETH' ? { coin, markPx: state.ethMark, midPx: state.ethMark, oraclePx: state.ethMark } : coin === 'SOL' ? { coin, markPx: 69, midPx: 69, oraclePx: 69 } : { ok: false as const, error: 'HL_UNKNOWN_COIN' as const },
+    ),
+    getPosition: vi.fn(async () => ({ ok: false as const, error: 'HL_NOT_CONFIGURED' as const })),
+    placeOrder: vi.fn(async (p: PlaceOrderParams): Promise<HlOrderResult> => {
+      placed.push(p);
+      return {
+        ok: true,
+        status: 'filled',
+        coin: p.coin,
+        isBuy: p.isBuy,
+        oid: 12345,
+        oids: [12345, 12346, 12347],
+        avgPx: state.ethMark,
+        totalSz: 0.0356,
+        requestedSz: '0.0356',
+        limitPx: '1688.8',
+        markPx: state.ethMark,
+        takeProfitPx: '1735.1',
+        stopLossPx: '1659.3',
+        leverage: { type: 'isolated', value: 2, applied: true },
+        legs: [],
+        warnings: [],
+        txHash: `0x${'ab'.repeat(32)}`,
+        explorerUrl: `https://app.hyperliquid-testnet.xyz/explorer/tx/0x${'ab'.repeat(32)}`,
+        accountExplorerUrl: `https://app.hyperliquid-testnet.xyz/explorer/address/${ACCOUNT}`,
+      };
+    }),
+    closePosition: vi.fn(async (coin: string, fraction?: number): Promise<HlCloseResult> => ({
+      ok: true, status: 'filled', coin, isBuy: false, oid: 999, oids: [999], avgPx: state.ethMark, totalSz: 0.5, legs: [], warnings: [], fraction: fraction ?? 1, cancelledTriggerOids: [],
+    })),
+  };
+  return { port, placed };
+}
+
+function fakeTelegram() {
+  const followed = new Set<string>();
+  const sent: Array<{ chatId: string | number; text: string; replyTo?: number }> = [];
+  const status: BotStatus = {
+    state: 'polling',
+    running: true,
+    bot: { id: 1, username: 'GlintTestBot', firstName: 'Glint', canReadAllGroupMessages: true },
+    offset: 1,
+    lastPollOkAt: Date.now(),
+    lastError: null,
+    consecutiveErrors: 0,
+    updatesProcessed: 0,
+    messagesEmitted: 0,
+    followedChatIds: [],
+  };
+  const port: TelegramPort = {
+    start: vi.fn(),
+    stop: vi.fn(async () => undefined),
+    getStatus: () => ({ ...status, followedChatIds: [...followed] }),
+    sendReply: vi.fn(async (chatId: string | number, text: string, replyTo?: number): Promise<SendResult> => {
+      sent.push({ chatId, text, replyTo });
+      return { ok: true, messageId: 7000 + sent.length, chatId: String(chatId), date: 1 };
+    }),
+    isFollowing: (id) => followed.has(String(id)),
+    follow: (id) => void followed.add(String(id)),
+    unfollow: (id) => void followed.delete(String(id)),
+    getFollowedChatIds: () => [...followed],
+  };
+  return { port, sent, followed };
+}
+
+function polyOk(): PolymarketResult {
+  return {
+    ok: true,
+    odds: {
+      conditionId: '0xcond',
+      question: 'Will Ethereum dip to $1,500 by December 31, 2026?',
+      slug: 'what-price-will-ethereum-hit-before-2027',
+      marketSlug: 'eth-1500',
+      eventTitle: 'ETH price',
+      yesTokenId: '1',
+      yesPriceCents: 56.1,
+      delta1hCents: null,
+      bestBidCents: 56,
+      bestAskCents: 56.1,
+      volumeUsd: 3_899_657,
+      volume24hUsd: 1000,
+      liquidityUsd: 1000,
+      endDate: null,
+      priceSource: 'clob_midpoint',
+      url: 'https://polymarket.com/event/what-price-will-ethereum-hit-before-2027',
+      marketUrl: 'https://polymarket.com/event/what-price-will-ethereum-hit-before-2027/eth-1500',
+      fetchedAt: new Date().toISOString(),
+      liveSource: true,
+      cached: false,
+    },
+  };
+}
+
+/** `green` + `red` graded calls for one sender, written the way the track record store persists them. */
+function gradedCalls(sender: string, green: number, red: number): StoredCall[] {
+  const base = Date.now() - 2 * DAY_MS;
+  return Array.from({ length: green + red }, (_, i): StoredCall => ({
+    sender,
+    chatId: '-1001',
+    coin: 'ETH',
+    direction: 'LONG',
+    timestamp: base + i * 60_000,
+    entryPx: 100,
+    messageId: 5000 + i,
+    horizonHours: 4,
+    horizonPx: i < green ? 110 : 90,
+    status: 'RESOLVED',
+    outcome: i < green ? 'GREEN' : 'RED',
+    interval: '15m',
+    source: 'LIVE_TELEGRAM',
+    recordedAt: base,
+    resolvedAt: base + 5 * 3_600_000,
+    lastError: null,
+    resolveAttempts: 0,
+  }));
+}
+
+interface HarnessOptions {
+  env?: Record<string, string | undefined>;
+  telegram?: boolean;
+  positions?: MockState['positions'];
+  /** Graded track record to start with: sender -> [green, red]. */
+  records?: Record<string, [number, number]>;
+  /** toncenter reply for the wearer's TON wallet; omit to leave the wallet unconfigured. */
+  tonReply?: () => Response;
+  /** Replace the assistant (default: the real one on its RULES provider). */
+  wrapAssistant?: (real: Assistant) => Assistant;
+  /** Env for the real assistant (default {} = RULES). */
+  assistantEnv?: Record<string, string | undefined>;
+}
+
+interface Harness {
+  glint: GlintServer;
+  baseUrl: string;
+  close: () => Promise<void>;
+  hl: ReturnType<typeof fakeHl>;
+  tg: ReturnType<typeof fakeTelegram> | null;
+  state: MockState;
+  pairing: PairingManager;
+  infoFetch: ReturnType<typeof hlInfoFetch>;
+  tonFetch: ReturnType<typeof vi.fn>;
+  /** The read-only port the server handed to the assistant. */
+  assistantData: AssistantDataPort;
+  /** Model transport of the assistant: must never be called in these tests. */
+  llmFetch: ReturnType<typeof vi.fn>;
+  logs: string[];
+  /** Shift the server clock (ms). */
+  clock: { offset: number };
+  token: string | null;
+}
+
+const tmpDirs: string[] = [];
+const harnesses: Harness[] = [];
+
+async function startHarness(opts: HarnessOptions = {}): Promise<Harness> {
+  const env: Record<string, string | undefined> = {
+    HL_TESTNET_ACCOUNT_ADDRESS: ACCOUNT,
+    HL_TESTNET_AGENT_PRIVATE_KEY: AGENT_KEY,
+    GLINT_TELEGRAM_OWNER_IDS: '77',
+    GLINT_DEMO_PAIR_CODE: '123-456',
+    ...(opts.telegram ? { TELEGRAM_BOT_TOKEN: BOT_TOKEN } : {}),
+    ...opts.env,
+  };
+  const state: MockState = { ethMark: ETH_MARK, positions: opts.positions ?? [], fail: {} };
+  const infoFetch = hlInfoFetch(state);
+  const hl = fakeHl(state);
+  const tg = opts.telegram ? fakeTelegram() : null;
+  const pairing = new PairingManager({ randomInt: () => 482913, issueCooldownMs: 0 });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glint-plus-'));
+  tmpDirs.push(dir);
+  const trPath = path.join(dir, 'tr.json');
+  if (opts.records) {
+    const calls = Object.entries(opts.records).flatMap(([sender, [green, red]]) => gradedCalls(sender, green, red));
+    // Unique message ids across senders.
+    calls.forEach((c, i) => (c.messageId = 5000 + i));
+    fs.writeFileSync(trPath, JSON.stringify({ version: 1, calls }));
+  }
+  const clock = { offset: 0 };
+  const now = () => Date.now() + clock.offset;
+  const tonFetch = vi.fn(async () => (opts.tonReply ? opts.tonReply() : new Response('not mocked', { status: 500 })));
+  const llmFetch = vi.fn(async () => new Response('{}', { status: 500 }));
+  const logs: string[] = [];
+  let assistantData: AssistantDataPort | null = null;
+  const glint = createGlintServer({
+    env,
+    hl: hl.port,
+    marketData: createMarketData({ fetchImpl: infoFetch as never, ctxTtlMs: 0, stateTtlMs: 0, sparkTtlMs: 0 }),
+    polymarket: async (q) => (q === 'TON' || /nothing/i.test(q) ? { ok: false, error: 'NO_MARKET', message: 'no market', query: q } : polyOk()),
+    stt: (req) => transcribePcm(req),
+    trackRecord: createTrackRecordStore({ filePath: trPath, fetchImpl: vi.fn(async () => new Response('[]')) as never }),
+    pairing,
+    settings: createSettingsStore({ ceilings: resolveCeilings({}), persist: false }),
+    createTelegram: tg ? () => tg.port : undefined,
+    createAssistant: (data) => {
+      assistantData = data;
+      const real = createAssistant({ env: opts.assistantEnv ?? {}, data, fetchImpl: llmFetch as never, now });
+      return opts.wrapAssistant ? opts.wrapAssistant(real) : real;
+    },
+    tonBalance: opts.tonReply ? createTonBalance({ address: TON_WALLET, fetchImpl: tonFetch as never, now }) : undefined,
+    now,
+    log: (m) => void logs.push(m),
+  });
+  await glint.ready;
+  const server: Server = await new Promise((resolve) => {
+    const s = glint.app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const addr = server.address();
+  const h: Harness = {
+    glint,
+    baseUrl: typeof addr === 'object' && addr ? `http://127.0.0.1:${addr.port}` : '',
+    hl,
+    tg,
+    state,
+    pairing,
+    infoFetch,
+    tonFetch,
+    assistantData: assistantData!,
+    llmFetch,
+    logs,
+    clock,
+    token: null,
+    close: async () => {
+      await glint.stop();
+      server.closeAllConnections?.();
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+  harnesses.push(h);
+  return h;
+}
+
+afterEach(async () => {
+  while (harnesses.length) await harnesses.pop()!.close();
+  while (tmpDirs.length) fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+});
+
+async function api<T = Record<string, unknown>>(h: Harness, method: string, p: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: T }> {
+  const auth: Record<string, string> = h.token && !('Authorization' in headers) ? { Authorization: `Bearer ${h.token}` } : {};
+  const res = await fetch(`${h.baseUrl}${p}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...auth, ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await res.json()) as T;
+  if (p === '/api/pair' && method === 'POST' && res.ok) h.token = (data as { sessionToken?: string }).sessionToken ?? null;
+  return { status: res.status, data };
+}
+
+/** No session token on this request. */
+const NO_SESSION = { Authorization: '' };
+
+function tgMessage(over: Partial<IncomingTelegramMessage> = {}): IncomingTelegramMessage {
+  return {
+    chatId: '-1001',
+    chatTitle: 'Alpha Desk',
+    chatType: 'supergroup',
+    messageId: 42,
+    fromUsername: 'MacroDesk',
+    fromUserId: 77,
+    fromDisplayName: 'Macro Desk',
+    senderHandle: '@MacroDesk',
+    fromIsBot: false,
+    text: 'ETH breaking out, longing now',
+    date: Math.floor(Date.now() / 1000),
+    ...over,
+  };
+}
+
+async function pairViaTelegram(h: Harness): Promise<void> {
+  const issued = h.pairing.issueCode({ userId: 77, username: 'MacroDesk', displayName: 'Macro Desk', chatId: '-1001', chatTitle: 'Alpha Desk', chatType: 'supergroup' });
+  const r = await api(h, 'POST', '/api/pair', { code: issued.ok ? issued.issued.code : '' });
+  expect(r.status).toBe(200);
+}
+
+/** DEMO pairing (harness without a Telegram bot). */
+async function pairDemo(h: Harness): Promise<void> {
+  expect((await api(h, 'POST', '/api/pair', { code: '123456' })).status).toBe(200);
+}
+
+async function liveSignal(h: Harness, over: Partial<IncomingTelegramMessage> = {}): Promise<HydratedSignal> {
+  h.tg!.port.follow(over.chatId ?? '-1001');
+  expect(await h.glint.ingestTelegramMessage(tgMessage(over))).toBe('HUD');
+  return h.glint.getSignals()[0];
+}
+
+function miniAppAuth(): Record<string, string> {
+  const fields: Record<string, string> = {
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    query_id: 'AAH',
+    user: JSON.stringify({ id: 77, first_name: 'Macro', username: 'MacroDesk' }),
+  };
+  const hash = computeInitDataHash(buildDataCheckString(fields), BOT_TOKEN);
+  return { Authorization: `tma ${new URLSearchParams({ ...fields, hash }).toString()}` };
+}
+
+function settingsWith(over: Partial<MiniAppSettings>): MiniAppSettings {
+  return { ...structuredClone(DEFAULT_MINIAPP_SETTINGS), ...over } as MiniAppSettings;
+}
+
+/** Reads /api/stream until closed and exposes the events received so far. */
+async function openStream(h: Harness) {
+  const controller = new AbortController();
+  const res = await fetch(`${h.baseUrl}/api/stream`, { signal: controller.signal });
+  const reader = res.body!.getReader();
+  let text = '';
+  const reading = (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += new TextDecoder().decode(value);
+      }
+    } catch {
+      /* aborted */
+    }
+  })();
+  /** Parsed `data` of every complete event with this name, in arrival order. */
+  const events = <T>(name: string): T[] =>
+    text
+      .split('\n\n')
+      .filter((block) => block.split('\n').includes(`event: ${name}`))
+      .map((block) => JSON.parse(block.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as T);
+  return {
+    events,
+    waitFor: async (name: string, count = 1, ms = 2000): Promise<boolean> => {
+      const end = Date.now() + ms;
+      while (events(name).length < count && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+      return events(name).length >= count;
+    },
+    close: async () => {
+      controller.abort();
+      await reading;
+    },
+  };
+}
+
+const entryDraft = (s: HydratedSignal): SmartDraft => s.smartDrafts.find((d) => d.actionType === 'HL_ORDER_AND_TG_REPLY')!;
+
+/* ------------------------------ wallet ----------------------------------- */
+
+describe('GET /api/wallet', () => {
+  const ETH_LONG = { coin: 'ETH', szi: '0.5', entryPx: '1700', positionValue: String(0.5 * ETH_MARK), unrealizedPnl: '-7.7', liquidationPx: '1640' };
+
+  it('LIVE: account value, positions with a liquidation meter, and the TON balance (no session needed)', async () => {
+    const h = await startHarness({ positions: [ETH_LONG], tonReply: () => new Response(JSON.stringify({ ok: true, result: '12500000000' })) });
+    const r = await api<{ ok: boolean; wallet: WalletView }>(h, 'GET', '/api/wallet');
+    expect(r.status).toBe(200);
+    const w = r.data.wallet;
+    expect(w).toMatchObject({ status: 'LIVE', network: 'HYPERLIQUID_TESTNET', account: ACCOUNT, accountValueUsd: 1000, marginUsedUsd: 420.5, totalUnrealizedPnlUsd: -7.7, error: null });
+    expect(w.positions).toHaveLength(1);
+    // (1684.6 - 1640) / 1684.6 = 2.65 % from liquidation: inside the 10 % guardian setting.
+    expect(w.positions[0]).toMatchObject({ coin: 'ETH', side: 'LONG', size: 0.5, markPx: ETH_MARK, liquidationPx: 1640, liqLevel: 'DANGER', meter: '[#---------]', leverage: 2 });
+    expect(w.positions[0].liqDistancePct).toBeCloseTo(2.65, 1);
+    expect(w.worstLiqLevel).toBe('DANGER');
+    // PnL is shown in whole dollars on the HUD (-7.7 -> -$8); the exact value stays in the fields above.
+    expect(w.headerLine).toBe('WALLET | HL testnet $1,000.00 | uPnL -$8');
+    expect(w.hudLines[0]).toContain('ETH LONG 0.5');
+    expect(w.hudLines[0]).toContain('LIQ [#---------] 2.6%');
+    // 12.5 TON at the testnet TON mark (1.8) = $22.50.
+    expect(w.ton).toEqual({ status: 'LIVE', address: TON_WALLET, balanceTon: 12.5, usdValue: 22.5, error: null });
+    expect(w.hudLines.at(-1)).toBe('TON 12.50 ($22.50)');
+    for (const line of [w.headerLine, ...w.hudLines]) expect(line).toMatch(/^[\x20-\x7E]{1,50}$/);
+    expect(String(h.tonFetch.mock.calls[0][0])).toContain(`address=${encodeURIComponent(TON_WALLET)}`);
+  });
+
+  it('NOT_CONFIGURED: no Hyperliquid account and no TON wallet are states, not errors', async () => {
+    const h = await startHarness({ env: { HL_TESTNET_ACCOUNT_ADDRESS: '' } });
+    const r = await api<{ wallet: WalletView }>(h, 'GET', '/api/wallet');
+    expect(r.status).toBe(200);
+    expect(r.data.wallet).toMatchObject({ status: 'NOT_CONFIGURED', account: null, accountValueUsd: null, positions: [], worstLiqLevel: 'NA' });
+    expect(r.data.wallet.ton).toEqual({ status: 'NOT_CONFIGURED', address: null, balanceTon: null, usdValue: null, error: null });
+    expect(r.data.wallet.hudLines).toEqual(['Hyperliquid: set HL_TESTNET_ACCOUNT_ADDRESS', 'TON wallet: not set (GLINT_TON_WALLET_ADDRESS)']);
+    // Nothing was fetched for an account that is not configured.
+    expect(h.infoFetch.mock.calls.some(([, init]) => String(init?.body).includes('clearinghouseState'))).toBe(false);
+    expect(h.tonFetch).not.toHaveBeenCalled();
+  });
+
+  it('UNAVAILABLE: a failed Hyperliquid or toncenter request is reported inside the view, never as a 5xx', async () => {
+    const h = await startHarness({ positions: [ETH_LONG], tonReply: () => new Response(JSON.stringify({ ok: false, error: 'Ratelimit exceed' }), { status: 429 }) });
+    h.state.fail.clearinghouseState = true;
+    const r = await api<{ ok: boolean; wallet: WalletView }>(h, 'GET', '/api/wallet');
+    expect(r.status).toBe(200);
+    expect(r.data.ok).toBe(true);
+    expect(r.data.wallet).toMatchObject({ status: 'UNAVAILABLE', account: ACCOUNT, accountValueUsd: null, positions: [] });
+    expect(r.data.wallet.error).toContain('HTTP 500');
+    expect(r.data.wallet.headerLine).toBe('WALLET | Hyperliquid data unavailable');
+    expect(r.data.wallet.ton).toMatchObject({ status: 'UNAVAILABLE', address: TON_WALLET, balanceTon: null, usdValue: null });
+    expect(r.data.wallet.ton.error).toContain('Ratelimit exceed');
+    expect(r.data.wallet.hudLines.at(-1)).toBe('TON balance unavailable');
+  });
+
+  it('stays LIVE when only the mids call fails, and leaves the TON USD value null without a TON price', async () => {
+    const h = await startHarness({ positions: [ETH_LONG], tonReply: () => new Response(JSON.stringify({ ok: true, result: '2000000000' })) });
+    h.state.fail.allMids = true;
+    h.state.noTonMark = true;
+    const w = (await api<{ wallet: WalletView }>(h, 'GET', '/api/wallet')).data.wallet;
+    expect(w.status).toBe('LIVE');
+    expect(w.error).toMatch(/^Live marks unavailable \(.*HTTP 500.*\): marks derived from position value$/);
+    // No mid: the mark is positionValue / size, which the mock sets to the same price.
+    expect(w.positions[0].markPx).toBeCloseTo(ETH_MARK, 6);
+    expect(w.ton).toMatchObject({ status: 'LIVE', balanceTon: 2, usdValue: null });
+    expect(w.hudLines.at(-1)).toBe('TON 2.00');
+  });
+});
+
+/* ------------------------------ ask -------------------------------------- */
+
+describe('POST /api/ask', () => {
+  it('needs the paired device session', async () => {
+    const h = await startHarness();
+    const none = await api<{ error: string }>(h, 'POST', '/api/ask', { question: 'how is my wallet?' });
+    expect(none.status).toBe(401);
+    expect(none.data.error).toBe('SESSION_REQUIRED');
+    const wrong = await api<{ error: string }>(h, 'POST', '/api/ask', { question: 'how is my wallet?' }, { Authorization: `Bearer ${'0'.repeat(64)}` });
+    expect(wrong.status).toBe(401);
+    expect(wrong.data.error).toBe('SESSION_INVALID');
+  });
+
+  it('validates the question and the optional signalId', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    for (const body of [{}, { question: 7 }, { question: ' a ' }, { question: 'x'.repeat(201) }, { question: 'what did I miss?', signalId: 12 }, { question: 'what did I miss?', signalId: 'x'.repeat(81) }]) {
+      const r = await api<{ ok: boolean; error: string; message: string }>(h, 'POST', '/api/ask', body);
+      expect(r.status).toBe(400);
+      expect(r.data).toMatchObject({ ok: false, error: 'BAD_REQUEST' });
+      expect(r.data.message.length).toBeGreaterThan(5);
+    }
+    // 200 chars after trimming is still accepted.
+    const edge = await api<{ ok: boolean }>(h, 'POST', '/api/ask', { question: `  ${'eth price '.repeat(20).trim()}  ` });
+    expect(edge.status).toBe(200);
+  });
+
+  it('answers from live server data with the RULES provider and says that no model was used', async () => {
+    const h = await startHarness({
+      positions: [{ coin: 'ETH', szi: '0.5', entryPx: '1700', positionValue: String(0.5 * ETH_MARK), unrealizedPnl: '-7.7', liquidationPx: '1640' }],
+    });
+    await pairDemo(h);
+    const ask = async (question: string, signalId?: string) => (await api<{ ok: boolean; answer: AskAnswer }>(h, 'POST', '/api/ask', { question, signalId })).data.answer;
+
+    const wallet = await ask("how's my wallet?");
+    expect(wallet).toMatchObject({ question: "how's my wallet?", source: 'RULES', model: null, toolsUsed: ['get_wallet'] });
+    expect(wallet.note).toBe('No AI key configured: rule-based answer.');
+    expect(wallet.lines[0]).toBe('HL testnet $1,000 | uPnL -$8');
+    expect(wallet.lines[1]).toBe('ETH LONG 0.5 | uPnL -$8 | liq 2.6% away');
+    expect(wallet.answer).toBe(wallet.lines.join(' '));
+
+    const missed = await ask('what did I miss?');
+    expect(missed.toolsUsed).toEqual(['get_signals', 'get_digest']);
+    expect(missed.lines[0]).toBe('3 recent signals | 0 msgs in digest');
+    // Newest signal first, clipped at a word boundary to the 48 char HUD line.
+    expect(missed.lines[1]).toBe('@MacroDesk ETH LONG 0m: ETH breaking...');
+
+    const market = await ask('eth price?');
+    expect(market.toolsUsed).toEqual(['get_market']);
+    expect(market.lines[0]).toBe('ETH $1,685 | 24h -3.18%');
+    expect(market.lines[1]).toBe('Funding +0.125 bp/h (longs pay)');
+
+    // The focus signal supplies the coin when the question names none.
+    const focus = await ask('what is the price?', 'demo:902');
+    expect(focus.lines[0]).toMatch(/^SOL \$69/);
+
+    const odds = await ask('polymarket odds on eth?');
+    expect(odds.toolsUsed).toEqual(['get_polymarket']);
+    expect(odds.lines).toEqual(['Will Ethereum dip to $1,500 by December 31...', 'YES 56.1c | 1h n/a']);
+
+    // A demo sender has no graded record: the answer says so instead of inventing one.
+    const caller = await ask('is this caller any good?', 'demo:901');
+    expect(caller.toolsUsed).toEqual(['get_signals', 'get_sender_record']);
+    expect(caller.lines).toEqual(['@MacroDesk: no data (no record).']);
+
+    for (const a of [wallet, missed, market, focus, odds, caller]) {
+      expect(a.lines.length).toBeGreaterThanOrEqual(1);
+      expect(a.lines.length).toBeLessThanOrEqual(3);
+      for (const line of a.lines) expect(line).toMatch(/^[\x20-\x7E]{1,48}$/);
+    }
+    // RULES never touches a model endpoint.
+    expect(h.llmFetch).not.toHaveBeenCalled();
+  });
+
+  it("answers a caller question from the sender's graded record", async () => {
+    const h = await startHarness({ telegram: true, records: { '@MacroDesk': [7, 3] } });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    const r = await api<{ answer: AskAnswer }>(h, 'POST', '/api/ask', { question: 'is this caller any good?', signalId: s.signalId });
+    expect(r.data.answer.lines[0]).toBe('@MacroDesk 7/10 green 30d');
+    expect(r.data.answer.lines[1]).toMatch(/^Win rate 70% \| avg move /);
+    expect(r.data.answer.lines[2]).toBe('7 green 3 red (10 graded) | 1 pending');
+  });
+
+  it('allows 20 questions per rolling minute, then answers 429 ASK_RATE_LIMITED until the window moves', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    for (let i = 0; i < 20; i++) {
+      expect((await api(h, 'POST', '/api/ask', { question: 'any alerts?' })).status).toBe(200);
+    }
+    const limited = await api<{ ok: boolean; error: string; message: string; retryAfterMs: number }>(h, 'POST', '/api/ask', { question: 'any alerts?' });
+    expect(limited.status).toBe(429);
+    expect(limited.data).toMatchObject({ ok: false, error: 'ASK_RATE_LIMITED' });
+    expect(limited.data.retryAfterMs).toBeGreaterThan(0);
+    expect(limited.data.retryAfterMs).toBeLessThanOrEqual(60_000);
+    // A rejected request (invalid or rate limited) does not use up the budget.
+    expect((await api(h, 'POST', '/api/ask', { question: '' })).status).toBe(400);
+    h.clock.offset += 61_000;
+    expect((await api(h, 'POST', '/api/ask', { question: 'any alerts?' })).status).toBe(200);
+  });
+
+  it('answers one question at a time', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const started = new Promise<void>((r) => (entered = r));
+    const h = await startHarness({
+      wrapAssistant: (real) => ({
+        provider: real.provider,
+        model: real.model,
+        summarizeThread: (i) => real.summarizeThread(i),
+        ask: async (i) => {
+          entered();
+          await gate;
+          return real.ask(i);
+        },
+      }),
+    });
+    await pairDemo(h);
+    const first = api<{ ok: boolean; answer: AskAnswer }>(h, 'POST', '/api/ask', { question: 'any alerts?' });
+    await started;
+    const second = await api<{ error: string }>(h, 'POST', '/api/ask', { question: 'eth price?' });
+    expect(second.status).toBe(429);
+    expect(second.data.error).toBe('ASK_RATE_LIMITED');
+    release();
+    const done = await first;
+    expect(done.status).toBe(200);
+    expect(done.data.answer.lines).toEqual(['No active price alerts.']);
+    // The slot is free again.
+    expect((await api(h, 'POST', '/api/ask', { question: 'eth price?' })).status).toBe(200);
+  });
+});
+
+/* ------------------------------ assistant data port ---------------------- */
+
+describe('AssistantDataPort (what the assistant can see)', () => {
+  it('is read-only: exactly the nine read methods, nothing that trades, replies or cancels', async () => {
+    const h = await startHarness();
+    expect(Object.keys(h.assistantData).sort()).toEqual(
+      ['getChatMessages', 'getDigest', 'getExecutions', 'getMarket', 'getPolymarket', 'getPriceAlerts', 'getSenderRecord', 'getSignals', 'getWallet'].sort(),
+    );
+  });
+
+  it('serves signals, records, market, odds, digest, executions and chat history from the server stores', async () => {
+    const h = await startHarness({ telegram: true, records: { '@MacroDesk': [7, 3] } });
+    const s = await liveSignal(h);
+    expect(await h.glint.ingestTelegramMessage(tgMessage({ messageId: 43, text: 'gm everyone, coffee time', senderHandle: '@Lurker' }))).toBe('DIGEST');
+    await pairViaTelegram(h);
+    const d = h.assistantData;
+
+    const rows = await d.getSignals(5);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ signalId: '-1001:42', sender: '@MacroDesk', chatTitle: 'Alpha Desk', coin: 'ETH', direction: 'LONG', demo: false, callerRecord: '@MacroDesk 7/10 green 30d', markPx: ETH_MARK });
+    expect(rows[0].secondOpinion).toBe(s.secondOpinion!.hudLine);
+    expect(rows[0].ageMinutes).toBe(0);
+
+    expect(await d.getSenderRecord('@MacroDesk')).toMatchObject({ green: 7, red: 3, total: 10, winRatePct: 70 });
+    expect(await d.getSenderRecord('@nobody')).toBeNull();
+
+    expect(await d.getMarket('ETH')).toEqual({ coin: 'ETH', markPx: ETH_MARK, change24hPct: -3.18, fundingRateBp: 0.125, network: 'HYPERLIQUID_TESTNET' });
+    expect(await d.getPolymarket('ETH')).toEqual({
+      question: 'Will Ethereum dip to $1,500 by December 31, 2026?',
+      yesPriceCents: 56.1,
+      delta1hCents: null,
+      url: 'https://polymarket.com/event/what-price-will-ethereum-hit-before-2027',
+    });
+    expect(await d.getPolymarket('nothing here')).toBeNull();
+
+    expect(await d.getDigest()).toEqual({ totalCount: 1, chats: [{ chatTitle: 'Alpha Desk', count: 1, hudLine: 'Alpha Desk: 1 msg' }] });
+
+    expect(await d.getExecutions(5)).toEqual([]);
+    const pv = await api<{ draftFingerprint: string }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 1 });
+    const ex = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1, draftFingerprint: pv.data.draftFingerprint });
+    expect(ex.status).toBe(200);
+    expect(await d.getExecutions(5)).toEqual([{ at: ex.data.receipt.timestamp, coin: 'ETH', side: 'LONG', notionalUsd: 250, status: 'FILLED', fillPx: ETH_MARK }]);
+
+    // Oldest first, digest-bound messages included, limit honoured from the newest end.
+    expect((await d.getChatMessages('-1001', 40)).map((m) => [m.sender, m.text])).toEqual([
+      ['@MacroDesk', 'ETH breaking out, longing now'],
+      ['@Lurker', 'gm everyone, coffee time'],
+    ]);
+    expect((await d.getChatMessages('-1001', 1)).map((m) => m.sender)).toEqual(['@Lurker']);
+    expect(await d.getChatMessages('-404', 40)).toEqual([]);
+
+    // When Hyperliquid is down the market row is null (no data), not a stale or invented price.
+    h.infoFetch.mockImplementation(async () => new Response('down', { status: 500 }));
+    expect(await d.getMarket('ETH')).toBeNull();
+  });
+});
+
+/* ------------------------------ thread ----------------------------------- */
+
+describe('POST /api/assist/thread', () => {
+  it('needs a session, a signalId and a known signal', async () => {
+    const h = await startHarness();
+    const unauth = await api<{ error: string }>(h, 'POST', '/api/assist/thread', { signalId: 'demo:901' });
+    expect(unauth.status).toBe(401);
+    expect(unauth.data.error).toBe('SESSION_REQUIRED');
+    await pairDemo(h);
+    const missing = await api<{ error: string }>(h, 'POST', '/api/assist/thread', {});
+    expect(missing.status).toBe(400);
+    expect(missing.data.error).toBe('BAD_REQUEST');
+    const unknown = await api<{ ok: boolean; error: string }>(h, 'POST', '/api/assist/thread', { signalId: 'demo:999' });
+    expect(unknown.status).toBe(404);
+    expect(unknown.data).toMatchObject({ ok: false, error: 'SIGNAL_NOT_FOUND' });
+  });
+
+  it('summarizes the followed chat from the server-side history (RULES) and suggests exactly 3 replies', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await h.glint.ingestTelegramMessage(tgMessage({ messageId: 43, text: 'gm everyone, coffee time', senderHandle: '@Lurker' }));
+    await h.glint.ingestTelegramMessage(tgMessage({ messageId: 44, text: 'Short SOL here, breakdown confirmed', senderHandle: '@SolanaFlow' }));
+    // A chat that is not followed never enters the history.
+    await h.glint.ingestTelegramMessage(tgMessage({ chatId: '-999', messageId: 45, text: 'BTC long now' }));
+    await pairViaTelegram(h);
+
+    const r = await api<{ ok: boolean; thread: ThreadAssist }>(h, 'POST', '/api/assist/thread', { signalId: s.signalId });
+    expect(r.status).toBe(200);
+    const t = r.data.thread;
+    expect(t).toMatchObject({ signalId: '-1001:42', chatTitle: 'Alpha Desk', messageCount: 3, source: 'RULES', model: null });
+    expect(t.note).toBe('No AI key configured: rule-based summary.');
+    // Counts of the stored messages: 3 messages, 3 senders, tickers, direction words, newest text.
+    expect(t.summary).toBe('3 msgs, 3 senders | ETH x1 SOL x1 | 0 bull 1 bear | last: Short SOL here, breakdown confirmed');
+    expect(t.summary.length).toBeLessThanOrEqual(96);
+    expect(t.replies).toEqual(['Thanks, watching ETH for the long.', 'What is your stop on this one?', 'Noted, sitting this one out for now.']);
+    for (const reply of t.replies) expect(reply).toMatch(/^[\x20-\x7E]{1,60}$/);
+    expect(typeof t.ms).toBe('number');
+    expect(h.llmFetch).not.toHaveBeenCalled();
+    // Suggestions only: asking for them sends nothing to Telegram.
+    expect(h.tg!.sent).toHaveLength(0);
+  });
+
+  it('keeps the last 40 messages per chat, and the demo chat holds the demo seed messages', async () => {
+    const h = await startHarness({ telegram: true, env: { GLINT_DEMO_SEED: '1' } });
+    h.tg!.port.follow('-1001');
+    for (let i = 0; i < 45; i++) {
+      await h.glint.ingestTelegramMessage(tgMessage({ messageId: 100 + i, text: `gm number ${i}`, senderHandle: '@Lurker' }));
+    }
+    const kept = await h.assistantData.getChatMessages('-1001', 100);
+    expect(kept).toHaveLength(40);
+    expect(kept[0].text).toBe('gm number 5');
+    expect(kept.at(-1)!.text).toBe('gm number 44');
+
+    await pairViaTelegram(h);
+    const demo = await api<{ thread: ThreadAssist }>(h, 'POST', '/api/assist/thread', { signalId: 'demo:901' });
+    expect(demo.status).toBe(200);
+    expect(demo.data.thread).toMatchObject({ signalId: 'demo:901', chatTitle: 'DEMO Macro Desk', messageCount: 4, source: 'RULES' });
+    const seeds = await h.assistantData.getChatMessages('demo', 40);
+    expect(seeds.map((m) => m.sender)).toEqual(['@TVMPartner', '@DubaiDesk', '@SolanaFlow', '@MacroDesk']);
+  });
+});
+
+/* ------------------------------ price alerts ----------------------------- */
+
+describe('/api/alerts', () => {
+  type AlertRes = { ok: boolean; alert: PriceAlert; error?: string; message?: string };
+
+  it('lists without a session; creating and cancelling need one', async () => {
+    const h = await startHarness();
+    const list = await api<{ ok: boolean; alerts: PriceAlert[] }>(h, 'GET', '/api/alerts', undefined, NO_SESSION);
+    expect(list.status).toBe(200);
+    expect(list.data).toEqual({ ok: true, alerts: [] });
+    const create = await api<{ error: string }>(h, 'POST', '/api/alerts', { text: 'tell me when ETH hits 1700' }, NO_SESSION);
+    expect(create.status).toBe(401);
+    expect(create.data.error).toBe('SESSION_REQUIRED');
+    const cancel = await api<{ error: string }>(h, 'DELETE', '/api/alerts/pa_x_0', undefined, NO_SESSION);
+    expect(cancel.status).toBe(401);
+    expect((await api<{ alerts: PriceAlert[] }>(h, 'GET', '/api/alerts')).data.alerts).toEqual([]);
+  });
+
+  it('creates from spoken text: an explicit side is kept, "hits" is inferred from the testnet mid', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+
+    const below = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'Alert me if bitcoin drops below 58k' });
+    expect(below.status).toBe(200);
+    expect(below.data.alert).toMatchObject({ coin: 'BTC', targetPx: 58_000, direction: 'BELOW', status: 'ACTIVE', createdPx: 59_500, sourceText: 'Alert me if bitcoin drops below 58k', triggeredAt: null, triggeredPx: null });
+    expect(below.data.alert.hudLine).toBe('BTC below $58,000 (now $59,500)');
+    expect(below.data.alert.expiresAt - below.data.alert.createdAt).toBe(PRICE_ALERT_LIMITS.ttlMs);
+
+    // ETH mid is 1684.6: 1700 is above it, 1600 below it.
+    const up = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'tell me when ETH hits 1700' });
+    expect(up.data.alert).toMatchObject({ coin: 'ETH', targetPx: 1700, direction: 'ABOVE', createdPx: ETH_MARK });
+    const down = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'tell me when eth hits 1600' });
+    expect(down.data.alert).toMatchObject({ coin: 'ETH', targetPx: 1600, direction: 'BELOW' });
+
+    // No coin spoken: the card on screen supplies it; without a card it cannot be parsed.
+    const fromCard = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'notify me at 75', signalId: 'demo:902' });
+    expect(fromCard.data.alert).toMatchObject({ coin: 'SOL', targetPx: 75, direction: 'ABOVE', createdPx: 69 });
+    const noCoin = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'notify me at 75' });
+    expect(noCoin.status).toBe(400);
+    expect(noCoin.data.error).toBe('ALERT_UNPARSEABLE');
+
+    const list = await api<{ alerts: PriceAlert[] }>(h, 'GET', '/api/alerts');
+    expect(list.data.alerts.map((a) => a.id)).toEqual([fromCard.data.alert.id, down.data.alert.id, up.data.alert.id, below.data.alert.id]);
+  });
+
+  it('accepts the structured form and validates it', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    const explicit = await api<AlertRes>(h, 'POST', '/api/alerts', { coin: 'sol', targetPx: 80, direction: 'ABOVE' });
+    expect(explicit.status).toBe(200);
+    expect(explicit.data.alert).toMatchObject({ coin: 'SOL', targetPx: 80, direction: 'ABOVE', createdPx: 69 });
+    const inferred = await api<AlertRes>(h, 'POST', '/api/alerts', { coin: 'SOL', targetPx: 60 });
+    expect(inferred.data.alert).toMatchObject({ coin: 'SOL', targetPx: 60, direction: 'BELOW' });
+
+    for (const body of [{}, { coin: 'DOGE', targetPx: 1 }, { coin: 'ETH' }, { coin: 'ETH', targetPx: -5 }, { coin: 'ETH', targetPx: 'abc' }, { coin: 'ETH', targetPx: 1700, direction: 'UP' }, { text: 7 }, { text: 'x'.repeat(201) }, { text: 'tell me when ETH hits 1700', signalId: 5 }]) {
+      const r = await api<AlertRes>(h, 'POST', '/api/alerts', body);
+      expect(r.status).toBe(400);
+      expect(r.data).toMatchObject({ ok: false, error: 'BAD_REQUEST' });
+    }
+    expect((await api<{ alerts: PriceAlert[] }>(h, 'GET', '/api/alerts')).data.alerts).toHaveLength(2);
+  });
+
+  it('answers 400 ALERT_UNPARSEABLE with an example when the text is not an alert', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    for (const text of ['long eth 250', 'tell him I am in at 1700', 'tell me when eth moons']) {
+      const r = await api<AlertRes>(h, 'POST', '/api/alerts', { text });
+      expect(r.status).toBe(400);
+      expect(r.data).toMatchObject({ ok: false, error: 'ALERT_UNPARSEABLE' });
+      expect(r.data.message).toContain('Say for example: tell me when ETH hits 1700');
+    }
+  });
+
+  it('answers 502 PRICE_UNAVAILABLE when "hits" cannot be resolved; an explicit side still works without a price', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    h.state.fail.allMids = true;
+    const hits = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'tell me when ETH hits 1700' });
+    expect(hits.status).toBe(502);
+    expect(hits.data).toMatchObject({ ok: false, error: 'PRICE_UNAVAILABLE' });
+    expect(hits.data.message).toContain('ETH');
+    const above = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'tell me when ETH is above 1700' });
+    expect(above.status).toBe(200);
+    expect(above.data.alert).toMatchObject({ direction: 'ABOVE', createdPx: null, hudLine: 'ETH above $1,700' });
+    // TON has no mid on the testnet mock at all: same honest answer.
+    h.state.fail.allMids = false;
+    const ton = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'tell me when toncoin hits 3' });
+    expect(ton.status).toBe(502);
+    expect(ton.data.error).toBe('PRICE_UNAVAILABLE');
+  });
+
+  it('caps active alerts (409 ALERT_LIMIT) and cancels by id (404 for unknown or already closed)', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    const ids: string[] = [];
+    for (let i = 0; i < PRICE_ALERT_LIMITS.maxActive; i++) {
+      const r = await api<AlertRes>(h, 'POST', '/api/alerts', { coin: 'ETH', targetPx: 2000 + i, direction: 'ABOVE' });
+      expect(r.status).toBe(200);
+      ids.push(r.data.alert.id);
+    }
+    expect(new Set(ids).size).toBe(PRICE_ALERT_LIMITS.maxActive);
+    const full = await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'tell me when ETH hits 3000' });
+    expect(full.status).toBe(409);
+    expect(full.data).toMatchObject({ ok: false, error: 'ALERT_LIMIT' });
+
+    const cancelled = await api<AlertRes>(h, 'DELETE', `/api/alerts/${ids[0]}`);
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.data.alert).toMatchObject({ id: ids[0], status: 'CANCELLED', hudLine: 'ETH above $2,000 (cancelled)' });
+    const again = await api<AlertRes>(h, 'DELETE', `/api/alerts/${ids[0]}`);
+    expect(again.status).toBe(404);
+    expect(again.data).toMatchObject({ ok: false, error: 'ALERT_NOT_FOUND' });
+    expect((await api<AlertRes>(h, 'DELETE', '/api/alerts/nope')).status).toBe(404);
+
+    // One slot is free again; the cancelled alert stays in the list as history.
+    expect((await api<AlertRes>(h, 'POST', '/api/alerts', { text: 'tell me when ETH hits 3000' })).status).toBe(200);
+    const list = (await api<{ alerts: PriceAlert[] }>(h, 'GET', '/api/alerts')).data.alerts;
+    expect(list).toHaveLength(PRICE_ALERT_LIMITS.maxActive + 1);
+    expect(list.filter((a) => a.status === 'ACTIVE')).toHaveLength(PRICE_ALERT_LIMITS.maxActive);
+    expect(list.find((a) => a.id === ids[0])!.status).toBe('CANCELLED');
+    const health = await api<{ priceAlerts: { active: number } }>(h, 'GET', '/api/health');
+    expect(health.data.priceAlerts.active).toBe(PRICE_ALERT_LIMITS.maxActive);
+  });
+});
+
+describe('price alert loop', () => {
+  const midsCalls = (h: Harness) => h.infoFetch.mock.calls.filter(([, init]) => String(init?.body).includes('allMids')).length;
+
+  it('pushes price_alert + alerts on the stream when the testnet mid crosses the target', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    const stream = await openStream(h);
+
+    // Nothing active: the loop does not even fetch mids.
+    expect(await h.glint.runPriceAlertsOnce()).toEqual([]);
+    expect(midsCalls(h)).toBe(0);
+
+    const created = await api<{ alert: PriceAlert }>(h, 'POST', '/api/alerts', { text: 'tell me when ETH hits 1700' });
+    expect(await stream.waitFor('alerts', 1)).toBe(true);
+    expect(stream.events<{ alerts: PriceAlert[] }>('alerts')[0].alerts.map((a) => [a.id, a.status])).toEqual([[created.data.alert.id, 'ACTIVE']]);
+
+    // Still below the target: no event, the alert stays active.
+    expect(await h.glint.runPriceAlertsOnce()).toEqual([]);
+    expect(stream.events('price_alert')).toHaveLength(0);
+
+    h.state.ethMark = 1702.4;
+    const fired = await h.glint.runPriceAlertsOnce();
+    expect(fired).toHaveLength(1);
+    expect(fired[0]).toMatchObject({ markPx: 1702.4, hudLine: 'ETH crossed above $1,700 | now $1,702' });
+    expect(fired[0].alert).toMatchObject({ id: created.data.alert.id, status: 'TRIGGERED', triggeredPx: 1702.4 });
+
+    expect(await stream.waitFor('price_alert', 1)).toBe(true);
+    expect(await stream.waitFor('alerts', 2)).toBe(true);
+    const pushed = stream.events<PriceAlertEvent>('price_alert');
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toEqual(fired[0]);
+    expect(stream.events<{ alerts: PriceAlert[] }>('alerts')[1].alerts[0]).toMatchObject({ id: created.data.alert.id, status: 'TRIGGERED' });
+
+    // It fires once: the next check has nothing active and fetches nothing.
+    const before = midsCalls(h);
+    expect(await h.glint.runPriceAlertsOnce()).toEqual([]);
+    expect(midsCalls(h)).toBe(before);
+    expect(stream.events('price_alert')).toHaveLength(1);
+    const list = (await api<{ alerts: PriceAlert[] }>(h, 'GET', '/api/alerts')).data.alerts;
+    expect(list[0]).toMatchObject({ status: 'TRIGGERED', triggeredPx: 1702.4 });
+    await stream.close();
+  });
+
+  it('an alert whose condition is already true fires on the next check', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    const created = await api<{ alert: PriceAlert }>(h, 'POST', '/api/alerts', { text: 'alert me if eth is below 1700' });
+    expect(created.data.alert.status).toBe('ACTIVE');
+    const fired = await h.glint.runPriceAlertsOnce();
+    expect(fired).toHaveLength(1);
+    expect(fired[0].hudLine).toBe('ETH is below $1,700 | now $1,685');
+  });
+
+  it('cancel and expiry push an alerts event; expiry pushes no price_alert', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    const stream = await openStream(h);
+    const a = await api<{ alert: PriceAlert }>(h, 'POST', '/api/alerts', { text: 'tell me when ETH hits 9000' });
+    const b = await api<{ alert: PriceAlert }>(h, 'POST', '/api/alerts', { text: 'tell me when SOL hits 500' });
+    await api(h, 'DELETE', `/api/alerts/${a.data.alert.id}`);
+    expect(await stream.waitFor('alerts', 3)).toBe(true);
+    expect(stream.events<{ alerts: PriceAlert[] }>('alerts')[2].alerts.find((x) => x.id === a.data.alert.id)!.status).toBe('CANCELLED');
+
+    h.clock.offset += PRICE_ALERT_LIMITS.ttlMs + 1_000;
+    expect(await h.glint.runPriceAlertsOnce()).toEqual([]);
+    expect(await stream.waitFor('alerts', 4)).toBe(true);
+    expect(stream.events<{ alerts: PriceAlert[] }>('alerts')[3].alerts.find((x) => x.id === b.data.alert.id)).toMatchObject({ status: 'EXPIRED', hudLine: 'SOL above $500 (expired)' });
+    expect(stream.events('price_alert')).toHaveLength(0);
+    await stream.close();
+  });
+
+  it('a failed mids call triggers nothing, keeps the alert active and is visible in /api/health', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    await api(h, 'POST', '/api/alerts', { text: 'tell me when ETH is above 1600' });
+    h.state.fail.allMids = true;
+    expect(await h.glint.runPriceAlertsOnce()).toEqual([]);
+    const health = await api<{ priceAlerts: { active: number; lastError: string | null; lastCheckAt: number | null } }>(h, 'GET', '/api/health');
+    expect(health.data.priceAlerts.active).toBe(1);
+    expect(health.data.priceAlerts.lastError).toContain('HTTP 500');
+    expect(health.data.priceAlerts.lastCheckAt).toBeGreaterThan(0);
+    h.state.fail.allMids = false;
+    expect(await h.glint.runPriceAlertsOnce()).toHaveLength(1);
+    expect((await api<{ priceAlerts: { lastError: string | null } }>(h, 'GET', '/api/health')).data.priceAlerts.lastError).toBeNull();
+  });
+});
+
+/* ------------------------------ sizing ----------------------------------- */
+
+describe('size by the sender record', () => {
+  it('an unproven caller gets a quarter of the default on the hydrated signal and its entry draft', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    expect(s.trackRecord).toMatchObject({ green: 0, red: 0, pending: 1 });
+    expect(s.sizing).toEqual<RecordSizing>({
+      enabled: true,
+      tier: 'UNPROVEN',
+      multiplier: 0.25,
+      baseNotionalUsd: 250,
+      notionalUsd: 60,
+      hudLine: 'SIZE $60 = 0.25x | unproven caller (0 graded)',
+      reason: '@MacroDesk has 0 graded calls in 30 days (needs 5): quarter size until proven.',
+    });
+    expect(entryDraft(s).orderSpec!.notionalUsd).toBe(60);
+    expect(entryDraft(s).hudLine).toContain('LONG $60 ETH');
+    // The API serves the same object the glasses render.
+    const viaApi = (await api<{ signals: HydratedSignal[] }>(h, 'GET', '/api/signals')).data.signals[0];
+    expect(viaApi.sizing).toEqual(s.sizing);
+    expect(entryDraft(viaApi).orderSpec!.notionalUsd).toBe(60);
+  });
+
+  it('scales with the graded record: proven 1x, mixed 0.5x, weak 0.25x, never above the default', async () => {
+    const h = await startHarness({ telegram: true, records: { '@Proven': [7, 3], '@Mixed': [5, 5], '@Weak': [2, 8] } });
+    const proven = await liveSignal(h, { messageId: 61, senderHandle: '@Proven' });
+    const mixed = await liveSignal(h, { messageId: 62, senderHandle: '@Mixed' });
+    const weak = await liveSignal(h, { messageId: 63, senderHandle: '@Weak' });
+    expect(proven.sizing).toMatchObject({ tier: 'PROVEN', multiplier: 1, baseNotionalUsd: 250, notionalUsd: 250, hudLine: 'SIZE $250 = 1x | proven caller 70% (7/10)' });
+    expect(mixed.sizing).toMatchObject({ tier: 'MIXED', multiplier: 0.5, notionalUsd: 125, hudLine: 'SIZE $125 = 0.5x | mixed caller 50% (5/10)' });
+    expect(weak.sizing).toMatchObject({ tier: 'WEAK', multiplier: 0.25, notionalUsd: 60, hudLine: 'SIZE $60 = 0.25x | weak caller 20% (2/10)' });
+    for (const s of [proven, mixed, weak]) {
+      expect(entryDraft(s).orderSpec!.notionalUsd).toBe(s.sizing!.notionalUsd);
+      expect(s.sizing!.notionalUsd).toBeLessThanOrEqual(s.sizing!.baseNotionalUsd);
+    }
+  });
+
+  it('demo and manually injected signals have no record, so they are sized as unproven', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    for (const s of h.glint.getSignals()) {
+      expect(s.sizing).toMatchObject({ enabled: true, tier: 'UNPROVEN', notionalUsd: 60, hudLine: 'SIZE $60 = 0.25x | unproven caller (no record)' });
+    }
+    const eth = h.glint.getSignals().find((s) => s.signalId === 'demo:901')!;
+    expect(entryDraft(eth).orderSpec!.notionalUsd).toBe(60);
+    const manual = await api<{ hydrated: HydratedSignal }>(h, 'POST', '/api/signals/inject', { rawText: 'SOL breaking down, shorting now', senderHandle: '@MacroDesk' });
+    expect(manual.data.hydrated.sizing).toMatchObject({ tier: 'UNPROVEN', notionalUsd: 60 });
+    expect(entryDraft(manual.data.hydrated).orderSpec).toMatchObject({ coin: 'SOL', isBuy: false, notionalUsd: 60 });
+  });
+
+  it('preview and execute rebuild the same sized entry, so the confirmed fingerprint matches', async () => {
+    const h = await startHarness({ telegram: true, records: { '@MacroDesk': [5, 5] } });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    expect(s.sizing).toMatchObject({ tier: 'MIXED', notionalUsd: 125 });
+
+    const pv = await api<{ draft: SmartDraft; draftFingerprint: string; sizing: RecordSizing; safety: { passed: boolean } }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 1 });
+    expect(pv.status).toBe(200);
+    expect(pv.data.draft.orderSpec!.notionalUsd).toBe(125);
+    expect(pv.data.draftFingerprint).toBe('HL_ORDER_AND_TG_REPLY|HYPERLIQUID_TESTNET|ETH|B|$125|2x');
+    expect(pv.data.sizing).toEqual(s.sizing);
+    expect(pv.data.safety.passed).toBe(true);
+
+    // A fingerprint for the unsized $250 entry is not what the server would place: refused.
+    const stale = await api<{ error: string; draftFingerprint: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1, draftFingerprint: 'HL_ORDER_AND_TG_REPLY|HYPERLIQUID_TESTNET|ETH|B|$250|2x' });
+    expect(stale.status).toBe(409);
+    expect(stale.data.error).toBe('DRAFT_CHANGED');
+    expect(stale.data.draftFingerprint).toBe(pv.data.draftFingerprint);
+    expect(h.hl.placed).toHaveLength(0);
+
+    const ex = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1, draftFingerprint: pv.data.draftFingerprint });
+    expect(ex.status).toBe(200);
+    expect(h.hl.placed).toHaveLength(1);
+    expect(h.hl.placed[0]).toMatchObject({ coin: 'ETH', isBuy: true, notionalUsd: 125, leverage: 2, takeProfitPct: 3, stopLossPct: 1.5 });
+    expect(ex.data.receipt.notionalUsd).toBe(125);
+    expect(ex.data.receipt.telegramReplySent).toContain('going LONG $125 ETH-PERP');
+  });
+
+  it('a spoken amount overrides the size; a voice entry without an amount uses the sized default', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    expect(s.sizing!.notionalUsd).toBe(60);
+
+    const spoken = await api<{ draft: SmartDraft; draftFingerprint: string; sizing: RecordSizing }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 'voice', voiceTranscript: 'Long ETH 200' });
+    expect(spoken.data.draft.orderSpec!.notionalUsd).toBe(200);
+    expect(spoken.data.draftFingerprint).toContain('|$200|');
+    // The sizing is still reported, so the HUD can show what the default would have been.
+    expect(spoken.data.sizing.notionalUsd).toBe(60);
+    const ex = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 'voice', voiceTranscript: 'Long ETH 200', draftFingerprint: spoken.data.draftFingerprint });
+    expect(ex.status).toBe(200);
+    expect(h.hl.placed.at(-1)).toMatchObject({ coin: 'ETH', isBuy: true, notionalUsd: 200 });
+
+    const bare = await api<{ draft: SmartDraft }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 'voice', voiceTranscript: 'short eth' });
+    expect(bare.data.draft.orderSpec).toMatchObject({ isBuy: false, notionalUsd: 60 });
+
+    // The override never beats the cap: a spoken amount above it is still blocked by the gate.
+    const big = await api<{ safety: { passed: boolean; rejectCode: string } }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 'voice', voiceTranscript: 'Long ETH 400' });
+    expect(big.data.safety).toMatchObject({ passed: false, rejectCode: 'MAX_NOTIONAL_CAP' });
+  });
+
+  it('follows the Mini App setting: turning it off re-hydrates the cards to the default size and pushes them', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    const auth = miniAppAuth();
+    const state = await api<{ settings: MiniAppSettings; sizingOperatorEnabled: boolean }>(h, 'GET', '/api/miniapp/state', undefined, auth);
+    expect(state.data.settings.sizing).toEqual({ byRecord: true });
+    expect(state.data.sizingOperatorEnabled).toBe(true);
+
+    const stream = await openStream(h);
+    const saved = await api<{ settings: MiniAppSettings; adjusted: string[] }>(h, 'POST', '/api/miniapp/settings', { settings: settingsWith({ sizing: { byRecord: false } }) }, auth);
+    expect(saved.status).toBe(200);
+    expect(saved.data.settings.sizing).toEqual({ byRecord: false });
+    expect(saved.data.adjusted).toEqual([]);
+
+    expect(await stream.waitFor('signal', 1)).toBe(true);
+    const pushed = stream.events<HydratedSignal>('signal').at(-1)!;
+    expect(pushed.signalId).toBe(s.signalId);
+    expect(pushed.sizing).toMatchObject({ enabled: false, tier: 'UNPROVEN', multiplier: 1, baseNotionalUsd: 250, notionalUsd: 250, hudLine: 'SIZE $250 | sizing by record is off' });
+    expect(entryDraft(pushed).orderSpec!.notionalUsd).toBe(250);
+    expect(h.glint.getSignals()[0].sizing!.enabled).toBe(false);
+
+    const pv = await api<{ draft: SmartDraft; draftFingerprint: string }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 1 });
+    expect(pv.data.draft.orderSpec!.notionalUsd).toBe(250);
+    const ex = await api(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1, draftFingerprint: pv.data.draftFingerprint });
+    expect(ex.status).toBe(200);
+    expect(h.hl.placed[0].notionalUsd).toBe(250);
+
+    // An older Mini App that does not send the field leaves the stored choice alone.
+    const { sizing: _dropped, ...withoutSizing } = settingsWith({});
+    const old = await api<{ settings: MiniAppSettings; adjusted: string[] }>(h, 'POST', '/api/miniapp/settings', { settings: withoutSizing }, auth);
+    expect(old.data.settings.sizing).toEqual({ byRecord: false });
+    expect(old.data.adjusted).toEqual([]);
+    await stream.close();
+  });
+
+  it('scales down from the capped default: a lower max order size lowers the base', async () => {
+    const h = await startHarness({ telegram: true, records: { '@Mixed': [5, 5] } });
+    await liveSignal(h, { senderHandle: '@Mixed' });
+    const stream = await openStream(h);
+    const risk = { ...DEFAULT_MINIAPP_SETTINGS.risk, maxNotionalUsd: 100 };
+    await api(h, 'POST', '/api/miniapp/settings', { settings: settingsWith({ risk }) }, miniAppAuth());
+    expect(await stream.waitFor('signal', 1)).toBe(true);
+    const pushed = stream.events<HydratedSignal>('signal').at(-1)!;
+    expect(pushed.sizing).toMatchObject({ tier: 'MIXED', baseNotionalUsd: 100, notionalUsd: 50 });
+    expect(entryDraft(pushed).orderSpec!.notionalUsd).toBe(50);
+    await stream.close();
+  });
+
+  it('the operator can force it off with GLINT_SIZE_BY_RECORD (0 / false), whatever the user setting says', async () => {
+    for (const flag of ['0', 'false']) {
+      const h = await startHarness({ telegram: true, env: { GLINT_SIZE_BY_RECORD: flag } });
+      const s = await liveSignal(h);
+      expect(s.sizing).toMatchObject({ enabled: false, multiplier: 1, notionalUsd: 250 });
+      expect(entryDraft(s).orderSpec!.notionalUsd).toBe(250);
+      const state = await api<{ settings: MiniAppSettings; sizingOperatorEnabled: boolean }>(h, 'GET', '/api/miniapp/state', undefined, miniAppAuth());
+      expect(state.data.settings.sizing.byRecord).toBe(true);
+      expect(state.data.sizingOperatorEnabled).toBe(false);
+      const health = await api<{ sizing: { byRecord: boolean; operatorEnabled: boolean; baseNotionalUsd: number } }>(h, 'GET', '/api/health');
+      expect(health.data.sizing).toEqual({ byRecord: false, operatorEnabled: false, baseNotionalUsd: 250 });
+    }
+    // Any other value (and unset) leaves it on.
+    const on = await startHarness({ telegram: true, env: { GLINT_SIZE_BY_RECORD: '1' } });
+    expect((await liveSignal(on)).sizing!.enabled).toBe(true);
+  });
+});
+
+/* ------------------------------ second opinion --------------------------- */
+
+describe('second opinion', () => {
+  it('rides on every directional hydrated signal, built from the live context of the card', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h);
+    const op = s.secondOpinion!;
+    expect(op).toMatchObject({ direction: 'LONG', coin: 'ETH', verdict: 'AGAINST' });
+    expect(op.factors.map((f) => [f.id, f.stance, f.short])).toEqual([
+      ['CALLER', 'NA', 'caller unproven'], // 0 graded calls
+      ['FUNDING', 'NEUTRAL', 'funding flat'], // 0.125 bp/h baseline
+      ['ODDS', 'NEUTRAL', 'odds 56.1c'], // "dip to $1,500" at 56.1c YES = 43.9 % for a long
+      ['MOMENTUM', 'AGAINST', '24h -3.2%'], // 1684.6 vs 1740 the day before
+      ['POSITION', 'NA', 'no position'], // account read, flat
+    ]);
+    expect(op.hudLine).toBe('2ND: AGAINST | 24h -3.2% | funding flat');
+    expect(op.hudLine.length).toBeLessThanOrEqual(50);
+  });
+
+  it('counts a proven caller and an opposing open position', async () => {
+    const h = await startHarness({
+      telegram: true,
+      records: { '@MacroDesk': [7, 3] },
+      positions: [{ coin: 'ETH', szi: '-0.2', entryPx: '1650', positionValue: String(0.2 * ETH_MARK), unrealizedPnl: '-6.9', liquidationPx: '2400' }],
+    });
+    const s = await liveSignal(h);
+    const byId = Object.fromEntries(s.secondOpinion!.factors.map((f) => [f.id, f]));
+    expect(byId.CALLER).toMatchObject({ stance: 'FOR', short: 'caller 70%' });
+    expect(byId.POSITION).toMatchObject({ stance: 'AGAINST', short: 'you hold SHORT' });
+    // 1 for, 2 against (momentum, position).
+    expect(s.secondOpinion!.verdict).toBe('AGAINST');
+    expect(s.secondOpinion!.hudLine).toMatch(/^2ND: AGAINST \| you hold SHORT \| 24h -3\.2%/);
+  });
+
+  it('does not read a delisted market as evidence: frozen funding and 24h numbers are n/a', async () => {
+    const h = await startHarness();
+    const ton = h.glint.getSignals().find((s) => s.signalId === 'demo:904')!;
+    // The testnet mock lists TON as delisted with a mark, a 0 funding rate and a 0 % day.
+    expect(ton.hyperliquid).toMatchObject({ coin: 'TON', tradable: false, liveSource: true, markPx: 1.8 });
+    expect(ton.secondOpinion!.factors.map((f) => [f.id, f.stance])).toEqual([
+      ['CALLER', 'NA'],
+      ['FUNDING', 'NA'],
+      ['ODDS', 'NA'], // no Polymarket market for TON
+      ['MOMENTUM', 'NA'],
+      ['POSITION', 'NA'],
+    ]);
+    expect(ton.secondOpinion).toMatchObject({ direction: 'LONG', coin: 'TON', verdict: 'NO_DATA', hudLine: '2ND: no data yet' });
+    // The card itself is unchanged: it still shows the mark and that TON is not tradable.
+    expect(ton.smartDrafts.some((d) => d.actionType === 'HL_ORDER_AND_TG_REPLY')).toBe(false);
+  });
+
+  it('is null for a call without a direction', async () => {
+    const h = await startHarness();
+    await pairDemo(h);
+    const r = await api<{ hydrated: HydratedSignal }>(h, 'POST', '/api/signals/inject', { rawText: 'ETH is on my watchlist today' });
+    expect(r.data.hydrated.signal.detectedDirection).toBe('NEUTRAL');
+    expect(r.data.hydrated.secondOpinion).toBeNull();
+    expect(r.data.hydrated.sizing).toMatchObject({ tier: 'UNPROVEN' });
+  });
+
+  it('the preview carries the opinion for the direction the draft really takes', async () => {
+    const h = await startHarness({ telegram: true, records: { '@MacroDesk': [7, 3] } });
+    const s = await liveSignal(h);
+    await pairViaTelegram(h);
+    type Preview = { draft: SmartDraft; secondOpinion: SecondOpinion | null; sizing: RecordSizing };
+    const preview = async (body: Record<string, unknown>) => (await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, ...body })).data;
+    const caller = (op: SecondOpinion | null) => op!.factors.find((f) => f.id === 'CALLER')!;
+
+    // One-tap entry: follows the call.
+    const follow = await preview({ draftId: 1 });
+    expect(follow.secondOpinion).toMatchObject({ direction: 'LONG', coin: 'ETH' });
+    expect(caller(follow.secondOpinion)).toMatchObject({ stance: 'FOR', short: 'caller 70%' });
+    expect(follow.sizing).toMatchObject({ tier: 'PROVEN', notionalUsd: 250 });
+
+    // Spoken short on a long call: the wearer is fading a 70 % caller, with momentum on their side.
+    const fade = await preview({ draftId: 'voice', voiceTranscript: 'Short ETH 80' });
+    expect(fade.draft.orderSpec).toMatchObject({ isBuy: false, notionalUsd: 80 });
+    expect(fade.secondOpinion).toMatchObject({ direction: 'SHORT', coin: 'ETH' });
+    expect(caller(fade.secondOpinion)).toMatchObject({ stance: 'AGAINST', short: 'fading caller 70%' });
+    expect(fade.secondOpinion!.factors.find((f) => f.id === 'MOMENTUM')).toMatchObject({ stance: 'FOR' });
+
+    // Spoken entry on another coin: that coin's own market data; the ETH call and the ETH odds
+    // on the card are not evidence about SOL.
+    const other = await preview({ draftId: 'voice', voiceTranscript: 'Long SOL 100' });
+    expect(other.draft.orderSpec).toMatchObject({ coin: 'SOL', isBuy: true, notionalUsd: 100 });
+    expect(other.secondOpinion).toMatchObject({ direction: 'LONG', coin: 'SOL' });
+    expect(caller(other.secondOpinion)).toMatchObject({ stance: 'NA', short: 'no SOL call' });
+    expect(other.secondOpinion!.factors.find((f) => f.id === 'ODDS')!.stance).toBe('NA');
+    // SOL: 69 vs 72 the day before = -4.17 %.
+    expect(other.secondOpinion!.factors.find((f) => f.id === 'MOMENTUM')).toMatchObject({ stance: 'AGAINST', short: '24h -4.2%' });
+
+    // Not an entry: no opinion.
+    const paper = await preview({ draftId: 2 });
+    expect(paper.draft.actionType).toBe('POLY_PAPER_AND_TG_REPLY');
+    expect(paper.secondOpinion).toBeNull();
+    const reply = await preview({ draftId: 'voice', voiceTranscript: 'reply watching this one' });
+    expect(reply.draft.actionType).toBe('TG_REPLY_ONLY');
+    expect(reply.secondOpinion).toBeNull();
+  });
+});
+
+/* ------------------------------ settings + health ------------------------ */
+
+describe('settings store and health', () => {
+  it('a settings file from before sizing existed still loads, with sizing on', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glint-plus-settings-'));
+    tmpDirs.push(dir);
+    const filePath = path.join(dir, 'settings.json');
+    const old = {
+      version: 1,
+      settings: { risk: { maxNotionalUsd: 120, maxLeverage: 2, maxSlippageBps: 20 }, guardian: { enabled: false, liqDistancePct: 8, takeProfitUsd: 0, stopLossUsd: 40 }, noiseFilter: { enabled: false } },
+      orderProtection: { takeProfitPct: 4, stopLossPct: 2 },
+      followedChatIds: ['-1001'],
+      knownChats: [],
+    };
+    fs.writeFileSync(filePath, JSON.stringify(old));
+    const store = createSettingsStore({ filePath, ceilings: resolveCeilings({}) });
+    expect(store.get().settings).toEqual({ ...old.settings, sizing: { byRecord: true } });
+    expect(store.get().followedChatIds).toEqual(['-1001']);
+
+    // The choice is persisted and survives a restart.
+    store.saveSettings({ ...store.get().settings, sizing: { byRecord: false } }, resolveCeilings({}));
+    expect(JSON.parse(fs.readFileSync(filePath, 'utf8')).settings.sizing).toEqual({ byRecord: false });
+    expect(createSettingsStore({ filePath, ceilings: resolveCeilings({}) }).get().settings.sizing).toEqual({ byRecord: false });
+  });
+
+  it('health reports the assistant provider, the TON wallet and the active price alerts', async () => {
+    const rules = await startHarness();
+    type Health = {
+      assistant: { provider: string; model: string | null; configured: boolean };
+      tonWallet: { configured: boolean };
+      priceAlerts: { active: number };
+      integrations: { assistant: unknown; tonWallet: unknown; priceAlerts: unknown };
+    };
+    const a = (await api<Health>(rules, 'GET', '/api/health')).data;
+    expect(a.assistant).toEqual({ provider: 'RULES', model: null, configured: false });
+    expect(a.tonWallet).toEqual({ configured: false });
+    expect(a.priceAlerts).toMatchObject({ active: 0 });
+    expect(a.integrations).toMatchObject({ assistant: a.assistant, tonWallet: a.tonWallet, priceAlerts: a.priceAlerts });
+
+    const model = await startHarness({
+      assistantEnv: { GROQ_API_KEY: 'gsk_secret_value' },
+      tonReply: () => new Response(JSON.stringify({ ok: true, result: '0' })),
+    });
+    await pairDemo(model);
+    await api(model, 'POST', '/api/alerts', { text: 'tell me when ETH hits 1700' });
+    const b = (await api<Health>(model, 'GET', '/api/health')).data;
+    expect(b.assistant).toMatchObject({ provider: 'GROQ', configured: true });
+    expect(typeof b.assistant.model).toBe('string');
+    expect(b.tonWallet).toEqual({ configured: true });
+    expect(b.priceAlerts.active).toBe(1);
+    expect(JSON.stringify(b)).not.toContain('gsk_secret_value');
+
+    // One startup line names the provider and the wallet state, never a key.
+    model.glint.start();
+    const line = model.logs.find((l) => l.includes('assistant='))!;
+    expect(line).toContain('assistant=GROQ');
+    expect(line).toContain('ton-wallet=configured');
+    expect(model.logs.join('\n')).not.toContain('gsk_secret_value');
+    rules.glint.start();
+    expect(rules.logs.find((l) => l.includes('assistant='))).toContain('assistant=RULES (no model: rule-based answers) ton-wallet=not set');
+  });
+
+  it('works without the optional deps: RULES assistant, no TON wallet, in-memory alerts', async () => {
+    const state: MockState = { ethMark: ETH_MARK, positions: [], fail: {} };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glint-plus-bare-'));
+    tmpDirs.push(dir);
+    const glint = createGlintServer({
+      env: { GLINT_DEMO_PAIR_CODE: '123-456' },
+      hl: fakeHl(state).port,
+      marketData: createMarketData({ fetchImpl: hlInfoFetch(state) as never, ctxTtlMs: 0, stateTtlMs: 0, sparkTtlMs: 0 }),
+      polymarket: async () => polyOk(),
+      stt: (req) => transcribePcm(req),
+      trackRecord: null,
+      pairing: new PairingManager(),
+      settings: createSettingsStore({ ceilings: resolveCeilings({}), persist: false }),
+      log: () => undefined,
+    });
+    await glint.ready;
+    const server: Server = await new Promise((resolve) => {
+      const s = glint.app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const addr = server.address();
+    const h = { baseUrl: typeof addr === 'object' && addr ? `http://127.0.0.1:${addr.port}` : '', token: null } as Harness;
+    try {
+      await api(h, 'POST', '/api/pair', { code: '123456' });
+      const health = await api<{ assistant: unknown; tonWallet: unknown }>(h, 'GET', '/api/health');
+      expect(health.data.assistant).toEqual({ provider: 'RULES', model: null, configured: false });
+      expect(health.data.tonWallet).toEqual({ configured: false });
+      const ask = await api<{ answer: AskAnswer }>(h, 'POST', '/api/ask', { question: 'sol price?' });
+      expect(ask.data.answer).toMatchObject({ source: 'RULES', model: null, lines: ['SOL $69 | 24h -4.17%', 'Funding +0.125 bp/h (longs pay)', 'Hyperliquid testnet mark.'] });
+      const wallet = await api<{ wallet: WalletView }>(h, 'GET', '/api/wallet');
+      expect(wallet.data.wallet.status).toBe('NOT_CONFIGURED');
+      const alert = await api<{ alert: PriceAlert }>(h, 'POST', '/api/alerts', { text: 'tell me when SOL hits 80' });
+      expect(alert.data.alert).toMatchObject({ coin: 'SOL', direction: 'ABOVE' });
+      // Without a track record store every caller is unproven.
+      expect(glint.getSignals()[0].sizing).toMatchObject({ tier: 'UNPROVEN', notionalUsd: 60 });
+    } finally {
+      await glint.stop();
+      server.closeAllConnections?.();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});

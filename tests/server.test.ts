@@ -470,7 +470,9 @@ describe('Telegram signal pipeline', () => {
 
 describe('POST /api/execute (server-side trust)', () => {
   it('ignores client prices, uses the server mark, places a real TP/SL order and threads the Telegram reply', async () => {
-    const h = await startHarness({ telegram: true });
+    // Sizing by record is off here so the entry uses the fixed $250 default this test is about;
+    // the sized entry is covered in tests/server_plus.test.ts.
+    const h = await startHarness({ telegram: true, env: { GLINT_SIZE_BY_RECORD: '0' } });
     const s = await liveSignal(h);
     await pairViaTelegram(h);
 
