@@ -22,6 +22,9 @@ import {
 import type { EvenGlassesBridgeLike } from './glint_hud.ts';
 import { BrowserMic } from './browser_mic.ts';
 
+/** Key prefix of the desktop twin's stand-in for the glasses app storage. */
+const BROWSER_STORAGE_PREFIX = 'glint.bridge.';
+
 export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
   readonly isNativeEvenWebView: boolean;
   private nativeBridge: EvenAppBridge | null = null;
@@ -139,6 +142,15 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
     return ok;
   }
 
+  /** Desktop twin only: the browser's own localStorage, so HUD state (busy mode) survives a reload there too. */
+  private browserStorage(): Storage | null {
+    try {
+      return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined' ? window.localStorage : null;
+    } catch {
+      return null;
+    }
+  }
+
   async setLocalStorage(key: string, value: string): Promise<boolean> {
     this.storage.set(key, value);
     if (this.nativeBridge) {
@@ -147,6 +159,11 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
       } catch {
         return true;
       }
+    }
+    try {
+      this.browserStorage()?.setItem(`${BROWSER_STORAGE_PREFIX}${key}`, value);
+    } catch {
+      // memory only (private mode, quota)
     }
     return true;
   }
@@ -159,7 +176,13 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
         return this.storage.get(key) ?? '';
       }
     }
-    return this.storage.get(key) ?? '';
+    const inMemory = this.storage.get(key);
+    if (inMemory !== undefined) return inMemory;
+    try {
+      return this.browserStorage()?.getItem(`${BROWSER_STORAGE_PREFIX}${key}`) ?? '';
+    } catch {
+      return '';
+    }
   }
 
   onEvenHubEvent(callback: (event: EvenHubEvent) => void): () => void {
