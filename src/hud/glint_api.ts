@@ -1,6 +1,7 @@
 /**
  * Client for the Glint backend (server/app.ts). The glasses app only ever talks to its own
- * backend; the backend talks to Hyperliquid, Polymarket, Telegram and Groq.
+ * backend; the backend talks to Hyperliquid, Polymarket, Telegram, toncenter and the speech /
+ * language model providers.
  *
  * Base URL: '' (same origin, e.g. the Vite dev server proxy) unless VITE_GLINT_API_BASE is set at
  * build time. If you set it, add that origin to app.json's network whitelist (the bundle names it).
@@ -9,13 +10,19 @@
  * server becomes NOT_EXECUTED (definitely nothing happened) or UNKNOWN (it may have happened).
  */
 import type {
+  AskOutcome,
+  AssistFailure,
   CloseOutcome,
   ExecuteOutcome,
   ExecuteRequest,
   PreviewOutcome,
+  PriceAlertOutcome,
+  ThreadOutcome,
   TranscribeOutcome,
+  WalletOutcome,
 } from './glint_hud.ts';
 import type { ExecutionReceipt, SafetyGateEvaluation, SmartDraft } from '../types/glint.ts';
+import type { AskAnswer, PriceAlert, ThreadAssist, WalletView } from '../types/glint_plus.ts';
 import { draftFingerprint } from '../domain/draft_fingerprint.ts';
 
 export type NetworkState = 'OK' | 'UNREACHABLE' | 'TIMEOUT';
@@ -38,6 +45,8 @@ export const DEFAULT_TIMEOUT_MS = 10_000;
 /** Execute waits for the exchange, the fill-hash lookup and the Telegram reply. */
 export const EXECUTE_TIMEOUT_MS = 25_000;
 export const TRANSCRIBE_TIMEOUT_MS = 20_000;
+/** Ask and thread summary wait for a language model with a tool loop (the server gives up at ~12-15 s). */
+export const ASSIST_TIMEOUT_MS = 20_000;
 
 /** Codes that a 5xx can carry while it is still certain that nothing was executed. */
 const DEFINITE_5XX = new Set(['HL_NOT_CONFIGURED', 'HL_MARK_UNAVAILABLE', 'TELEGRAM_REPLY_FAILED', 'STT_NOT_CONFIGURED', 'TON_PRICE_UNAVAILABLE']);
@@ -218,6 +227,17 @@ export function createGlintApi(opts: { base?: string; fetchImpl?: FetchLike; tok
     closePosition: (coin: string, fraction: number) =>
       request('/api/positions/close', { body: { coin, fraction } }, EXECUTE_TIMEOUT_MS),
     guardianClose: (alertId: string) => request('/api/guardian/close', { body: { alertId } }, EXECUTE_TIMEOUT_MS),
+    /** Wallet glance (read-only). Upstream failures come back inside `wallet.status`, not as an HTTP error. */
+    wallet: () => request('/api/wallet'),
+    /** Read-only question for the assistant; `signalId` is the signal on screen, if any. */
+    ask: (question: string, signalId: string | null = null) =>
+      request('/api/ask', { body: signalId ? { question, signalId } : { question } }, ASSIST_TIMEOUT_MS),
+    threadAssist: (signalId: string) => request('/api/assist/thread', { body: { signalId } }, ASSIST_TIMEOUT_MS),
+    listAlerts: () => request('/api/alerts'),
+    /** The server parses the spoken / typed text; `signalId` gives the default coin ("notify me at 1,700"). */
+    createAlert: (text: string, signalId: string | null = null) =>
+      request('/api/alerts', { body: signalId ? { text, signalId } : { text } }),
+    cancelAlert: (id: string) => request(`/api/alerts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   };
 }
 
@@ -286,6 +306,62 @@ export function toTranscribeOutcome(r: ApiResult<unknown>): TranscribeOutcome {
   return { ok: false, error: r.error || 'STT_FAILED', message: r.message };
 }
 
+/* ------------------------- wallet, assistant, alerts ----------------------- */
+
+/** A read failed or the server said no: its code and message, never a made-up value. */
+function assistFailure(r: ApiResult<unknown>, fallbackError: string, fallbackMessage: string): AssistFailure {
+  return { ok: false, error: r.error || fallbackError, message: r.message || fallbackMessage };
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string');
+}
+
+function isPriceAlert(v: unknown): v is PriceAlert {
+  const a = v as Partial<PriceAlert> | null;
+  return Boolean(a) && typeof a!.id === 'string' && typeof a!.coin === 'string' && typeof a!.targetPx === 'number' && typeof a!.hudLine === 'string';
+}
+
+export function toWalletOutcome(r: ApiResult<unknown>): WalletOutcome {
+  const w = (r.data as { wallet?: WalletView } | null)?.wallet;
+  if (r.ok && w && typeof w.headerLine === 'string' && isStringArray(w.hudLines) && Array.isArray(w.positions)) return { ok: true, wallet: w };
+  if (r.ok) return { ok: false, error: 'BAD_RESPONSE', message: 'Server answered without a wallet' };
+  return assistFailure(r, 'WALLET_FAILED', 'The wallet could not be loaded');
+}
+
+export function toAskOutcome(r: ApiResult<unknown>): AskOutcome {
+  const a = (r.data as { answer?: AskAnswer } | null)?.answer;
+  if (r.ok && a && isStringArray(a.lines) && a.lines.length > 0 && typeof a.source === 'string') return { ok: true, answer: a };
+  if (r.ok) return { ok: false, error: 'BAD_RESPONSE', message: 'Server answered without an answer' };
+  return assistFailure(r, 'ASK_FAILED', 'The assistant did not answer');
+}
+
+export function toThreadOutcome(r: ApiResult<unknown>): ThreadOutcome {
+  const t = (r.data as { thread?: ThreadAssist } | null)?.thread;
+  if (r.ok && t && typeof t.summary === 'string' && isStringArray(t.replies) && t.replies.length > 0 && typeof t.source === 'string') {
+    return { ok: true, thread: t };
+  }
+  if (r.ok) return { ok: false, error: 'BAD_RESPONSE', message: 'Server answered without a thread summary' };
+  return assistFailure(r, 'THREAD_FAILED', 'The chat could not be summarized');
+}
+
+/** Result of creating or cancelling one price alert. */
+export function toPriceAlertOutcome(r: ApiResult<unknown>): PriceAlertOutcome {
+  const a = (r.data as { alert?: unknown } | null)?.alert;
+  if (r.ok && isPriceAlert(a)) return { ok: true, alert: a };
+  if (r.ok) return { ok: false, error: 'BAD_RESPONSE', message: 'Server answered without an alert' };
+  return assistFailure(r, 'ALERT_FAILED', 'The price alert request failed');
+}
+
+export type PriceAlertListOutcome = { ok: true; alerts: PriceAlert[] } | AssistFailure;
+
+export function toPriceAlertListOutcome(r: ApiResult<unknown>): PriceAlertListOutcome {
+  const list = (r.data as { alerts?: unknown } | null)?.alerts;
+  if (r.ok && Array.isArray(list)) return { ok: true, alerts: list.filter(isPriceAlert) };
+  if (r.ok) return { ok: false, error: 'BAD_RESPONSE', message: 'Server answered without an alert list' };
+  return assistFailure(r, 'ALERTS_FAILED', 'The price alerts could not be loaded');
+}
+
 /* ------------------------------- realtime -------------------------------- */
 
 export type RealtimeStatus = 'CONNECTING' | 'LIVE' | 'RECONNECTING' | 'POLLING' | 'OFFLINE';
@@ -302,7 +378,18 @@ export interface RealtimeOptions {
   eventSourceCtor?: typeof EventSource;
 }
 
-export const STREAM_EVENTS = ['hello', 'signal', 'digest', 'execution', 'guardian', 'position_closed', 'pairing'] as const;
+/** `price_alert` = a PriceAlertEvent (an alert fired); `alerts` = `{ alerts: PriceAlert[] }` after any change of the list. */
+export const STREAM_EVENTS = [
+  'hello',
+  'signal',
+  'digest',
+  'execution',
+  'guardian',
+  'position_closed',
+  'pairing',
+  'price_alert',
+  'alerts',
+] as const;
 
 /**
  * Subscribes to the server's Server-Sent Events stream. While it is down (EventSource retries every
