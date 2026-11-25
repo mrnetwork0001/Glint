@@ -195,132 +195,162 @@ const hud = new GlintHudController({
 /* --------------------------------- rendering ------------------------------- */
 
 const WORDMARK = `
-  <svg class="wordmark__mark" viewBox="0 0 20 20" aria-hidden="true">
-    <rect x="1" y="5" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
-    <rect x="11" y="8" width="5" height="4" rx="0.5" class="wordmark__pixel" />
+  <svg class="wordmark__mark" viewBox="0 0 22 14" aria-hidden="true">
+    <rect x="0.75" y="0.75" width="20.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <rect x="12.5" y="4" width="5.5" height="6" class="wordmark__pixel" />
   </svg>
-  <span>Glint</span>`;
+  <span class="wordmark__name">Glint</span>`;
 
-/** Small line icons for the control pad (20x20, stroke only). */
-const ICONS: Record<string, string> = {
-  tap: '<circle cx="10" cy="10" r="3.2" /><circle cx="10" cy="10" r="7" />',
-  double: '<circle cx="7" cy="10" r="2.6" /><circle cx="13.5" cy="10" r="2.6" />',
-  up: '<path d="M10 16V4M5 9l5-5 5 5" />',
-  down: '<path d="M10 4v12M5 11l5 5 5-5" />',
-  mic: '<rect x="7.5" y="2.5" width="5" height="9" rx="2.5" /><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" />',
-  digest: '<path d="M4 5.5h12M4 10h12M4 14.5h7" />',
+/** Gesture notation, as on the landing page: the ring's touch strip, the contact point (orange dot) and the motion. */
+const STRIP = '<rect x="3" y="14" width="74" height="20" rx="10" class="g-strip" />';
+const GLYPHS: Record<string, string> = {
+  tap: `${STRIP}<circle cx="40" cy="24" r="8.5" class="g-ring" /><circle cx="40" cy="24" r="3.6" class="g-dot" />`,
+  double: `${STRIP}<circle cx="40" cy="24" r="8.5" class="g-ring" /><circle cx="40" cy="24" r="13" class="g-ring" /><circle cx="40" cy="24" r="3.6" class="g-dot" />`,
+  next: `${STRIP}<circle cx="20" cy="24" r="3.6" class="g-dot" /><path d="M27 24 H59 M54 19.5 L59.5 24 L54 28.5" class="g-ring" />`,
+  prev: `${STRIP}<circle cx="60" cy="24" r="3.6" class="g-dot" /><path d="M53 24 H21 M26 19.5 L20.5 24 L26 28.5" class="g-ring" />`,
+  hold: `${STRIP}<circle cx="40" cy="24" r="10" class="g-ring g-ring--dash" /><path d="M40 14 V8" class="g-ring" /><circle cx="40" cy="24" r="3.6" class="g-dot" />`,
+  menu: `<path d="M22 15 H58 M22 24 H58 M22 33 H46" class="g-ring" /><circle cx="64" cy="33" r="3.6" class="g-dot" />`,
 };
 
-function padButton(id: string, icon: string, label: string, sub: string, opts: { subId?: string; cls?: string; pressed?: boolean } = {}): string {
+function padButton(
+  id: string,
+  glyph: string,
+  n: string,
+  label: string,
+  sub: string,
+  opts: { subId?: string; cls?: string; pressed?: boolean } = {}
+): string {
   return `<button type="button" class="pad__btn ${opts.cls ?? ''}" id="${id}"${opts.pressed !== undefined ? ` aria-pressed="${opts.pressed}"` : ''}>
-    <svg class="pad__icon" viewBox="0 0 20 20" aria-hidden="true">${ICONS[icon]}</svg>
-    <span class="pad__label">${label}</span>
+    <svg class="pad__glyph" viewBox="0 0 80 48" aria-hidden="true">${GLYPHS[glyph]}</svg>
+    <span class="pad__name"><span class="pad__n" aria-hidden="true">${n}</span>${label}</span>
     <span class="pad__sub"${opts.subId ? ` id="${opts.subId}"` : ''}>${sub}</span>
   </button>`;
 }
 
-/** The five frames of the main flow, as on the landing page. */
-const FLOW_STEPS = ['Glance', 'Choose', 'Safety check', 'Undo window', 'Result'];
+/** Section head: orange number, condensed title, optional meta on the right. */
+function head(n: string, title: string, id: string, meta = ''): string {
+  return `<div class="head">
+    <h2 class="head__title" id="${id}"><span class="head__n">${n}</span>${title}</h2>
+    ${meta}
+  </div>`;
+}
+
+/** The five frames of the main flow, named as on the landing page (Detail A, A.1 to A.5). */
+const FLOW_STEPS = ['Glance', 'Drafts', 'Check', 'Undo', 'Result'];
+
+const ARROW_BACK = '<svg class="btn__arw" viewBox="0 0 14 10" aria-hidden="true"><path d="M14 5 H2 M6 1 L1.5 5 L6 9" /></svg>';
 
 function renderShell(): void {
   const root = $('app');
   if (!root) return;
+  const native = bridge.isNativeEvenWebView;
   root.innerHTML = `
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="nav">
-      <div class="container nav__inner">
-        <a class="wordmark" href="/landing/" aria-label="Glint home">${WORDMARK}</a>
-        <span class="nav__context">Glasses companion</span>
+      <div class="nav__inner">
+        <div class="nav__brand">
+          <a class="wordmark" href="/landing/">${WORDMARK}</a>
+          <span class="wordmark__doc">Glasses console</span>
+        </div>
         <div class="nav__status" id="pills" role="status" aria-label="Connection status"></div>
-        <a class="nav__link" href="/landing/">About Glint</a>
+        <a class="btn btn--ghost btn--sm nav__manual" href="/landing/">${ARROW_BACK}<span class="nav__manual-long">Operating manual</span><span class="nav__manual-short">Manual</span></a>
       </div>
     </header>
 
-    <main class="container page" id="main">
-      <h1 class="sr-only">Glint glasses companion</h1>
-      <section class="hero" aria-label="Glasses display and controls">
-        <figure class="stage">
-          <div class="stage__head">
-            <span class="stage__device">${
-              bridge.isNativeEvenWebView
-                ? 'Even G2, live display'
-                : 'Browser copy of the G2 display <span class="mono">576 &times; 288</span>'
-            }</span>
-            <span class="stage__phase" id="phase-label"></span>
-          </div>
-          <div class="g2" role="img" aria-label="Glasses display" aria-describedby="g2-text">
-            <div class="g2__screen" aria-hidden="true">
-              <div class="g2__hdr" id="g2-hdr"></div>
-              <canvas id="g2-spk-canvas" class="g2__spk" width="${G2_DISPLAY.SPARKLINE_WIDTH}" height="${G2_DISPLAY.SPARKLINE_HEIGHT}"></canvas>
-              <div class="g2__main" id="g2-main"></div>
-              <div class="g2__ftr" id="g2-ftr"></div>
-            </div>
-          </div>
-          <p class="sr-only" id="g2-text" aria-live="polite"></p>
-          <ol class="steps" id="flow-steps" aria-label="Where you are in the flow">
-            ${FLOW_STEPS.map((s, i) => `<li><span class="steps__n">${i + 1}</span>${s}</li>`).join('')}
-          </ol>
-          <figcaption class="stage__caption" id="hud-outcome" aria-live="polite"></figcaption>
-          <div class="telemetry" id="telemetry"></div>
-        </figure>
+    <main class="page" id="main">
+      <section class="console" aria-labelledby="console-title">
+        <div class="console__guides" aria-hidden="true">${'<span></span>'.repeat(12)}</div>
+        <span class="crop crop--tl" aria-hidden="true"></span>
+        <span class="crop crop--tr" aria-hidden="true"></span>
+        <div class="console__kicker">
+          <h1 id="console-title">Glasses console</h1>
+          <p>${native ? 'Even G2, live display' : 'Browser copy of the G2 display'}<span class="console__sep" aria-hidden="true"> · </span><span class="console__note">Testnet and paper trades only</span></p>
+        </div>
 
-        <div class="controls">
-          <div>
-            <div class="section-head">
-              <h2 class="section-title">Ring controls</h2>
-              <span class="section-meta" id="input-src"></span>
+        <div class="console__grid">
+          <figure class="stage" aria-labelledby="display-title">
+            ${head('1', 'Display', 'display-title', '<p class="head__meta phase"><span class="label">Frame</span><span class="phase__name" id="phase-label"></span></p>')}
+            <div class="plate">
+              <p class="plate__label">Detail A<span aria-hidden="true"> · </span>${native ? 'display on the glasses, live' : 'display area, live'}</p>
+              <div class="plate__row">
+                <div class="g2" role="img" aria-label="Glasses display" aria-describedby="g2-text">
+                  <div class="g2__screen" aria-hidden="true">
+                    <div class="g2__hdr" id="g2-hdr"></div>
+                    <canvas id="g2-spk-canvas" class="g2__spk" width="${G2_DISPLAY.SPARKLINE_WIDTH}" height="${G2_DISPLAY.SPARKLINE_HEIGHT}"></canvas>
+                    <div class="g2__main" id="g2-main"></div>
+                    <div class="g2__ftr" id="g2-ftr"></div>
+                  </div>
+                </div>
+                <div class="dim dim--v" aria-hidden="true"><span class="dim__line"></span><span class="dim__t">${G2_DISPLAY.HEIGHT} px</span></div>
+              </div>
+              <div class="dim dim--h" aria-hidden="true"><span class="dim__line"></span><span class="dim__t">${G2_DISPLAY.WIDTH} px</span></div>
             </div>
-            <div class="pad" role="group" aria-label="Ring and temple gestures">
-              ${padButton('btn-tap', 'tap', 'Tap', '', { subId: 'tap-sub', cls: 'pad__btn--primary' })}
-              ${padButton('btn-swipe-up', 'up', 'Swipe up', 'Previous')}
-              ${padButton('btn-swipe-down', 'down', 'Swipe down', 'Next')}
-              ${padButton('btn-double-tap', 'double', 'Double tap', 'Back or undo')}
-              ${padButton('btn-voice-hold', 'mic', 'Hold to talk', 'Click to start', { subId: 'mic-sub', pressed: false })}
-              ${padButton('btn-digest', 'digest', 'Digest', 'Messages held back', { cls: 'pad__btn--wide' })}
+            <p class="sr-only" id="g2-text" aria-live="polite"></p>
+            <ol class="steps" id="flow-steps" aria-label="Where you are in the flow">
+              ${FLOW_STEPS.map((s, i) => `<li><span class="steps__n">A.${i + 1}</span>${s}<span class="steps__bar" aria-hidden="true"></span></li>`).join('')}
+            </ol>
+            <figcaption class="figcap">
+              <span class="figcap__n">Fig. 1</span>
+              <span class="figcap__body">
+                <span class="figcap__live" id="hud-outcome" aria-live="polite"></span>
+                <span class="telemetry" id="telemetry"></span>
+              </span>
+            </figcaption>
+          </figure>
+
+          <section class="controls" aria-labelledby="controls-title">
+            ${head('2', 'Controls', 'controls-title', '<p class="head__meta" id="input-src"></p>')}
+            <p class="sub-label" id="pad-title"><span class="sub-label__n">2.1</span>Ring and temple gestures</p>
+            <div class="pad" role="group" aria-labelledby="pad-title">
+              ${padButton('btn-tap', 'tap', 'a', 'Tap', '', { subId: 'tap-sub', cls: 'pad__btn--primary' })}
+              ${padButton('btn-double-tap', 'double', 'b', 'Double tap', 'Back or undo')}
+              ${padButton('btn-swipe-down', 'next', 'c', 'Swipe down', 'Next')}
+              ${padButton('btn-swipe-up', 'prev', 'c', 'Swipe up', 'Previous')}
+              ${padButton('btn-voice-hold', 'hold', 'd', 'Hold to talk', 'Click to start', { subId: 'mic-sub', pressed: false })}
+              ${padButton('btn-digest', 'menu', 'e', 'Digest', 'Glasses menu: messages held back', { cls: 'pad__btn--menu' })}
             </div>
+            <p class="figcap figcap--sm"><span class="figcap__n">Fig. 2</span><span class="figcap__body">Gesture notation from the manual: the orange dot is the contact point on the ring's touch strip.</span></p>
             <p class="form-msg" id="mic-status"></p>
-          </div>
 
-          <div class="command">
-            <div class="section-head">
-              <h2 class="section-title"><label for="typed-input">Type a command</label></h2>
+            <div class="command">
+              <label class="sub-label" for="typed-input"><span class="sub-label__n">2.2</span>Type a command</label>
+              <div class="field">
+                <span class="field__prompt" aria-hidden="true">&gt;</span>
+                <input type="text" id="typed-input" class="input input--cmd" maxlength="160" autocomplete="off" spellcheck="false" placeholder="Long ETH 250" aria-describedby="typed-hint" />
+                <button type="button" class="btn btn--primary" id="btn-typed">Send</button>
+              </div>
+              <p class="hint" id="typed-hint">Same as speaking it, but marked as typed on the glasses. Nothing is sent until you confirm with a tap.</p>
+              <div class="suggestions" role="group" aria-label="Example commands">
+                <span class="label" aria-hidden="true">Try</span>
+                ${['Long ETH 250', 'Short BTC 300', 'Close half', 'Bet 100 Yes', 'Reply Watching resistance first']
+                  .map((t) => `<button type="button" class="suggestion" data-typed="${esc(t)}">${esc(t)}</button>`)
+                  .join('')}
+              </div>
             </div>
-            <div class="input-row">
-              <input type="text" id="typed-input" class="input" maxlength="160" autocomplete="off" placeholder="Long ETH 250" aria-describedby="typed-hint" />
-              <button type="button" class="btn" id="btn-typed">Send</button>
-            </div>
-            <div class="suggestions" aria-label="Example commands">
-              ${['Long ETH 250', 'Short BTC 300', 'Close half', 'Bet 100 Yes', 'Reply Watching resistance first']
-                .map((t) => `<button type="button" class="suggestion" data-typed="${esc(t)}">${esc(t)}</button>`)
-                .join('')}
-            </div>
-            <p class="hint" id="typed-hint" style="margin-top: var(--space-3)">Same as speaking it, but marked as typed on the glasses. Nothing is sent until you confirm with a tap.</p>
-          </div>
+          </section>
         </div>
       </section>
 
-      <section class="systems" aria-labelledby="systems-title">
+      <section class="services" aria-labelledby="systems-title">
         <h2 class="sr-only" id="systems-title">Connected services</h2>
         <div id="health"></div>
       </section>
 
       <div class="workspace">
-        <section aria-labelledby="signals-title">
-          <div class="section-head">
-            <h2 class="section-title" id="signals-title">Signals</h2>
-            <span class="section-meta" id="feed-count"></span>
-          </div>
-          <div class="list" id="feed"></div>
+        <section class="sec" aria-labelledby="signals-title">
+          ${head('3', 'Signals', 'signals-title', '<p class="head__meta" id="feed-count"></p>')}
+          <div class="feed" id="feed"></div>
 
           <details class="disclosure inject">
-            <summary>Add a test message</summary>
+            <summary><span class="disclosure__n">3.1</span>Add a test message</summary>
             <div class="inject__body">
               <p class="hint">Runs through the real server pipeline with live prices. It is marked Manual and never gets a Telegram reply.</p>
               <div>
                 <label class="field-label" for="inj-text">Message</label>
                 <textarea id="inj-text" class="input" rows="2" maxlength="1000" placeholder="ETH breaking out, going long now"></textarea>
               </div>
-              <div class="suggestions" style="margin-top: 0" aria-label="Example messages">
+              <div class="suggestions" role="group" aria-label="Example messages">
+                <span class="label" aria-hidden="true">Try</span>
                 ${[
                   'ETH breaking out of the range, going long now',
                   'SOL looks weak here, shorting the bounce',
@@ -331,9 +361,15 @@ function renderShell(): void {
                   .join('')}
               </div>
               <div class="inject__row">
-                <input type="text" id="inj-sender" class="input" maxlength="40" placeholder="Sender (optional)" aria-label="Sender handle, optional" />
-                <input type="text" id="inj-chat" class="input" maxlength="40" placeholder="Chat name (optional)" aria-label="Chat name, optional" />
-                <button type="button" class="btn" id="btn-inject">Add message</button>
+                <div>
+                  <label class="field-label" for="inj-sender">Sender <span class="field-label__opt">optional</span></label>
+                  <input type="text" id="inj-sender" class="input" maxlength="40" placeholder="@handle" />
+                </div>
+                <div>
+                  <label class="field-label" for="inj-chat">Chat name <span class="field-label__opt">optional</span></label>
+                  <input type="text" id="inj-chat" class="input" maxlength="40" placeholder="Alpha Desk" />
+                </div>
+                <button type="button" class="btn btn--primary" id="btn-inject">Add message</button>
               </div>
               <p class="form-msg" id="inj-msg" aria-live="polite"></p>
             </div>
@@ -341,53 +377,54 @@ function renderShell(): void {
         </section>
 
         <div class="side">
-          <section aria-labelledby="pair-title">
-            <div class="section-head">
-              <h2 class="section-title" id="pair-title">Pairing</h2>
-              <span class="section-meta" id="pair-mode"></span>
-            </div>
+          <section class="sec" aria-labelledby="pair-title">
+            ${head('4', 'Pairing', 'pair-title', '<p class="head__meta" id="pair-mode"></p>')}
             <div class="pair-state" id="pair-status"></div>
             <div class="pair-form" id="pair-form">
               <label class="field-label" for="pair-input">Pairing code</label>
-              <div class="input-row">
+              <div class="field">
                 <input type="text" id="pair-input" class="input input--code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123-456" aria-describedby="pair-msg" />
-                <button type="button" class="btn" id="btn-pair">Pair</button>
+                <button type="button" class="btn btn--primary" id="btn-pair">Pair</button>
               </div>
             </div>
-            <button type="button" class="btn btn--sm" id="btn-unpair" hidden>Unpair this device</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-unpair" hidden>Unpair this device</button>
             <p class="form-msg" id="pair-msg" aria-live="polite">Send /pair to the Glint bot in Telegram, or open the Glint Mini App, to get a code.</p>
           </section>
 
-          <section aria-labelledby="safety-title">
-            <div class="section-head">
-              <h2 class="section-title" id="safety-title">Safety checks</h2>
-              <span class="section-meta" id="safety-src"></span>
-            </div>
+          <section class="sec" aria-labelledby="safety-title">
+            ${head('5', 'Safety checks', 'safety-title', '<p class="head__meta" id="safety-src"></p>')}
             <div id="safety" aria-live="polite"></div>
           </section>
         </div>
       </div>
 
-      <section class="activity" aria-label="Activity">
-        <div class="tabs" role="tablist" aria-label="Activity">
-          <button type="button" class="tab" role="tab" id="tab-receipts" aria-controls="panel-receipts" aria-selected="true">Receipts <span class="count" id="receipt-count"></span></button>
-          <button type="button" class="tab" role="tab" id="tab-guardian" aria-controls="panel-guardian" aria-selected="false" tabindex="-1">Position alerts <span class="count" id="guardian-open"></span></button>
-          <button type="button" class="tab" role="tab" id="tab-digest" aria-controls="panel-digest" aria-selected="false" tabindex="-1">Digest <span class="count" id="digest-count"></span></button>
-        </div>
-        <div class="tabpanel" role="tabpanel" id="panel-receipts" aria-labelledby="tab-receipts" tabindex="0">
-          <div class="tabpanel__head"><span>Every receipt comes from the server. Nothing here is simulated.</span></div>
-          <div class="list" id="receipts"></div>
-        </div>
-        <div class="tabpanel" role="tabpanel" id="panel-guardian" aria-labelledby="tab-guardian" tabindex="0" hidden>
-          <div class="tabpanel__head"><span>The server watches your Hyperliquid testnet positions and sends alerts here and to the glasses.</span><span id="guardian-count"></span></div>
-          <div class="list" id="guardian"></div>
-        </div>
-        <div class="tabpanel" role="tabpanel" id="panel-digest" aria-labelledby="tab-digest" tabindex="0" hidden>
-          <div class="tabpanel__head"><span>Chatter that was kept off the glasses. Press Digest to see it there.</span></div>
-          <div class="list" id="digest"></div>
-        </div>
+      <section class="sec sec--wide" aria-labelledby="receipts-title">
+        ${head('6', 'Receipts', 'receipts-title', '<p class="head__meta"><span class="count" id="receipt-count"></span></p>')}
+        <p class="note-line">Every receipt comes from the server. Nothing here is simulated.</p>
+        <div id="receipts"></div>
       </section>
+
+      <div class="activity">
+        <section class="sec" aria-labelledby="guardian-title">
+          ${head('7', 'Position alerts', 'guardian-title', '<p class="head__meta"><span class="count" id="guardian-open"></span><span id="guardian-count"></span></p>')}
+          <p class="note-line">The server watches your Hyperliquid testnet positions and sends alerts here and to the glasses.</p>
+          <div id="guardian"></div>
+        </section>
+        <section class="sec" aria-labelledby="digest-title">
+          ${head('8', 'Digest', 'digest-title', '<p class="head__meta"><span class="count" id="digest-count"></span></p>')}
+          <p class="note-line">Chatter that was kept off the glasses. Press Digest (2.1 e) to see it there.</p>
+          <div id="digest"></div>
+        </section>
+      </div>
     </main>
+
+    <footer class="footer page">
+      <div class="footer__inner">
+        <svg class="reg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" /><path d="M8 0.5 V15.5 M0.5 8 H15.5" /></svg>
+        <span>Glint glasses console. Orders go to Hyperliquid testnet; Polymarket actions are paper trades. No real money moves.</span>
+        <a href="/landing/#safety">Read 3.0 Safety</a>
+      </div>
+    </footer>
   `;
   bindStaticEvents();
 }
@@ -558,10 +595,10 @@ function renderHudTwin(snap: HudSnapshot): void {
   const dropped = sanitizeForG2Font(snap.mainText).replacedGlyphs.length;
   setHtml(
     'telemetry',
-    `<span>Widest line <strong>${maxLinePx} / ${G2_DISPLAY.CONTENT_WIDTH} px</strong></span>
-     <span>Lines <strong>${wrap.lineCount}</strong></span>
-     <span>Payload <strong>${utf8ByteLength(snap.mainText)} / ${G2_DISPLAY.MAX_CREATE_BYTES} bytes</strong></span>
-     <span>Unsupported characters <strong>${dropped}</strong></span>`
+    `<span>Widest line <b>${maxLinePx}/${G2_DISPLAY.CONTENT_WIDTH} px</b></span>
+     <span>Lines <b>${wrap.lineCount}</b></span>
+     <span>Payload <b>${utf8ByteLength(snap.mainText)}/${G2_DISPLAY.MAX_CREATE_BYTES} B</b></span>
+     <span>Unsupported glyphs <b>${dropped}</b></span>`
   );
   const phaseLabel = $('phase-label');
   if (phaseLabel) phaseLabel.textContent = PHASE_NAMES[snap.phase] ?? snap.phase;
@@ -597,8 +634,9 @@ function renderHudTwin(snap: HudSnapshot): void {
   renderSafety(snap);
 }
 
+/** A status line with a small printed marker: ink square (ok), orange square (warn), orange triangle (bad), hollow (idle). */
 function status(dot: 'ok' | 'warn' | 'bad' | 'idle' | 'neutral', label: string): string {
-  return `<span class="status"><span class="dot dot--${dot}" aria-hidden="true"></span>${label}</span>`;
+  return `<span class="status status--${dot}"><span class="mk mk--${dot}" aria-hidden="true"></span>${label}</span>`;
 }
 
 function renderPills(snap: HudSnapshot | null): void {
@@ -618,7 +656,7 @@ function renderPills(snap: HudSnapshot | null): void {
   const pair = pairing.paired
     ? status('ok', `Paired <span class="nav__handle">${esc(pairing.telegramHandle.split(' ')[0])}</span>`)
     : status('warn', 'Not paired');
-  setHtml('pills', `<span class="nav__device${bridge.isNativeEvenWebView ? "" : " nav__device--browser"}">${device}</span>${rt}${pair}${health?.demoMode ? '<span class="tag tag--demo">Demo data</span>' : ''}`);
+  setHtml('pills', `<span class="nav__device${bridge.isNativeEvenWebView ? '' : ' nav__device--browser'}">${device}</span>${rt}${pair}${health?.demoMode ? '<span class="tag tag--demo nav__demo">Demo data</span>' : ''}`);
 }
 
 function renderFeed(snap: HudSnapshot): void {
@@ -633,7 +671,7 @@ function renderFeed(snap: HudSnapshot): void {
     'feed',
     signals
       .slice(0, 8)
-      .map((h) => {
+      .map((h, i) => {
         const key = signalKeyOf(h);
         const hl = h.hyperliquid;
         const poly = h.polymarket;
@@ -641,14 +679,14 @@ function renderFeed(snap: HudSnapshot): void {
         const live = hl.liveSource && hl.markPx > 0;
         const px =
           hl.tradable === false
-            ? `<span class="muted">${esc(hl.coin)} not on testnet</span>`
+            ? `<span class="signal__coin">${esc(hl.coin)}</span> <span class="muted">not on testnet</span>`
             : live
-              ? `${esc(hl.coin)} ${usd(hl.markPx)} <span class="${hl.change24hPct >= 0 ? 'ok' : 'err'}">${signedPct(hl.change24hPct)}</span>`
-              : `${esc(hl.coin)} <span class="muted">no price</span>`;
+              ? `<span class="signal__coin">${esc(hl.coin)}</span> ${usd(hl.markPx)} <span class="${hl.change24hPct >= 0 ? 'pos' : 'neg'}">${signedPct(hl.change24hPct)}</span>`
+              : `<span class="signal__coin">${esc(hl.coin)}</span> <span class="muted">no price</span>`;
         const pos = hl.openPosition;
         const posText =
           pos.side !== 'FLAT'
-            ? ` · ${pos.side === 'LONG' ? 'Long' : 'Short'} ${esc(pos.leverage)}× <span class="mono ${pos.unrealizedPnl >= 0 ? 'ok' : 'err'}">${signedUsd(pos.unrealizedPnl)}</span>`
+            ? `<span>${pos.side === 'LONG' ? 'Long' : 'Short'} <span class="mono">${esc(pos.leverage)}×</span> <span class="mono ${pos.unrealizedPnl >= 0 ? 'pos' : 'neg'}">${signedUsd(pos.unrealizedPnl)}</span></span>`
             : '';
         const tr = h.trackRecord;
         const track = tr && tr.total > 0 ? `${tr.green} of ${tr.total} calls green over ${tr.windowDays} days` : 'No graded calls yet';
@@ -660,12 +698,15 @@ function renderFeed(snap: HudSnapshot): void {
               : 'Polymarket odds unavailable';
         return `
           <div class="signal" data-signal-key="${esc(key)}" tabindex="0"${selected ? ' aria-current="true"' : ''} aria-label="Show ${esc(h.signal.senderHandle)}'s message on the glasses">
-            <div class="signal__top">
-              <span class="signal__who">${tagFor(h)}<span class="signal__sender">${esc(h.signal.senderHandle)}</span><span class="signal__chat">${esc(h.signal.chatTitle)}</span></span>
-              <span class="signal__px mono">${px}</span>
+            <span class="signal__i" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span>
+            <div class="signal__body">
+              <div class="signal__top">
+                <span class="signal__who">${tagFor(h)}<span class="signal__sender">${esc(h.signal.senderHandle)}</span><span class="signal__chat">${esc(h.signal.chatTitle)}</span>${selected ? '<span class="signal__on">On display</span>' : ''}</span>
+                <span class="signal__px mono">${px}</span>
+              </div>
+              <p class="signal__text">${esc(h.signal.distilledText)}</p>
+              <p class="signal__meta"><span>${esc(track)}</span>${posText}<span>${odds}</span></p>
             </div>
-            <p class="signal__text">${esc(h.signal.distilledText)}</p>
-            <p class="signal__meta">${esc(track)}${posText} · ${odds}</p>
           </div>`;
       })
       .join('')
@@ -715,12 +756,34 @@ function describeDraftPlain(d: SmartDraft): string {
   }
 }
 
+/** The nine checks as a table, numbered and with their ids, as in the landing page's Table 3.2. */
+function checksTable(rows: Array<{ id: string; name: string; detail: string; result: 'pass' | 'fail' | 'none' }>): string {
+  const word = { pass: 'Pass', fail: 'Fail', none: 'Not run' };
+  return `<div class="table-wrap"><table class="checks">
+    <caption><span class="cap__n">Table 5</span>In the order they run. One failure blocks the action.</caption>
+    <thead><tr><th scope="col">No.</th><th scope="col">Check</th><th scope="col" class="num">Result</th></tr></thead>
+    <tbody>${rows
+      .map(
+        (c, i) => `<tr class="checks__row checks__row--${c.result}">
+        <td class="checks__n">${i + 1}</td>
+        <th scope="row">${esc(c.name)}<code>${esc(c.id)}</code>${c.detail ? `<span class="checks__detail">${esc(c.detail)}</span>` : ''}</th>
+        <td class="num"><span class="result result--${c.result}"><span class="mk mk--${c.result === 'pass' ? 'ok' : c.result === 'fail' ? 'bad' : 'idle'}" aria-hidden="true"></span>${word[c.result]}</span></td>
+      </tr>`
+      )
+      .join('')}</tbody>
+  </table></div>`;
+}
+
 function renderSafety(snap: HudSnapshot): void {
   const src = $('safety-src');
   const ev = snap.safetyEvaluation;
-  if (src) src.textContent = ev ? (snap.safetySource === 'SERVER' ? 'Checked by the server' : 'Preview. The server checks again') : '';
+  if (src) src.textContent = ev ? (snap.safetySource === 'SERVER' ? 'Checked by the server' : 'Preview. The server checks again') : 'Not run yet';
   if (!ev) {
-    setHtml('safety', `<p class="empty" style="border-top: var(--border-hairline)">Open a draft and tap to run the checks. Nothing is sent unless every one passes.</p>`);
+    setHtml(
+      'safety',
+      `<p class="verdict verdict--none">Open a draft and tap to run the checks. Nothing is sent unless every one passes.</p>
+       ${checksTable(Object.keys(CHECK_NAMES).map((id) => ({ id, name: CHECK_NAMES[id], detail: '', result: 'none' as const })))}`
+    );
     return;
   }
   const d = snap.activeDraft;
@@ -728,22 +791,15 @@ function renderSafety(snap: HudSnapshot): void {
   const failed = ev.checks.find((c) => !c.passed);
   const veto = gateVeto(snap);
   const verdict = ev.passed
-    ? `<div class="verdict"><span class="check-mark check-mark--pass" aria-hidden="true"></span>All ${ev.checks.length} checks passed</div>${
-        veto ? `<div class="verdict err"><span class="check-mark check-mark--fail" aria-hidden="true"></span>Still blocked: ${esc(vetoText(veto))}</div>` : ''
+    ? `<p class="verdict verdict--pass"><span class="mk mk--ok" aria-hidden="true"></span>All ${ev.checks.length} checks passed</p>${
+        veto ? `<p class="verdict verdict--fail"><span class="mk mk--bad" aria-hidden="true"></span>Still blocked: ${esc(vetoText(veto))}</p>` : ''
       }`
-    : `<div class="verdict err"><span class="check-mark check-mark--fail" aria-hidden="true"></span>Blocked: ${esc(failed ? CHECK_FAILURES[failed.id] ?? failed.name : 'a check failed')}<span class="muted" style="font-weight: 400">&nbsp;${passed} of ${ev.checks.length} passed</span></div>`;
+    : `<p class="verdict verdict--fail"><span class="mk mk--bad" aria-hidden="true"></span>Blocked: ${esc(failed ? CHECK_FAILURES[failed.id] ?? failed.name : 'a check failed')}<span class="verdict__count">${passed} of ${ev.checks.length} passed</span></p>`;
   setHtml(
     'safety',
-    `${d ? `<p class="draft-line"><strong>${d.source === 'VOICE_STT' ? 'Spoken draft' : `Draft ${snap.selectedDraftIndex + 1}`}:</strong> ${describeDraftPlain(d)}</p>` : ''}
+    `${d ? `<p class="draft-line"><span class="label">${d.source === 'VOICE_STT' ? 'Spoken draft' : `Draft ${snap.selectedDraftIndex + 1}`}</span><span>${describeDraftPlain(d)}</span></p>` : ''}
      ${verdict}
-     <ul class="checklist">${ev.checks
-       .map(
-         (c) => `<li>
-          <span class="check-mark ${c.passed ? 'check-mark--pass' : 'check-mark--fail'}" role="img" aria-label="${c.passed ? 'Passed' : 'Failed'}"></span>
-          <div><strong>${esc(CHECK_NAMES[c.id] ?? c.name)}</strong><span>${esc(checkDetail(c, d))}</span></div>
-        </li>`
-       )
-       .join('')}</ul>`
+     ${checksTable(ev.checks.map((c) => ({ id: c.id, name: CHECK_NAMES[c.id] ?? c.name, detail: checkDetail(c, d), result: c.passed ? 'pass' : 'fail' })))}`
   );
 }
 
@@ -796,38 +852,41 @@ function renderReceipts(): void {
   const count = $('receipt-count');
   if (count) count.textContent = receipts.length ? `${receipts.length}` : '';
   if (receipts.length === 0) {
-    setHtml('receipts', `<p class="empty">Nothing sent yet.</p>`);
+    setHtml('receipts', `<p class="empty">Nothing sent yet. A receipt appears here once the server has sent an order, a paper trade, a wallet link or a reply.</p>`);
     return;
   }
   setHtml(
     'receipts',
-    receipts
-      .slice(0, 6)
-      .map((r) => {
-        const bad = r.status === 'PROTECTION_FAILED' || r.status === 'PROTECTION_FAILED_CLOSED';
-        const venue = r.hl
-          ? `Hyperliquid testnet · order <span class="mono">${esc(r.oid ?? 'n/a')}</span> · ${
-              r.fillPx !== null ? `filled at <span class="mono">${usd(r.fillPx)}</span>` : 'not filled'
-            } · ${explorerLink(r.explorerUrl, explorerRef(r.txHash, r.explorerUrl))}`
-          : r.paper
-            ? `${polymarketLink(r.paper.url, r.paper.question)} · ${esc(r.paper.side === 'YES' ? 'Yes' : 'No')} at <span class="mono">${esc(r.paper.priceCents)}¢</span> · paper trade, no real bet`
-            : r.ton
-              ? `TON link ready · ${r.ton.dmDelivered ? 'sent to your Telegram DMs' : 'not sent to your DMs'}`
-              : 'Telegram only';
-        return `<div class="row ${bad ? 'row--alert' : ''}">
-          <div class="row__top">
-            <span class="row__what">${receiptTitle(r)}</span>
-            <span class="tag ${bad ? 'tag--bad' : ''}">${esc(statusLabel(r.status))}</span>
-            ${r.demoSignal ? '<span class="tag tag--demo">Demo</span>' : ''}
-            <time class="row__time mono" datetime="${esc(new Date(r.timestamp).toISOString())}">${esc(new Date(r.timestamp).toLocaleTimeString())}</time>
-          </div>
-          <p class="row__meta">${venue}</p>
-          ${r.ton ? `<p class="row__meta">${tonLinks(r.ton.tonkeeperUrl, r.ton.tonUri)}</p>` : ''}
-          <p class="row__meta">${telegramLine(r)}</p>
-          ${r.warnings.length ? `<p class="row__meta warn">${esc(r.warnings.join(' · '))}</p>` : ''}
-        </div>`;
-      })
-      .join('')
+    `<div class="table-wrap"><table class="ledger ledger--receipts">
+      <caption><span class="cap__n">Table 6</span>${receipts.length === 1 ? 'The latest receipt' : `Latest ${Math.min(receipts.length, 6)} receipts, newest first`}</caption>
+      <thead><tr><th scope="col">Time</th><th scope="col">Action</th><th scope="col">Status</th><th scope="col">Venue and reply</th></tr></thead>
+      <tbody>${receipts
+        .slice(0, 6)
+        .map((r) => {
+          const bad = r.status === 'PROTECTION_FAILED' || r.status === 'PROTECTION_FAILED_CLOSED';
+          const venue = r.hl
+            ? `Hyperliquid testnet · order <span class="mono">${esc(r.oid ?? 'n/a')}</span> · ${
+                r.fillPx !== null ? `filled at <span class="mono">${usd(r.fillPx)}</span>` : 'not filled'
+              } · ${explorerLink(r.explorerUrl, explorerRef(r.txHash, r.explorerUrl))}`
+            : r.paper
+              ? `${polymarketLink(r.paper.url, r.paper.question)} · ${esc(r.paper.side === 'YES' ? 'Yes' : 'No')} at <span class="mono">${esc(r.paper.priceCents)}¢</span> · paper trade, no real bet`
+              : r.ton
+                ? `TON link ready · ${r.ton.dmDelivered ? 'sent to your Telegram DMs' : 'not sent to your DMs'}`
+                : 'Telegram only';
+          return `<tr class="${bad ? 'is-alert' : ''}">
+            <td class="ledger__time"><time class="mono" datetime="${esc(new Date(r.timestamp).toISOString())}">${esc(new Date(r.timestamp).toLocaleTimeString())}</time></td>
+            <th scope="row" class="ledger__what">${receiptTitle(r)}${r.demoSignal ? ' <span class="tag tag--demo">Demo</span>' : ''}</th>
+            <td class="ledger__status"><span class="tag ${bad ? 'tag--bad' : 'tag--ok'}">${esc(statusLabel(r.status))}</span></td>
+            <td class="ledger__detail">
+              <p>${venue}</p>
+              ${r.ton ? `<p>${tonLinks(r.ton.tonkeeperUrl, r.ton.tonUri)}</p>` : ''}
+              <p class="ledger__tg">${telegramLine(r)}</p>
+              ${r.warnings.length ? `<p class="warn">${esc(r.warnings.join(' · '))}</p>` : ''}
+            </td>
+          </tr>`;
+        })
+        .join('')}</tbody>
+    </table></div>`
   );
 }
 
@@ -841,19 +900,20 @@ function renderGuardian(): void {
   setHtml(
     'guardian',
     guardianAlerts.length
-      ? guardianAlerts
-          .slice(0, 4)
-          .map(
-            (a) => `<div class="row ${a.resolved ? '' : 'row--alert'}">
-              <div class="row__top">
-                <span class="row__what">${esc(a.hudLine)}</span>
-                <span class="tag ${a.resolved ? '' : 'tag--bad'}">${a.resolved ? 'Handled' : 'Open'}</span>
-                <time class="row__time mono">${esc(new Date(a.at).toLocaleTimeString())}</time>
-              </div>
-              <p class="row__meta">${esc(a.severity.toLowerCase())} · ${esc(a.kind.toLowerCase().replace(/_/g, ' '))}</p>
-            </div>`
-          )
-          .join('')
+      ? `<div class="table-wrap"><table class="ledger ledger--alerts">
+          <caption class="sr-only">Position alerts, newest first</caption>
+          <thead><tr><th scope="col">Time</th><th scope="col">Alert</th><th scope="col">State</th></tr></thead>
+          <tbody>${guardianAlerts
+            .slice(0, 4)
+            .map(
+              (a) => `<tr class="${a.resolved ? '' : 'is-alert'}">
+                <td class="ledger__time"><time class="mono">${esc(new Date(a.at).toLocaleTimeString())}</time></td>
+                <th scope="row" class="ledger__what"><span class="mono">${esc(a.hudLine)}</span><span class="ledger__sub">${esc(a.severity.toLowerCase())} · ${esc(a.kind.toLowerCase().replace(/_/g, ' '))}</span></th>
+                <td class="ledger__status"><span class="tag ${a.resolved ? '' : 'tag--bad'}">${a.resolved ? 'Handled' : 'Open'}</span></td>
+              </tr>`
+            )
+            .join('')}</tbody>
+        </table></div>`
       : `<p class="empty">No alerts. You will see one here if a position gets close to liquidation or crosses your profit or loss line.</p>`
   );
 }
@@ -864,14 +924,18 @@ function renderDigest(): void {
   setHtml(
     'digest',
     digest && digest.totalCount > 0
-      ? digest.chats
-          .map(
-            (c) => `<div class="row">
-              <div class="row__top"><span class="row__what">${esc(c.chatTitle)}</span><span class="row__time">${esc(c.count)} message${c.count === 1 ? '' : 's'}</span></div>
-              <p class="row__meta mono">${esc(c.hudLine)}</p>
-            </div>`
-          )
-          .join('')
+      ? `<div class="table-wrap"><table class="ledger ledger--digest">
+          <caption class="sr-only">Messages held back, per chat</caption>
+          <thead><tr><th scope="col">Chat</th><th scope="col" class="num">Held</th></tr></thead>
+          <tbody>${digest.chats
+            .map(
+              (c) => `<tr>
+                <th scope="row" class="ledger__what">${esc(c.chatTitle)}<span class="ledger__sub mono">${esc(c.hudLine)}</span></th>
+                <td class="num mono">${esc(c.count)}<span class="sr-only"> message${c.count === 1 ? '' : 's'}</span></td>
+              </tr>`
+            )
+            .join('')}</tbody>
+        </table></div>`
       : `<p class="empty">Nothing held back. Messages without a trade or payment in them land here instead of on the glasses.</p>`
   );
 }
@@ -880,9 +944,15 @@ function renderHealth(): void {
   if (!health) {
     setHtml(
       'health',
-      `<div class="systems__row">${status('bad', `<span class="err">Can’t reach the Glint server${API_BASE ? ` at <span class="mono">${esc(API_BASE)}</span>` : ''}. Nothing can be sent.</span>`)}
-        <span class="systems__state">${esc(healthError ?? 'No response')}</span>
-        <div class="systems__actions"><button type="button" class="btn btn--sm" id="btn-health">Try again</button></div></div>`
+      `<div class="warning">
+        <svg class="warning__sign" viewBox="0 0 52 46" aria-hidden="true"><path d="M26 3 L49.5 43 H2.5 Z" class="warning__tri" /><path d="M26 16 V30" class="warning__bang" /><circle cx="26" cy="36.5" r="2.6" class="warning__dot" /></svg>
+        <div class="warning__body">
+          <p class="warning__word">Warning</p>
+          <p class="warning__title">Can’t reach the Glint server${API_BASE ? ` at <span class="mono">${esc(API_BASE)}</span>` : ''}. Nothing can be sent.</p>
+          <p class="warning__detail mono">${esc(healthError ?? 'No response')}</p>
+        </div>
+        <button type="button" class="btn btn--primary btn--sm warning__action" id="btn-health">Try again</button>
+      </div>`
     );
     renderPills(lastSnap);
     return;
@@ -952,18 +1022,25 @@ function renderHealth(): void {
   const wasOpen = ($('health-details') as HTMLDetailsElement | null)?.open ?? false;
   setHtml(
     'health',
-    `<div class="systems__row">
-      ${items.map((it) => `<span class="systems__item" title="${esc(it.detail.replace(/<[^>]+>/g, ''))}">${status(it.dot, `${esc(it.name)} <span class="systems__state">${esc(it.state)}</span>`)}</span>`).join('')}
-    </div>
-    <div class="systems__foot">
+    `<div class="table-wrap"><table class="services__table">
+      <caption><span class="cap__n">Services</span>As the server reports them, refreshed every 20 s</caption>
+      <thead><tr>${items.map((it) => `<th scope="col">${esc(it.name)}</th>`).join('')}</tr></thead>
+      <tbody><tr>${items
+        .map((it) => `<td data-label="${esc(it.name)}" title="${esc(it.detail.replace(/<[^>]+>/g, ''))}">${status(it.dot, esc(it.state))}</td>`)
+        .join('')}</tr></tbody>
+    </table></div>
+    <div class="services__foot">
       <details class="disclosure" id="health-details"${wasOpen ? ' open' : ''}>
         <summary>Details and limits</summary>
-      <dl class="facts">
-        ${items.map((it) => `<dt>${esc(it.name)}</dt><dd>${it.detail}</dd>`).join('')}
-        <dt>Limits</dt><dd>${limitsLine}</dd>
-      </dl>
+        <table class="spec">
+          <caption class="sr-only">Service details and order limits</caption>
+          <tbody>
+            ${items.map((it) => `<tr><th scope="row">${esc(it.name)}</th><td>${it.detail}</td></tr>`).join('')}
+            <tr><th scope="row">Limits</th><td>${limitsLine}</td></tr>
+          </tbody>
+        </table>
       </details>
-      <button type="button" class="btn btn--sm btn--quiet systems__refresh" id="btn-health">Refresh</button>
+      <button type="button" class="btn btn--ghost btn--sm services__refresh" id="btn-health">Refresh</button>
     </div>`
   );
   renderPills(lastSnap);
@@ -976,10 +1053,14 @@ function renderPairing(): void {
   setHtml(
     'pair-status',
     pairing.paired
-      ? `<div class="pair-state__title">${status('ok', `Paired with ${esc(pairing.telegramHandle)}`)}${pairing.demo ? '<span class="tag tag--demo">Demo</span>' : ''}</div>
-         <p>${esc(pairing.telegramChatTitle)}${pairing.hlTestnetAgentAddress ? ` · trading key <span class="mono">${esc(pairing.hlTestnetAgentAddress.slice(0, 10))}…</span>` : ''} · code <span class="mono">${esc(pairing.code)}</span></p>`
-      : `<div class="pair-state__title">${status('warn', 'Not paired')}</div>
-         <p>${
+      ? `<p class="pair-state__title">${status('ok', `Paired with ${esc(pairing.telegramHandle)}`)}${pairing.demo ? '<span class="tag tag--demo">Demo</span>' : ''}</p>
+         <dl class="kv">
+           <div><dt>Chat</dt><dd>${esc(pairing.telegramChatTitle) || '<span class="muted">none</span>'}</dd></div>
+           ${pairing.hlTestnetAgentAddress ? `<div><dt>Trading key</dt><dd class="mono">${esc(pairing.hlTestnetAgentAddress.slice(0, 10))}…</dd></div>` : ''}
+           <div><dt>Code</dt><dd class="mono">${esc(pairing.code)}</dd></div>
+         </dl>`
+      : `<p class="pair-state__title">${status('warn', 'Not paired')}</p>
+         <p class="pair-state__text">${
            pairingMode === 'DEMO_BYPASS'
              ? 'Demo mode, no Telegram bot. Enter the code printed in the server log.'
              : 'Nothing can be sent until this device is paired with your Telegram account.'
@@ -1112,7 +1193,6 @@ function bindStaticEvents(): void {
     if ((e as KeyboardEvent).key === 'Enter') runTyped((e.target as HTMLInputElement).value);
   });
 
-  bindTabs();
 
   $('btn-pair')?.addEventListener('click', async () => {
     const code = (($('pair-input') as HTMLInputElement | null)?.value ?? '').trim();
@@ -1182,31 +1262,6 @@ function bindStaticEvents(): void {
       e.preventDefault();
       void hud.focusSignal(target.dataset.signalKey);
     }
-  });
-}
-
-/** Accessible tabs for the activity area (arrow keys move between tabs). */
-function bindTabs(): void {
-  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.tabs [role="tab"]'));
-  const select = (tab: HTMLButtonElement, focus: boolean) => {
-    for (const t of tabs) {
-      const on = t === tab;
-      t.setAttribute('aria-selected', String(on));
-      t.tabIndex = on ? 0 : -1;
-      const panel = $(t.getAttribute('aria-controls') ?? '');
-      if (panel) panel.hidden = !on;
-    }
-    if (focus) tab.focus();
-  };
-  tabs.forEach((tab, i) => {
-    tab.addEventListener('click', () => select(tab, false));
-    tab.addEventListener('keydown', (e) => {
-      const k = e.key;
-      const next = k === 'ArrowRight' ? i + 1 : k === 'ArrowLeft' ? i - 1 : k === 'Home' ? 0 : k === 'End' ? tabs.length - 1 : null;
-      if (next === null) return;
-      e.preventDefault();
-      select(tabs[(next + tabs.length) % tabs.length], true);
-    });
   });
 }
 
