@@ -236,7 +236,16 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(bridge.text('hdr')).toContain('[DEMO] @MacroDesk');
     expect(bridge.text('main')).toContain('HL ETH');
     expect(bridge.text('main')).toContain('TRACK');
-    expect(bridge.menuLabels).toEqual(['Smart Drafts', 'Voice Command', 'Next Signal', 'Safety Gate', 'Digest']);
+    expect(bridge.menuLabels).toEqual([
+      'Smart Drafts',
+      'Voice Command',
+      'Next Signal',
+      'Safety Gate',
+      'Digest',
+      'Wallet',
+      'Thread summary',
+      'Busy mode',
+    ]);
     assertFrameFits(bridge);
 
     bridge.tap();
@@ -656,9 +665,16 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(bridge.text('hdr')).toBe('GLINT | WAITING FOR SIGNALS');
     bridge.tap();
     bridge.swipe('down');
-    bridge.hold();
     await wait();
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    // Hold works with no signal on screen (questions, wallet, price alerts need none); 2x tap cancels.
+    bridge.hold();
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('VOICE_CAPTURE');
+    bridge.doubleTap();
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    expect(bridge.audioOpen).toBe(false);
     await hud.setDigest({ totalCount: 5, chats: [{ chatTitle: 'Alpha Desk', count: 5, hudLine: 'Alpha Desk: 5 msgs | ETH x3, SOL x1' }] });
     bridge.menu(5);
     await wait();
@@ -684,6 +700,26 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     const replaySet = new Set<string>([`${hydrated.signal.messageId}:${validDraft.id}:${validDraft.label}`]);
     const failReplay = evaluateSafetyGate({ hydrated, draft: validDraft, pairing: DEFAULT_PAIRING_SESSION, recentExecutionKeys: replaySet });
     expect(failReplay.rejectCode).toBe('DUPLICATE_REPLAY_GUARD');
+  });
+
+  it('an explicit reply verb always compiles to a Telegram reply, whatever words follow', () => {
+    const h = getInitialHydratedSignals()[0];
+    const compile = (t: string) => compileVoiceCommand(t, h.signal, h.hyperliquid, h.polymarket, h.gramWallet);
+    for (const [spoken, body] of [
+      ['reply No thanks, I will close if it breaks.', 'No thanks, I will close if it breaks.'],
+      ['reply no thanks', 'no thanks'],
+      ['tell him I would short this, not long it', 'I would short this, not long it'],
+      ['say yes send 100 usdt later', 'yes send 100 usdt later'],
+      ['message exit plan?', 'exit plan?'],
+    ] as const) {
+      const d = compile(spoken);
+      expect(d.actionType).toBe('TG_REPLY_ONLY');
+      expect(d.orderSpec).toBeUndefined();
+      expect(d.telegramReplyText).toBe(body);
+    }
+    // Without a reply verb the same words are still commands.
+    expect(compile('close half').actionType).toBe('HL_CLOSE_AND_TG_REPLY');
+    expect(compile('bet 100 yes').actionType).toBe('POLY_PAPER_AND_TG_REPLY');
   });
 
   it('passes @maticsh/testing scanUrls on the built dist/ bundle when present', () => {
