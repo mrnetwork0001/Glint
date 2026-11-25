@@ -1054,7 +1054,7 @@ code {
   inset: 0;
   font-family: var(--font-code);
   font-size: calc(16.5 * var(--px));
-  line-height: calc(36 * var(--px));
+  line-height: calc(35 * var(--px));
   letter-spacing: 0;
   white-space: pre;
   color: var(--g2-phosphor);
@@ -1136,6 +1136,11 @@ code {
   padding-inline: 1rem;
   font-size: 0.8125rem;
   line-height: 1.5rem;
+}
+
+/* In 2.4 to 2.7 a strip shows whole HUD lines of up to 43 characters: fit them instead of clipping. */
+.func .g2--strip .g2__screen {
+  font-size: min(0.8125rem, calc((100cqw - 2rem) / 26));
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1819,7 +1824,7 @@ td {
 }
 
 .rules h4::before {
-  content: "3.1." counter(rule);
+  content: var(--rules-n, "3.1.") counter(rule);
   font-family: var(--font-code);
   font-size: 0.75rem;
   font-weight: 500;

@@ -48,8 +48,8 @@ function undoFrame(remainingMs: number): FullFrame {
       { t: '', l: 4 },
       undoBar(remainingMs),
     ],
-    ftr: '[2x TAP] Undo        [TAP] Send now',
-    caption: 'Three seconds to change your mind. A double-tap cancels everything.',
+    ftr: '[2x TAP] Undo (nothing sent yet)',
+    caption: 'Three seconds to change your mind. A double tap cancels everything.',
     duration: UNDO_MS + 600,
   };
 }
@@ -63,9 +63,10 @@ const FRAMES: Record<string, Frame> = {
       'HL ETH $3,452.40 +4.8%  |  POS +$312 2x LONG',
       'POLY "ETH > $4k Dec 2026" 68c  +9c 1h',
       { t: '@MacroDesk 7/10 green 30d', l: 3 },
+      '2ND: SUPPORTS | caller 70% | odds 68c | 24h +4.8%',
     ],
-    ftr: '[TAP] Drafts     [HOLD] Voice     [SWIPE] Next',
-    caption: "The message, the live price, your position, the odds and the sender's record, in one frame.",
+    ftr: '[TAP] Drafts  [2x] Wallet  [HOLD] Voice  [SWIPE] Next',
+    caption: "The message, the live price, your position, the odds, the sender's record and a second opinion, in one frame.",
     duration: 4600,
   },
   drafts: {
@@ -75,10 +76,11 @@ const FRAMES: Record<string, Frame> = {
       '> 1. HL TESTNET: LONG $250 ETH @ $3,452.40 + Reply',
       { t: '  2. HL TESTNET: Close 50% ETH (+$156) + Reply', l: 2 },
       { t: '  3. TG REPLY: "Watching ETH @ $3,452 key level"', l: 2 },
+      { t: 'SIZE $250 = 1x | proven caller 70% (7/10)', l: 3 },
       { t: 'REPLY: "In ETH long @ $3,452"', l: 3 },
     ],
     ftr: '[SWIPE] Cycle     [TAP] Check     [2x TAP] Back',
-    caption: 'Three ready-made actions. Swipe the ring to pick one, or hold and say it.',
+    caption: "Three ready-made actions, the entry sized by the sender's record. Swipe to pick one, or hold and say it.",
     duration: 3800,
   },
   gate: {
@@ -86,12 +88,13 @@ const FRAMES: Record<string, Frame> = {
     hdr: 'CONFIRM | TESTNET SAFETY GATE',
     main: [
       '1. HL TESTNET: BUY $250 ETH @ ~$3,452.40 (2.0x)',
-      { t: '   SL $3,383.40   TP $3,590.50   attached', l: 3 },
+      { t: '   SL $3,400.61   TP $3,555.97   attached', l: 3 },
+      { t: '   2ND: SUPPORTS | caller 70% | odds 68c | 24h +4.8%', l: 3 },
       '2. TG: reply @MacroDesk "In ETH long @ $3,452"',
       { t: '3. 9/9 CHECKS PASS | $250<=$500 | 2.0x<=3.0x', l: 3 },
     ],
     ftr: '[TAP] Execute both         [2x TAP] Cancel',
-    caption: 'Exactly what will be sent, with stop-loss, take-profit and the result of every check.',
+    caption: 'Exactly what will be sent, with stop-loss, take-profit, the second opinion and the result of every check.',
     duration: 4200,
   },
   undo: undoFrame(UNDO_MS),
@@ -101,7 +104,7 @@ const FRAMES: Record<string, Frame> = {
     hdr: '● FILLED | 0xhl7e57a1c3',
     main: [
       '1. HL TESTNET: LONG $250 ETH filled @ $3,452.10',
-      { t: '   SL $3,383.40 / TP $3,590.50 resting', l: 3 },
+      { t: '   SL $3,400.61 / TP $3,555.97 resting', l: 3 },
       '2. TG SENT -> Daos Hub Macro Desk',
       { t: '   "In ETH long @ $3,452 [tx:0xhl7e57a1c3]"', l: 3 },
     ],
@@ -120,7 +123,60 @@ const FRAMES: Record<string, Frame> = {
   },
   'strip-voice': {
     kind: 'strip',
-    lines: [{ t: 'G2 MIC LIVE | 3 WORDS', l: 2 }, '"Long ETH 250"'],
+    lines: [{ t: 'G2 MIC LIVE | COMMAND OR QUESTION', l: 2 }, '"Long ETH 250"'],
+  },
+  // Second opinion: 3 of 8 green is under the 45% line, and funding at or above 0.5 bp/h is paid by longs.
+  'strip-opinion': {
+    kind: 'strip',
+    lines: [{ t: 'TRACK @FastCalls 3/8 green 30d | CALL LONG', l: 2 }, '2ND: AGAINST | caller 38% | funding vs you'],
+  },
+  // Size by record: $250 default at 1x, and at 0.25x rounded down to a multiple of $5.
+  'strip-size': {
+    kind: 'strip',
+    lines: [{ t: 'SIZE $250 = 1x | proven caller 70% (7/10)', l: 2 }, 'SIZE $60 = 0.25x | weak caller 38% (3/8)'],
+  },
+  // Wallet glance: 8.2% from liquidation is 3 of 10 cells and inside the 10% danger zone ("!!").
+  'strip-wallet': {
+    kind: 'strip',
+    lines: [
+      { t: 'WALLET | HL testnet $1,234.56 | uPnL +$34', l: 2 },
+      '!! ETH LONG 0.5 +$26 LIQ [###-------] 8.2%',
+      { t: 'SOL SHORT 4 +$8 LIQ [##########] 28.4%', l: 3 },
+    ],
+  },
+  'strip-alert': {
+    kind: 'strip',
+    lines: [
+      { t: 'PRICE ALERT | ETH', l: 2 },
+      'ETH crossed above $3,500 | now $3,502',
+      { t: 'You asked: "Tell me when ETH hits 3500"', l: 3 },
+    ],
+  },
+  'strip-busy': {
+    kind: 'strip',
+    lines: [
+      { t: 'WHILE YOU WERE BUSY', l: 2 },
+      '2 signals | 1 price alert',
+      { t: 'SOL SHORT @SolanaFlow: SOL losing support', l: 3 },
+    ],
+  },
+  // Ask Glint, in the form the rule-based fallback prints it (server/assistant/ask_glint.ts).
+  'strip-ask': {
+    kind: 'strip',
+    lines: [
+      { t: 'VOICE Q: "How is my ETH?"', l: 2 },
+      'ETH $3,452 | 24h +4.80%',
+      { t: 'ETH LONG 0.18 | uPnL +$312 | liq 48.0% away', l: 3 },
+    ],
+  },
+  // Thread summary: the two first rule-based replies for a LONG call (server/assistant/thread_assist.ts).
+  'strip-thread': {
+    kind: 'strip',
+    lines: [
+      { t: 'THREAD | Alpha Desk | 14 msgs | RULES', l: 2 },
+      '> Thanks, watching ETH for the long.',
+      { t: '  What is your stop on this one?', l: 3 },
+    ],
   },
   'strip-digest': {
     kind: 'strip',

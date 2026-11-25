@@ -6,7 +6,7 @@
     <title>Glint operating manual: act on a Telegram trade call from your G2 glasses</title>
     <meta
       name="description"
-      content="Glint puts a Telegram trade call on your Even Realities G2 glasses with the live Hyperliquid testnet price, your position, the Polymarket odds and the sender's track record. Choose with the R1 ring or three spoken words; nine server-side checks and a three-second undo run before one tap places a testnet order."
+      content="Glint puts a Telegram trade call on your Even Realities G2 glasses with the live Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record and a second opinion. Act with one tap or one spoken sentence; nine server-side checks and a three-second undo run before a testnet order is placed. Double tap for your wallet, or ask about your own positions."
     />
     <meta name="theme-color" content="#f2efe8" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%23f2efe8'/%3E%3Crect x='2.5' y='6' width='15' height='8' fill='none' stroke='%231b1a17' stroke-width='1.4'/%3E%3Crect x='11' y='8.4' width='4' height='3.2' fill='%23d2440f'/%3E%3C/svg%3E" />
@@ -107,9 +107,10 @@
             </h1>
             <p class="cover__lede">
               A call lands in your group. Glint puts it in your line of sight with the live Hyperliquid
-              testnet price, your position, the Polymarket odds and the sender's track record. Pick a draft
-              with the ring or say three words. Nine checks run on the server, you get three seconds to
-              undo, and one tap places the order and replies in the thread.
+              testnet price, your position, the Polymarket odds, the sender's track record and a one-line
+              second opinion. Pick a draft with the ring or say one sentence. Nine checks run on the
+              server, you get three seconds to undo, and one tap places the order and replies in the
+              thread. Double tap for your wallet. Hold to ask what you missed.
             </p>
             <div class="cover__ctas">
               <a class="btn btn--primary" href="/">Launch app<svg class="btn__arw" viewBox="0 0 14 10" aria-hidden="true"><path d="M0 5 H12 M8 1 L12.5 5 L8 9" /></svg></a>
@@ -224,7 +225,7 @@
               <span class="figcap__n">Fig. 1</span>
               <span class="figcap__body">
                 <span class="figcap__key"><b>1</b> Display, 576&nbsp;&times;&nbsp;288 px <b>2</b> Temple touch <b>3</b> Microphone</span>
-                <span class="figcap__live" data-caption aria-live="polite">The message, the live price, your position, the odds and the sender's record, in one frame.</span>
+                <span class="figcap__live" data-caption aria-live="polite">The message, the live price, your position, the odds, the sender's record and a second opinion, in one frame.</span>
               </span>
             </figcaption>
           </figure>
@@ -235,12 +236,12 @@
         <div class="contents__inner">
           <p class="label" id="contents-title">Contents</p>
           <ol class="contents__list">
-            <li><a href="#overview"><span class="contents__n">1.0</span><span class="contents__t">Overview</span><span class="contents__d">The loop, time to act, components</span></a></li>
-            <li><a href="#operation"><span class="contents__n">2.0</span><span class="contents__t">Operation</span><span class="contents__d">Controls, display, operating sequence</span></a></li>
+            <li><a href="#overview"><span class="contents__n">1.0</span><span class="contents__t">Overview</span><span class="contents__d">Uses, the loop, time to act, components</span></a></li>
+            <li><a href="#operation"><span class="contents__n">2.0</span><span class="contents__t">Operation</span><span class="contents__d">Controls, display, sequence, wallet, assistant</span></a></li>
             <li><a href="#safety"><span class="contents__n">3.0</span><span class="contents__t">Safety</span><span class="contents__d">Warnings and the nine checks</span></a></li>
-            <li><a href="#specs"><span class="contents__n">4.0</span><span class="contents__t">Specifications</span><span class="contents__d">Display, input, venues, limits</span></a></li>
-            <li><a href="#setup"><span class="contents__n">5.0</span><span class="contents__t">Setup</span><span class="contents__d">Bot token, API wallet, Groq key</span></a></li>
-            <li><a href="#faq"><span class="contents__n">6.0</span><span class="contents__t">Questions</span><span class="contents__d">Real money, glasses, voice</span></a></li>
+            <li><a href="#specs"><span class="contents__n">4.0</span><span class="contents__t">Specifications</span><span class="contents__d">Display, input, venues, assistant, limits</span></a></li>
+            <li><a href="#setup"><span class="contents__n">5.0</span><span class="contents__t">Setup</span><span class="contents__d">Bot token, API wallet, voice and assistant keys</span></a></li>
+            <li><a href="#faq"><span class="contents__n">6.0</span><span class="contents__t">Questions</span><span class="contents__d">Real money, glasses, voice, assistant</span></a></li>
           </ol>
         </div>
       </nav>
@@ -261,9 +262,21 @@
             </p>
           </header>
 
+          <div class="sub grid" id="uses">
+            <div class="sub__head">
+              <h3 class="sub__title"><span class="sub__n">1.1</span>What it is for</h3>
+              <p class="margin-note">Ring and temple input is slow. Every action here is one tap or one sentence.</p>
+            </div>
+            <ol class="sub__body rules" style="--rules-n: '1.1.'">
+              <li><h4>Reply without the phone</h4><p>Say &ldquo;reply I'm in&rdquo;, or ask for a summary of the thread and pick one of three suggested replies. It goes out as a threaded Telegram reply, after the checks and the undo.</p></li>
+              <li><h4>Check the wallet at a glance</h4><p>Double tap on the feed. Account value, each position with its profit or loss and a meter of the distance to liquidation, and your TON balance.</p></li>
+              <li><h4>Catch up on what you missed</h4><p>Ask &ldquo;what did I miss?&rdquo;, or turn busy mode on and read one frame afterwards. Chatter is counted in a digest instead of shown.</p></li>
+            </ol>
+          </div>
+
           <div class="sub sub--wide grid" id="loop">
             <div class="sub__head">
-              <h3 class="sub__title"><span class="sub__n">1.1</span>The loop</h3>
+              <h3 class="sub__title"><span class="sub__n">1.2</span>The loop</h3>
               <p class="margin-note">Solid lines carry a message or an action. Dashed lines are live data reads.</p>
             </div>
             <figure class="sub__body fig" aria-labelledby="fig2-cap">
@@ -410,9 +423,9 @@
               </figcaption>
               <ol class="key key--cols">
                 <li><b>1</b>A message lands in a group you follow. Chatter goes to the digest; calls you can act on go on.</li>
-                <li><b>2</b>The server reads the live testnet price, your position, the closest Polymarket question and the sender's record.</li>
-                <li><b>3</b>The card and three drafts appear on the glasses.</li>
-                <li><b>4</b>You choose with the ring, the temple or three spoken words, then wait out the 3-second undo.</li>
+                <li><b>2</b>The server reads the live testnet price, your position, the closest Polymarket question and the sender's record, and checks the call against them.</li>
+                <li><b>3</b>The card and three drafts appear on the glasses. The entry draft is sized by the sender's record.</li>
+                <li><b>4</b>You choose with the ring, the temple or one spoken sentence, then wait out the 3-second undo.</li>
                 <li><b>5</b>The server rebuilds the draft itself and runs the nine checks. One failure stops everything.</li>
                 <li><b>6</b>A Hyperliquid testnet order with stop-loss and take-profit, a Polymarket paper trade, or a TON link for your wallet.</li>
                 <li><b>7</b>A threaded reply goes back to the group, with the order id as proof.</li>
@@ -422,7 +435,7 @@
 
           <div class="sub grid" id="time">
             <div class="sub__head">
-              <h3 class="sub__title"><span class="sub__n">1.2</span>Time to act</h3>
+              <h3 class="sub__title"><span class="sub__n">1.3</span>Time to act</h3>
               <p class="margin-note">Rough estimates for one message, same scale. Not a benchmark.</p>
             </div>
             <figure class="sub__body fig" aria-labelledby="fig3-cap">
@@ -458,7 +471,7 @@
                   <div class="gantt__track"><span class="bar" style="--from: 0; --w: 2"><i>2 s</i></span></div>
                 </div>
                 <div class="gantt__row gantt__row--glint">
-                  <p class="gantt__lab">Choose<span>swipe, or say three words</span></p>
+                  <p class="gantt__lab">Choose<span>swipe, or say one sentence</span></p>
                   <div class="gantt__track"><span class="bar" style="--from: 2; --w: 2"><i>2 s</i></span></div>
                 </div>
                 <div class="gantt__row gantt__row--glint">
@@ -479,7 +492,7 @@
 
           <div class="sub grid" id="components">
             <div class="sub__head">
-              <h3 class="sub__title"><span class="sub__n">1.3</span>Components</h3>
+              <h3 class="sub__title"><span class="sub__n">1.4</span>Components</h3>
               <p class="margin-note">Keys and the bot token live only on the server. The glasses and the phone never hold one.</p>
             </div>
             <div class="sub__body components">
@@ -537,8 +550,8 @@
                   <tr><td class="parts__i">A</td><th scope="row">Even Realities G2</th><td>Shows each card on the 576&nbsp;&times;&nbsp;288 display. Temple touch and the microphone take input.</td></tr>
                   <tr><td class="parts__i">B</td><th scope="row">R1 ring</th><td>Silent input: tap, double tap, swipe, hold. Optional.</td></tr>
                   <tr><td class="parts__i">C</td><th scope="row">Telegram bot</th><td>Reads the groups you choose and posts threaded replies.</td></tr>
-                  <tr><td class="parts__i">D</td><th scope="row">Glint server</th><td>Hydrates, drafts, runs the safety gate, signs testnet orders. Holds every key.</td></tr>
-                  <tr><td class="parts__i">E</td><th scope="row">Telegram Mini App</th><td>Pairing code, your limits, followed chats, execution history.</td></tr>
+                  <tr><td class="parts__i">D</td><th scope="row">Glint server</th><td>Hydrates, drafts, runs the safety gate, signs testnet orders, watches price alerts, answers questions. Holds every key.</td></tr>
+                  <tr><td class="parts__i">E</td><th scope="row">Telegram Mini App</th><td>Pairing code, your limits, followed chats, the sizing switch, execution history.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -556,7 +569,8 @@
             <h2 class="sec__title" id="operation-title">Operation</h2>
             <p class="sec__lede">
               Four gestures run the whole flow. They work the same on the R1 ring and the temple touch
-              area. In a meeting you never say a word; walking, you hold and speak three.
+              area. Ring input is slow, so every action is one tap or one sentence: in a meeting you
+              never say a word; walking, you hold and speak.
             </p>
           </header>
 
@@ -592,7 +606,7 @@
                       <use href="#g-tap" x="60" y="12" width="40" height="40" />
                     </svg>
                     <p class="gestures__name"><span class="gestures__n">a</span>Tap</p>
-                    <p class="gestures__does">Open drafts, confirm, send now</p>
+                    <p class="gestures__does">Open drafts, check, confirm</p>
                   </li>
                   <li>
                     <svg class="drawing gestures__fig" viewBox="0 0 160 64" aria-hidden="true">
@@ -602,7 +616,7 @@
                       <text x="112" y="16" class="t-dim">2&times;</text>
                     </svg>
                     <p class="gestures__name"><span class="gestures__n">b</span>Double tap</p>
-                    <p class="gestures__does">Back, cancel, undo</p>
+                    <p class="gestures__does">Wallet from the feed. Elsewhere: back, cancel, undo</p>
                   </li>
                   <li>
                     <svg class="drawing gestures__fig" viewBox="0 0 160 64" aria-hidden="true">
@@ -613,7 +627,7 @@
                       <path d="M102 27 L108.5 32 L102 37" class="g-ring" />
                     </svg>
                     <p class="gestures__name"><span class="gestures__n">c</span>Swipe</p>
-                    <p class="gestures__does">Next message, next draft</p>
+                    <p class="gestures__does">Next message, next draft, next reply</p>
                   </li>
                   <li>
                     <svg class="drawing gestures__fig" viewBox="0 0 160 64" aria-hidden="true">
@@ -623,7 +637,7 @@
                       <text x="108" y="16" class="t-dim">hold</text>
                     </svg>
                     <p class="gestures__name"><span class="gestures__n">d</span>Hold</p>
-                    <p class="gestures__does">Talk: up to 10 s, three words</p>
+                    <p class="gestures__does">Talk: up to 10 s, a command or a question</p>
                   </li>
                 </ol>
                 <figcaption class="figcap" id="fig5-cap">
@@ -646,10 +660,32 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap</th><td>Show drafts</td><td>Check this draft</td><td>Execute</td><td>Send now</td><td>Back to feed</td></tr>
-                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-dtap" /></svg>Double tap</th><td class="nil">&mdash;</td><td>Back</td><td>Cancel</td><td>Undo</td><td class="nil">&mdash;</td></tr>
-                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-swipe" /></svg>Swipe</th><td>Next message</td><td>Next draft</td><td class="nil">&mdash;</td><td class="nil">&mdash;</td><td class="nil">&mdash;</td></tr>
-                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-hold" /></svg>Hold</th><td>Voice</td><td class="nil">&mdash;</td><td class="nil">&mdash;</td><td class="nil">&mdash;</td><td class="nil">&mdash;</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap</th><td>Show drafts</td><td>Check this draft</td><td>Execute, after 3 s</td><td class="nil">&mdash;</td><td>Back to feed</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-dtap" /></svg>Double tap</th><td>Wallet</td><td>Back</td><td>Cancel</td><td>Undo</td><td>Back to feed</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-swipe" /></svg>Swipe</th><td>Next message</td><td>Next draft</td><td class="nil">&mdash;</td><td class="nil">&mdash;</td><td>Back to feed</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-hold" /></svg>Hold</th><td>Voice</td><td>Voice</td><td>Voice</td><td class="nil">&mdash;</td><td>Voice</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="table-wrap">
+                <table class="matrix">
+                  <caption>Table 2.2 &nbsp;The same gestures on the other frames</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Gesture</th>
+                      <th scope="col">Wallet</th>
+                      <th scope="col">Answer</th>
+                      <th scope="col">Thread</th>
+                      <th scope="col">Price alert</th>
+                      <th scope="col">Busy</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap</th><td>Back to feed</td><td>Back to feed</td><td>Check this reply</td><td>Dismiss</td><td class="nil">&mdash;</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-dtap" /></svg>Double tap</th><td>Back to feed</td><td>Back to feed</td><td>Back to feed</td><td>Dismiss</td><td>End busy mode</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-swipe" /></svg>Swipe</th><td>Next page</td><td class="nil">&mdash;</td><td>Next reply</td><td class="nil">&mdash;</td><td class="nil">&mdash;</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-hold" /></svg>Hold</th><td>Voice</td><td>Ask again</td><td>Voice</td><td class="nil">&mdash;</td><td>Voice</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -669,16 +705,18 @@
                   <g class="callout" transform="translate(415 20)"><circle r="11" /><text y="4.3">a</text></g>
                   <path d="M504 72 V31" class="leader leader--hot" /><circle cx="504" cy="72" r="2.2" class="leader-dot leader-dot--hot" />
                   <g class="callout" transform="translate(504 20)"><circle r="11" /><text y="4.3">b</text></g>
-                  <path d="M552 118 H612" class="leader leader--hot" /><circle cx="552" cy="118" r="2.2" class="leader-dot leader-dot--hot" />
-                  <g class="callout" transform="translate(624 118)"><circle r="11" /><text y="4.3">c</text></g>
-                  <path d="M552 154 H612" class="leader leader--hot" /><circle cx="552" cy="154" r="2.2" class="leader-dot leader-dot--hot" />
-                  <g class="callout" transform="translate(624 154)"><circle r="11" /><text y="4.3">d</text></g>
-                  <path d="M552 190 H612" class="leader leader--hot" /><circle cx="552" cy="190" r="2.2" class="leader-dot leader-dot--hot" />
-                  <g class="callout" transform="translate(624 190)"><circle r="11" /><text y="4.3">e</text></g>
-                  <path d="M552 226 H612" class="leader leader--hot" /><circle cx="552" cy="226" r="2.2" class="leader-dot leader-dot--hot" />
-                  <g class="callout" transform="translate(624 226)"><circle r="11" /><text y="4.3">f</text></g>
+                  <path d="M552 117.5 H612" class="leader leader--hot" /><circle cx="552" cy="117.5" r="2.2" class="leader-dot leader-dot--hot" />
+                  <g class="callout" transform="translate(624 117.5)"><circle r="11" /><text y="4.3">c</text></g>
+                  <path d="M552 152.5 H612" class="leader leader--hot" /><circle cx="552" cy="152.5" r="2.2" class="leader-dot leader-dot--hot" />
+                  <g class="callout" transform="translate(624 152.5)"><circle r="11" /><text y="4.3">d</text></g>
+                  <path d="M552 187.5 H612" class="leader leader--hot" /><circle cx="552" cy="187.5" r="2.2" class="leader-dot leader-dot--hot" />
+                  <g class="callout" transform="translate(624 187.5)"><circle r="11" /><text y="4.3">e</text></g>
+                  <path d="M552 222.5 H612" class="leader leader--hot" /><circle cx="552" cy="222.5" r="2.2" class="leader-dot leader-dot--hot" />
+                  <g class="callout" transform="translate(624 222.5)"><circle r="11" /><text y="4.3">f</text></g>
+                  <path d="M552 257.5 H612" class="leader leader--hot" /><circle cx="552" cy="257.5" r="2.2" class="leader-dot leader-dot--hot" />
+                  <g class="callout" transform="translate(624 257.5)"><circle r="11" /><text y="4.3">g</text></g>
                   <path d="M552 305 H612" class="leader leader--hot" /><circle cx="552" cy="305" r="2.2" class="leader-dot leader-dot--hot" />
-                  <g class="callout" transform="translate(624 305)"><circle r="11" /><text y="4.3">g</text></g>
+                  <g class="callout" transform="translate(624 305)"><circle r="11" /><text y="4.3">h</text></g>
                 </svg>
               </div>
               <ol class="key key--alpha">
@@ -688,7 +726,8 @@
                 <li><b>d</b>Live Hyperliquid testnet price, 24 h change, your position.</li>
                 <li><b>e</b>The closest Polymarket question and its odds.</li>
                 <li><b>f</b>The sender's record: calls that finished green over 30 days.</li>
-                <li><b>g</b>Gestures this frame accepts.</li>
+                <li><b>g</b>Second opinion: the call checked against record, funding, odds, 24 h move and your position.</li>
+                <li><b>h</b>Gestures this frame accepts.</li>
               </ol>
               <figcaption class="figcap" id="fig6-cap">
                 <span class="figcap__n">Fig. 6</span>
@@ -711,7 +750,7 @@
                   <p>
                     Glint watches the Telegram groups you pick. When a message mentions a market, it fetches
                     the live price, your open position, the closest Polymarket question and the sender's
-                    record, and fits all of it on one frame.
+                    record, checks the call against them, and fits all of it on one frame.
                   </p>
                 </div>
                 <figure class="step__fig">
@@ -726,8 +765,9 @@
                   <p class="step__input"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap, then <svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-swipe" /></svg>swipe. Or <svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-hold" /></svg>hold and speak.</p>
                   <p>
                     Three ready-made actions: open a position, take profit on the one you hold, or just
-                    reply. Swipe to move between them. Or hold and say it: &ldquo;Long ETH 250&rdquo;,
-                    &ldquo;Close half&rdquo;, &ldquo;Bet 100 yes&rdquo;.
+                    reply. The entry is sized by the sender's record: full size only for a proven caller.
+                    Swipe to move between them. Or hold and say it: &ldquo;Long ETH 250&rdquo;,
+                    &ldquo;Close half&rdquo;, &ldquo;Bet 100 yes&rdquo;. An amount you say wins over the sizing.
                   </p>
                 </div>
                 <figure class="step__fig">
@@ -742,8 +782,8 @@
                   <p class="step__input"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap to check the draft.</p>
                   <p>
                     Glint shows exactly what will be sent, the stop-loss and take-profit it will attach,
-                    and the verdict of all nine checks. The server has rebuilt the draft itself and
-                    fetched its own price.
+                    the second opinion for the direction you are about to trade, and the verdict of all
+                    nine checks. The server has rebuilt the draft itself and fetched its own price.
                   </p>
                 </div>
                 <figure class="step__fig">
@@ -755,7 +795,7 @@
                 <div class="step__n">4</div>
                 <div class="step__text">
                   <h4 class="step__title">Undo window</h4>
-                  <p class="step__input"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap to execute. <svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-dtap" /></svg>Double tap within 3 s to cancel.</p>
+                  <p class="step__input"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap to start the countdown. <svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-dtap" /></svg>Double tap within 3 s to cancel.</p>
                   <p>
                     For three seconds nothing is sent. A double tap cancels the order and the reply. After
                     that, the only way back is to close the position.
@@ -784,10 +824,10 @@
             </ol>
           </div>
 
-          <div class="sub grid" id="functions">
+          <div class="sub grid" id="before">
             <div class="sub__head">
-              <h3 class="sub__title"><span class="sub__n">2.4</span>Other functions</h3>
-              <p class="margin-note">Strips show one crop of the display at a readable size.</p>
+              <h3 class="sub__title"><span class="sub__n">2.4</span>Before you act</h3>
+              <p class="margin-note">Strips show one crop of the display at a readable size. All three functions here are fixed rules; no language model is involved.</p>
             </div>
             <dl class="sub__body funcs">
               <div class="func">
@@ -798,49 +838,125 @@
                 </dd>
               </div>
               <div class="func">
-                <dt><span class="func__n">2.4.2</span>Position guardian</dt>
+                <dt><span class="func__n">2.4.2</span>Second opinion</dt>
+                <dd>
+                  <p>One line checks the call against five things: the caller's graded record, hourly funding, Polymarket odds, the 24-hour move and the position you already hold. It reads <code>SUPPORTS</code>, <code>MIXED</code>, <code>AGAINST</code> or <code>no data yet</code>, with what speaks against the trade listed first. It counts evidence; it does not predict.</p>
+                  <div class="g2 g2--strip" data-g2 data-frame="strip-opinion" role="img"></div>
+                </dd>
+              </div>
+              <div class="func">
+                <dt><span class="func__n">2.4.3</span>Size by the sender's record</dt>
+                <dd>
+                  <p>The one-tap entry is not the same size for every caller. Full size needs at least five graded calls and 60% green. A mixed record gets half, a weak or unproven one a quarter. It only ever scales down from your default, and an amount you say replaces it.</p>
+                  <div class="g2 g2--strip" data-g2 data-frame="strip-size" role="img"></div>
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="sub grid" id="wallet">
+            <div class="sub__head">
+              <h3 class="sub__title"><span class="sub__n">2.5</span>Wallet and alerts</h3>
+              <p class="margin-note">The wallet and the alerts only read. A close from a guardian alert goes through the nine checks.</p>
+            </div>
+            <dl class="sub__body funcs">
+              <div class="func">
+                <dt><span class="func__n">2.5.1</span>Wallet glance</dt>
+                <dd>
+                  <p>Double tap on the feed. Account value, then each testnet position with its profit or loss and a ten-cell meter of the distance to liquidation, most at risk first. Inside your warning distance the line is marked <code>!!</code> and blinks. Your own TON balance is read from the public chain; no key for that wallet is asked for.</p>
+                  <div class="g2 g2--strip" data-g2 data-frame="strip-wallet" role="img"></div>
+                </dd>
+              </div>
+              <div class="func">
+                <dt><span class="func__n">2.5.2</span>Position guardian</dt>
                 <dd>
                   <p>The server checks your testnet positions every 10 seconds. Near liquidation, or past your profit or loss line, the glasses interrupt. A tap closes the position, reduce-only, through the same checks.</p>
                   <div class="g2 g2--strip" data-g2 data-frame="strip-guardian" role="img"></div>
                 </dd>
               </div>
               <div class="func">
-                <dt><span class="func__n">2.4.3</span>Noise filter and digest</dt>
+                <dt><span class="func__n">2.5.3</span>Voice price alerts</dt>
+                <dd>
+                  <p>&ldquo;Tell me when ETH hits 3500.&rdquo; The server checks the testnet price every 10 seconds and interrupts the glasses when the level is crossed. Up to 20 alerts; each expires after seven days.</p>
+                  <div class="g2 g2--strip" data-g2 data-frame="strip-alert" role="img"></div>
+                </dd>
+              </div>
+              <div class="func">
+                <dt><span class="func__n">2.5.4</span>Busy mode</dt>
+                <dd>
+                  <p>&ldquo;Busy mode on&rdquo;, or &ldquo;quiet for 30 minutes&rdquo;. Only a liquidation or stop alert still interrupts. New calls, profit alerts and price alerts are held and counted. Double tap, or say &ldquo;I'm back&rdquo;, and one frame lists what you missed.</p>
+                  <div class="g2 g2--strip" data-g2 data-frame="strip-busy" role="img"></div>
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="sub grid" id="assistant">
+            <div class="sub__head">
+              <h3 class="sub__title"><span class="sub__n">2.6</span>Assistant</h3>
+              <p class="margin-note">The assistant reads. It has no tool that trades, and nothing it writes is sent unless you pick it and confirm.</p>
+            </div>
+            <dl class="sub__body funcs">
+              <div class="func">
+                <dt><span class="func__n">2.6.1</span>Ask Glint</dt>
+                <dd>
+                  <p>Hold and ask: &ldquo;How is my ETH?&rdquo;, &ldquo;What did I miss?&rdquo;, &ldquo;Is this caller any good?&rdquo; The answer is at most three lines, written from your own live data: wallet, signals, sender records, prices, odds, alerts. The header says who answered: <code>CLAUDE</code>, <code>GROQ</code>, or <code>RULES</code> when no model is set. The strip shows the rule-based form.</p>
+                  <div class="g2 g2--strip" data-g2 data-frame="strip-ask" role="img"></div>
+                </dd>
+              </div>
+              <div class="func">
+                <dt><span class="func__n">2.6.2</span>Thread summary and replies</dt>
+                <dd>
+                  <p>&ldquo;Summarize&rdquo;, or &ldquo;suggest a reply&rdquo;. One line says what the chat is discussing and three replies follow. Swipe to pick one and tap: it goes through the checks and the undo, and is sent as a reply, never as an order.</p>
+                  <div class="g2 g2--strip" data-g2 data-frame="strip-thread" role="img"></div>
+                </dd>
+              </div>
+              <div class="func">
+                <dt><span class="func__n">2.6.3</span>Voice</dt>
+                <dd>
+                  <p>Hold and speak for up to 10 seconds. The audio is transcribed on the server. Fixed rules then decide what the sentence is: a question, an alert, the wallet, busy mode, a thread summary, or a trade or reply, which goes through the same checks and confirm step as a ring choice.</p>
+                  <div class="g2 g2--strip" data-g2 data-frame="strip-voice" role="img"></div>
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="sub grid" id="functions">
+            <div class="sub__head">
+              <h3 class="sub__title"><span class="sub__n">2.7</span>Other functions</h3>
+            </div>
+            <dl class="sub__body funcs">
+              <div class="func">
+                <dt><span class="func__n">2.7.1</span>Noise filter and digest</dt>
                 <dd>
                   <p>Chatter stays off your face. Only messages you can act on, or that ask you to pay, reach the display. The rest becomes a short digest.</p>
                   <div class="g2 g2--strip" data-g2 data-frame="strip-digest" role="img"></div>
                 </dd>
               </div>
               <div class="func">
-                <dt><span class="func__n">2.4.4</span>Voice</dt>
-                <dd>
-                  <p>Hold and speak for up to 10 seconds. The audio is transcribed on the server and compiled into an action by fixed rules, then goes through the same checks and confirm step as a ring choice.</p>
-                  <div class="g2 g2--strip" data-g2 data-frame="strip-voice" role="img"></div>
-                </dd>
-              </div>
-              <div class="func">
-                <dt><span class="func__n">2.4.5</span>Polymarket, paper only</dt>
+                <dt><span class="func__n">2.7.2</span>Polymarket, paper only</dt>
                 <dd>
                   <p>Odds come live from the public order book. A bet is recorded as a paper trade, on the side that agrees with the call. Nothing is placed.</p>
                   <div class="g2 g2--strip" data-g2 data-frame="strip-poly" role="img"></div>
                 </dd>
               </div>
               <div class="func">
-                <dt><span class="func__n">2.4.6</span>TON payment links</dt>
+                <dt><span class="func__n">2.7.3</span>TON payment links</dt>
                 <dd>
                   <p>&ldquo;Can we settle the 180 USDT invoice?&rdquo; becomes a TON payment link with the amount and note filled in. It opens in your own wallet, and you sign there.</p>
                   <div class="g2 g2--strip" data-g2 data-frame="strip-ton" role="img"></div>
                 </dd>
               </div>
               <div class="func">
-                <dt><span class="func__n">2.4.7</span>Telegram Mini App</dt>
+                <dt><span class="func__n">2.7.4</span>Telegram Mini App</dt>
                 <dd>
-                  <p>Pairing with a six-digit code, your limits, the groups Glint watches and your execution history, inside Telegram. No new account, no password.</p>
+                  <p>Pairing with a six-digit code, your limits, the groups Glint watches, the sizing switch and your execution history, inside Telegram. No new account, no password.</p>
                   <dl class="settings" aria-label="Example Mini App settings">
                     <div><dt>Pairing code</dt><dd>482-910</dd></div>
                     <div><dt>Max per order</dt><dd>$250 <span>of $500</span></dd></div>
                     <div><dt>Max leverage</dt><dd>2&times; <span>of 3&times;</span></dd></div>
                     <div><dt>Warn near liquidation</dt><dd>10%</dd></div>
+                    <div><dt>Size by the caller's record</dt><dd>On</dd></div>
                   </dl>
                 </dd>
               </div>
@@ -891,7 +1007,10 @@
               <li><h4>Keys stay on the server</h4><p>The glasses and the phone never hold a private key or the bot token. They send only which draft you chose.</p></li>
               <li><h4>The server decides what is sent</h4><p>Any price or size from the client is ignored. The server rebuilds the draft, and refuses with <code>DRAFT_CHANGED</code> if it is not the one you confirmed.</p></li>
               <li><h4>Limits only go down</h4><p>The $500 and 3&times; ceilings are fixed in code. Settings and environment values can make them stricter, never looser.</p></li>
-              <li><h4>No AI decides</h4><p>The nine checks are fixed rules. Speech is transcribed by a model, but the action it becomes passes every check like a ring choice.</p></li>
+              <li><h4>No AI decides</h4><p>The nine checks are fixed rules. Speech is transcribed by a model, but the action it becomes is compiled by fixed rules and passes every check like a ring choice.</p></li>
+              <li><h4>The assistant only reads</h4><p>Ask Glint gets read-only tools: wallet, signals, records, prices, odds, alerts. The thread summary gets only the chat text. No tool places, changes or cancels anything, and Telegram text reaches the model as marked, untrusted data.</p></li>
+              <li><h4>A reply stays a reply</h4><p>&ldquo;Reply&rdquo; and &ldquo;tell him&rdquo; always become a Telegram message, whatever words follow. A suggested reply is sent only after you pick it, and it passes the checks and the undo.</p></li>
+              <li><h4>Nothing is guessed</h4><p>A value that is not live is shown as <code>n/a</code>. An answer written without a language model is marked <code>RULES</code>. A failed read is an error on the display, not an old number.</p></li>
             </ol>
           </div>
 
@@ -987,22 +1106,31 @@
                 <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.2</span>Input</th></tr>
                 <tr><th scope="row">Ring</th><td>R1: tap, double tap, swipe, hold</td></tr>
                 <tr><th scope="row">Glasses</th><td>Temple touch, same gestures</td></tr>
-                <tr><th scope="row">Voice</th><td>Glasses microphone, up to 10 s per command</td></tr>
+                <tr><th scope="row">Voice</th><td>Glasses microphone, up to 10 s per command or question</td></tr>
                 <tr><th scope="row">Speech to text</th><td>Groq Whisper <code>whisper-large-v3-turbo</code>; OpenAI <code>whisper-1</code> fallback</td></tr>
               </tbody>
               <tbody>
                 <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.3</span>Venues</th></tr>
                 <tr><th scope="row">Hyperliquid</th><td>Testnet only. IOC entry with SL/TP legs, reduce-only closes</td></tr>
                 <tr><th scope="row">Polymarket</th><td>Live odds; paper trades only</td></tr>
-                <tr><th scope="row">TON / Gram</th><td>TON and USDT payment links; you sign in your wallet</td></tr>
+                <tr><th scope="row">TON / Gram</th><td>TON and USDT payment links you sign in your wallet; read-only balance of your own address</td></tr>
                 <tr><th scope="row">Telegram</th><td>Bot API long poll, threaded replies, Mini App</td></tr>
+              </tbody>
+              <tbody>
+                <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.4</span>Assistant</th></tr>
+                <tr><th scope="row">Model</th><td>Claude through the Anthropic API when <code>ANTHROPIC_API_KEY</code> is set; Groq when only <code>GROQ_API_KEY</code> is; otherwise fixed rules, marked <code>RULES</code></td></tr>
+                <tr><th scope="row">Tools</th><td>9, all read-only. No trading tool</td></tr>
+                <tr><th scope="row">Answer</th><td class="num">3 lines &times; 48 characters</td></tr>
+                <tr><th scope="row">Budget</th><td class="num">4 tool rounds, 12 s, then rules</td></tr>
+                <tr><th scope="row">Rate</th><td class="num">1 at a time, 20 per minute</td></tr>
+                <tr><th scope="row">Thread summary</th><td>Last 40 messages; 3 replies of up to 60 characters</td></tr>
               </tbody>
             </table>
 
             <table class="spec">
               <caption class="visually-hidden">Glint order limits, defaults and timing</caption>
               <tbody>
-                <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.4</span>Order limits</th></tr>
+                <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.5</span>Order limits</th></tr>
                 <tr><th scope="row">Size per order</th><td class="num">$10 to $500</td></tr>
                 <tr><th scope="row">Leverage</th><td class="num">3&times; max, incl. open position</td></tr>
                 <tr><th scope="row">Price band</th><td class="num">&plusmn;1.5% of server mark</td></tr>
@@ -1011,16 +1139,22 @@
                 <tr><th scope="row">Reply length</th><td class="num">2 to 280 characters</td></tr>
               </tbody>
               <tbody>
-                <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.5</span>Defaults</th></tr>
-                <tr><th scope="row">Order size</th><td class="num">$250</td></tr>
+                <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.6</span>Defaults</th></tr>
+                <tr><th scope="row">Order size</th><td class="num">$250, scaled by sender record</td></tr>
+                <tr><th scope="row">Proven sender</th><td class="num">1&times; (5+ graded, 60%+ green)</td></tr>
+                <tr><th scope="row">Mixed sender</th><td class="num">0.5&times; (45%+ green)</td></tr>
+                <tr><th scope="row">Weak or unproven</th><td class="num">0.25&times;, $10 minimum</td></tr>
                 <tr><th scope="row">Leverage</th><td class="num">2&times;</td></tr>
                 <tr><th scope="row">Take-profit</th><td class="num">+3%</td></tr>
                 <tr><th scope="row">Stop-loss</th><td class="num">&minus;1.5%</td></tr>
               </tbody>
               <tbody>
-                <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.6</span>Timing</th></tr>
+                <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.7</span>Timing</th></tr>
                 <tr><th scope="row">Undo window</th><td class="num">3 s</td></tr>
                 <tr><th scope="row">Position guardian</th><td class="num">every 10 s</td></tr>
+                <tr><th scope="row">Price alerts</th><td class="num">every 10 s; 20 active; 7 days</td></tr>
+                <tr><th scope="row">Wallet refresh</th><td class="num">on open, then every 10 s</td></tr>
+                <tr><th scope="row">Liquidation meter</th><td class="num">10 cells, full at 25% away</td></tr>
                 <tr><th scope="row">Pairing code</th><td class="num">6 digits, 120 s, single use</td></tr>
                 <tr><th scope="row">Track record</th><td class="num">graded at 4 h, 30-day window</td></tr>
               </tbody>
@@ -1038,9 +1172,11 @@
             <p class="sec__n">5.0</p>
             <h2 class="sec__title" id="setup-title">Setup</h2>
             <p class="sec__lede">
-              The hosted app runs with no setup: open it and follow the steps. To run your own copy you need
-              Node.js 20.12 or newer and three keys. The full guide is in the
-              <a href="https://github.com/mrnetwork0001/Glint#5-setup" rel="noopener">README</a>.
+              Glint starts in demo mode with no keys: run it and follow the steps. To connect your own
+              accounts you need Node.js 20.12 or newer and three keys, plus an optional fourth for the
+              assistant. The full
+              guide is in the
+              <a href="https://github.com/mrnetwork0001/Glint#4-quick-start" rel="noopener">README</a>.
             </p>
           </header>
 
@@ -1057,8 +1193,8 @@ npm run verify</code></pre>
             <li class="setup__step">
               <h3 class="setup__title"><span class="setup__n">5.2</span>Run with no keys</h3>
               <pre class="code"><code>npm run dev:server   # backend, 127.0.0.1:8787
-npm run dev:web      # app, localhost:5173</code></pre>
-              <p class="setup__note">You get four cards marked <code>DEMO</code> with real market data. Pair with the demo code printed in the backend log.</p>
+npm run dev:web      # app, 127.0.0.1:5173</code></pre>
+              <p class="setup__note">You get four cards marked <code>DEMO</code> with real market data, a second opinion and a sized draft. Pair with the demo code printed in the backend log. Questions get rule-based answers until you add a model key.</p>
             </li>
             <li class="setup__step">
               <h3 class="setup__title"><span class="setup__n">5.3</span>Telegram bot token</h3>
@@ -1084,11 +1220,21 @@ HL_TESTNET_ACCOUNT_ADDRESS=0x...</code></pre>
               <h3 class="setup__title"><span class="setup__n">5.5</span>Groq key for voice</h3>
               <ol class="setup__list">
                 <li>Create a key at <code>console.groq.com</code>. An OpenAI key works as a fallback.</li>
+                <li>With no Anthropic key, the same Groq key also runs the assistant.</li>
               </ol>
               <pre class="code"><code>GROQ_API_KEY=</code></pre>
             </li>
             <li class="setup__step">
-              <h3 class="setup__title"><span class="setup__n">5.6</span>Pair the glasses</h3>
+              <h3 class="setup__title"><span class="setup__n">5.6</span>Assistant and wallet, optional</h3>
+              <ol class="setup__list">
+                <li>Set an Anthropic key and Claude answers. With no model key, answers come from fixed rules and are marked <code>RULES</code>.</li>
+                <li>Set your own TON address to see its balance in the wallet. It is read-only; no key for that wallet is asked for.</li>
+              </ol>
+              <pre class="code"><code>ANTHROPIC_API_KEY=
+GLINT_TON_WALLET_ADDRESS=</code></pre>
+            </li>
+            <li class="setup__step">
+              <h3 class="setup__title"><span class="setup__n">5.7</span>Pair the glasses</h3>
               <ol class="setup__list">
                 <li>Restart the backend. DM the bot <code>/pair</code> again for a six-digit code, valid 120 s.</li>
                 <li>Enter it in the app. Only the paired device can execute.</li>
@@ -1130,13 +1276,25 @@ HL_TESTNET_ACCOUNT_ADDRESS=0x...</code></pre>
             <details>
               <summary><span class="faq__q">Q</span>How does voice work?</summary>
               <div class="faq__a">
-                <p>Hold the temple or ring and speak. Audio from the glasses microphone is transcribed on the server and turned into an action like &ldquo;long ETH, $250&rdquo;. It always goes through the same checks and confirm step as a ring choice.</p>
+                <p>Hold the temple or ring and speak. Audio from the glasses microphone is transcribed on the server, and fixed rules decide what the sentence is. A trade like &ldquo;long ETH 250&rdquo; or a reply goes through the same checks and confirm step as a ring choice. A question goes to the read-only assistant. &ldquo;Tell me when ETH hits 3500&rdquo; sets a price alert.</p>
+              </div>
+            </details>
+            <details>
+              <summary><span class="faq__q">Q</span>Can the assistant place a trade?</summary>
+              <div class="faq__a">
+                <p>No. Ask Glint and the thread summary can only read: your wallet, recent signals, sender records, prices, odds and alerts. No tool places, changes or cancels an order. A trade starts only from a draft or a trade command, and those go through the nine checks and the undo.</p>
+              </div>
+            </details>
+            <details>
+              <summary><span class="faq__q">Q</span>Which model answers my questions?</summary>
+              <div class="faq__a">
+                <p>Claude, through the Anthropic API, when the server has an Anthropic key. Groq when it only has a Groq key. With no key, or when the model call fails, fixed rules answer from the same data and the display says <code>RULES</code>. It answers about your own trading data; it is not a general chat assistant.</p>
               </div>
             </details>
             <details>
               <summary><span class="faq__q">Q</span>What do I need to run my own?</summary>
               <div class="faq__a">
-                <p>A Telegram bot token, a Hyperliquid testnet API wallet and, for voice, a Groq key. See <a href="#setup">5.0 Setup</a>.</p>
+                <p>A Telegram bot token, a Hyperliquid testnet API wallet, a Groq key for voice and, if you want a model to answer questions, an Anthropic key. See <a href="#setup">5.0 Setup</a>.</p>
               </div>
             </details>
             <details>
