@@ -95,6 +95,7 @@ a:hover {
 
 button,
 input,
+select,
 textarea {
   font: inherit;
   color: inherit;
@@ -224,6 +225,17 @@ code {
   gap: 0.5rem;
 }
 
+.btn:disabled {
+  border-color: var(--rule-soft);
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.btn:disabled:hover {
+  background: transparent;
+  color: var(--ink-3);
+}
+
 .btn__arw {
   width: 0.875rem;
   height: 0.625rem;
@@ -280,6 +292,17 @@ code {
   border-color: var(--signal-strong);
   background: var(--signal-strong);
   color: #fff;
+}
+
+/* A price alert that fired: a callout, not a fault. */
+.tag--signal {
+  border-color: var(--signal);
+  color: var(--signal-strong);
+}
+
+.tag--off {
+  border-color: var(--rule-soft);
+  color: var(--ink-3);
 }
 
 .status {
@@ -1052,10 +1075,33 @@ code {
   content: "\00a0";
 }
 
-/* e  Digest: a glasses menu item, not a gesture; spans the last row. */
+/* 2.2  Items of the glasses menu, not gestures: printed dashed, numbered as in the menu. */
 .pad__btn--menu {
-  grid-column: span 2;
   border-style: dashed;
+}
+
+/* No glyph: name and note in one column, at every width. */
+.pad__btn.pad__btn--text {
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 0.7rem;
+}
+
+/* A gesture or menu item that changes nothing in the frame on the display. */
+.pad__btn.is-idle:not(.pad__btn--primary) {
+  border-color: var(--rule-soft);
+  color: var(--ink-3);
+}
+
+.pad__btn--menu.is-idle:not(.pad__btn--primary) {
+  border-color: var(--ink-3);
+}
+
+.pad__btn.is-idle:not(.pad__btn--primary) .pad__n {
+  color: var(--ink-3);
+}
+
+.pad__btn.is-idle .g-dot {
+  fill: var(--ink-3);
 }
 
 /* a  Tap: the primary action, full width and printed solid. */
@@ -1139,13 +1185,90 @@ code {
   margin-top: 0.5rem;
 }
 
-/* 2.2 Command: a form box from a manual ----------------------------------- */
+/* 2.2 to 2.4: the rest of the controls, one ruled strip under the display --- */
 
-.command {
-  margin-top: 1.75rem;
+.panel {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--col-gap);
+  row-gap: 1.75rem;
+  align-items: start;
+  margin-top: 2rem;
   padding-top: 0.9rem;
   border-top: 1px solid var(--rule);
 }
+
+.panel__col {
+  grid-column: span 4;
+  min-width: 0;
+}
+
+/* A row of small buttons with their message. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.actions .form-msg {
+  flex: 1 1 14rem;
+  margin-left: 0.25rem;
+}
+
+/* A numbered part inside a section (5.1, 7.1, 8.1). */
+.subsec {
+  margin-top: 1.5rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--rule);
+}
+
+/* Lines exactly as the glasses print them. */
+.hudlines {
+  font-family: var(--font-code);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.hudlines li {
+  overflow-wrap: anywhere;
+}
+
+/* 2.4 Busy mode */
+.busy__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.7rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.busy__since {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.busy__held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.7rem;
+  margin-top: 0.6rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--rule-soft);
+  font-size: 0.875rem;
+}
+
+.busy__held + .hudlines {
+  margin-top: 0.35rem;
+}
+
+/* Form boxes ---------------------------------------------------------------- */
 
 .field {
   display: flex;
@@ -1199,6 +1322,17 @@ code {
 
 .input::placeholder {
   color: #77726a;
+}
+
+select.input {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 2rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 L6 6.5 L11 1.5' fill='none' stroke='%231b1a17' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 0.65rem;
+  cursor: pointer;
 }
 
 textarea.input {
@@ -1261,6 +1395,10 @@ textarea.input {
   margin-right: 0.25rem;
 }
 
+.suggestions--lead {
+  margin-top: 0;
+}
+
 .suggestion {
   padding: 0.3rem 0.5rem;
   border: 1px solid var(--rule-soft);
@@ -1287,6 +1425,14 @@ textarea.input {
 
 .form-msg:empty {
   display: none;
+}
+
+.form-msg.err {
+  color: var(--neg);
+}
+
+.form-msg.ok {
+  color: var(--pos);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1464,6 +1610,15 @@ td.num {
 
 .spec code {
   color: var(--ink);
+}
+
+/* The same spec rows in a half-width column. */
+.spec--compact th {
+  width: 8.5rem;
+}
+
+q {
+  quotes: "\201C" "\201D";
 }
 
 /* Server unreachable: the manual's warning box. */
@@ -1671,6 +1826,73 @@ td.num {
 
 .signal__meta a {
   color: var(--ink-2);
+}
+
+/* Second opinion and entry size of a signal: one line, the factors behind a +. */
+.opinion {
+  margin-top: 0.25rem;
+}
+
+.opinion summary {
+  flex-wrap: wrap;
+  gap: 0.1rem 1.1rem;
+  padding: 0.3rem 0 0;
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.opinion summary:hover {
+  color: inherit;
+}
+
+.opinion summary:hover::after {
+  color: var(--signal-strong);
+}
+
+.opinion__item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.5rem;
+}
+
+.opinion__item .status {
+  font-weight: 500;
+}
+
+.opinion__why {
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+
+.factors {
+  margin-top: 0.55rem;
+  font-size: 0.8125rem;
+}
+
+.factors th {
+  width: 8.5rem;
+}
+
+.factors td {
+  line-height: 1.45;
+}
+
+.factors .factors__stance {
+  width: 6.25rem;
+  padding-right: 0.75rem;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.factors tbody tr:last-child th,
+.factors tbody tr:last-child td {
+  border-bottom-color: var(--rule);
+}
+
+.signal .factors tbody tr:last-child th,
+.signal .factors tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 /* 3.1 Add a test message */
@@ -1892,7 +2114,225 @@ td.num {
 }
 
 /* ---------------------------------------------------------------------- */
-/* 6 Receipts, 7 Position alerts, 8 Digest: ledgers                       */
+/* 6 Wallet: account figures | positions with the liquidation meter       */
+/* ---------------------------------------------------------------------- */
+
+.head__meta .status {
+  gap: 0.4rem;
+}
+
+.head__sep {
+  margin: 0 0.5rem;
+}
+
+.wallet {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--col-gap);
+  align-items: start;
+}
+
+.wallet__account {
+  grid-column: 1 / span 4;
+  margin-top: 0;
+}
+
+.wallet__positions {
+  grid-column: 5 / span 8;
+  min-width: 0;
+  padding-left: var(--col-gap);
+}
+
+.wallet__positions > .empty {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.ledger--positions tbody th,
+.ledger--positions td,
+.ledger--positions td.num {
+  padding-right: 0.9rem;
+  white-space: nowrap;
+}
+
+.ledger--positions thead th.num {
+  padding-right: 0.9rem;
+}
+
+.ledger--positions .ledger__what {
+  font-weight: 600;
+}
+
+.ledger--positions .ledger__meter {
+  padding-right: 0;
+}
+
+.meter-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* The meter: a thin ruled bar, filled from the left with what is left before liquidation. */
+.meter {
+  position: relative;
+  flex: none;
+  width: 4.5rem;
+  height: 0.4375rem;
+  border: 1px solid var(--ink);
+}
+
+.meter__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ink);
+}
+
+.meter--watch .meter__fill {
+  background: var(--signal);
+}
+
+.meter--danger {
+  border-color: var(--neg);
+}
+
+.meter--danger .meter__fill {
+  background: var(--neg);
+}
+
+.meter--na {
+  border-style: dashed;
+  border-color: var(--ink-3);
+}
+
+.meter__ascii {
+  font-size: 0.75rem;
+  white-space: pre;
+  color: var(--ink-2);
+}
+
+.meter__level {
+  font-family: var(--font-code);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.meter__level--watch {
+  color: var(--signal-strong);
+}
+
+.meter__level--danger {
+  color: var(--neg);
+}
+
+/* ---------------------------------------------------------------------- */
+/* 7 Ask Glint, 8 Price alerts                                            */
+/* ---------------------------------------------------------------------- */
+
+.suggestions + .form-msg,
+.field + .form-msg {
+  margin-top: 0.5rem;
+}
+
+.ask__answer {
+  margin-top: 0.9rem;
+}
+
+/* A fault the server reports about itself, above the list it affects. */
+.fault {
+  padding-bottom: 0.6rem;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.ask__answer .tag {
+  margin-right: 0.35rem;
+}
+
+.thread__summary {
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+/* The three suggested replies; the one selected on the glasses is marked like a signal on display. */
+.replies {
+  margin-top: 0.6rem;
+  border-top: 1px solid var(--rule-soft);
+  font-size: 0.875rem;
+}
+
+.replies li {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: 0 0.5rem;
+  align-items: baseline;
+  padding: 0.45rem 0 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--rule-soft);
+  border-left: 3px solid transparent;
+}
+
+.replies li[aria-current="true"] {
+  border-left-color: var(--signal);
+}
+
+.replies__n {
+  font-family: var(--font-code);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.replies li[aria-current="true"] .replies__n {
+  color: var(--signal-strong);
+}
+
+.ledger--price .ledger__time {
+  width: 5.75rem;
+}
+
+.ledger__coin {
+  width: 3.5rem;
+  font-weight: 600;
+}
+
+.ledger--price .ledger__status {
+  width: 6.5rem;
+}
+
+.ledger__lead {
+  display: none;
+  color: var(--ink-3);
+}
+
+.ledger--price .ledger__act {
+  width: 1%;
+  padding-right: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ledger__act .btn {
+  height: 1.75rem;
+  padding: 0 0.6rem;
+  font-size: 0.8125rem;
+}
+
+.alert-form {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: end;
+}
+
+.alert-form + .form-msg {
+  margin-top: 0.6rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* 9 Receipts, 10 Position alerts, 11 Digest: ledgers                     */
 /* ---------------------------------------------------------------------- */
 
 .sec--wide {
@@ -2052,6 +2492,30 @@ td.num {
     grid-column: 8 / span 5;
     padding-left: var(--col-gap);
   }
+  /* Narrower columns: a smaller glyph keeps "Swipe down" and "Thread summary" on one line. */
+  .pad__btn {
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    column-gap: 0.45rem;
+    padding-right: 0.5rem;
+  }
+  .pad__glyph {
+    width: 2.5rem;
+  }
+  .pad--menu .pad__name {
+    font-size: 0.875rem;
+  }
+  .wallet__account,
+  .wallet__positions {
+    grid-column: 1 / -1;
+    padding-left: 0;
+  }
+  .wallet__positions {
+    margin-top: 1.25rem;
+  }
+  .wallet__positions > .empty {
+    margin-top: -1.25rem;
+    border-top: 0;
+  }
 }
 
 @media (max-width: 1023px) {
@@ -2070,7 +2534,10 @@ td.num {
     margin-top: var(--band);
   }
   .pad {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .panel__col {
+    grid-column: 1 / -1;
   }
   .workspace > .sec,
   .side {
@@ -2205,6 +2672,17 @@ td.num {
   .inject__row .btn {
     grid-column: 1 / -1;
   }
+  .alert-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .factors th,
+  .factors .factors__stance {
+    width: auto;
+  }
+  .factors .factors__stance {
+    padding-block: 0.15rem 0;
+    border-bottom: 0;
+  }
   .services__table tr {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2297,6 +2775,73 @@ td.num {
     grid-row: 1;
     grid-column: 2;
     width: auto;
+  }
+  /* Positions: one block per position, each figure under its label. */
+  .ledger--positions tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem 0.75rem;
+  }
+  .ledger--positions td.num {
+    text-align: left;
+  }
+  .ledger--positions td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.1rem;
+    font-family: var(--font-code);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .ledger--positions .ledger__what {
+    grid-column: 1;
+    font-size: 1rem;
+  }
+  .ledger--positions .ledger__what + td {
+    grid-column: 2 / -1;
+  }
+  .ledger--positions .ledger__meter {
+    grid-column: 1 / -1;
+  }
+  /* Price alerts: when and status, then coin, condition and Cancel, then the outcome. */
+  .ledger--price tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .ledger--price .ledger__time {
+    grid-column: 1 / span 2;
+    width: auto;
+  }
+  .ledger--price .ledger__status {
+    grid-column: 3;
+    width: auto;
+  }
+  .ledger--price .ledger__coin {
+    grid-row: 2;
+    grid-column: 1;
+    width: auto;
+  }
+  .ledger--price .ledger__what {
+    grid-row: 2;
+    grid-column: 2;
+  }
+  .ledger--price .ledger__act {
+    grid-row: 2;
+    grid-column: 3;
+    width: auto;
+  }
+  .ledger--price .ledger__fired {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+  .ledger--price .ledger__fired .ledger__sub {
+    display: inline;
+    margin-left: 0.5rem;
+  }
+  /* The column head is gone here, so the cell says what the price is. */
+  .ledger__lead {
+    display: inline;
   }
   .footer__inner span {
     flex: 1 1 14rem;
