@@ -1,9 +1,11 @@
 /**
  * Persisted server-side user settings (data/settings.json by default).
  *
- * Holds the Mini App settings (risk limits, guardian, noise filter), the order-protection
- * defaults (auto TP/SL percentages), followed chats and chats the bot has seen. Everything is
- * re-validated on load and on save; risk limits can only be tighter than the hard ceilings.
+ * Holds the Mini App settings (risk limits, guardian, noise filter, sizing by record), the
+ * order-protection defaults (auto TP/SL percentages), followed chats and chats the bot has seen.
+ * Everything is re-validated on load and on save; risk limits can only be tighter than the hard
+ * ceilings. A file written before a setting existed still loads: the missing field takes its
+ * default (clampMiniAppSettings), e.g. `sizing.byRecord` -> true.
  */
 import fs from 'node:fs';
 import path from 'node:path';

@@ -10,6 +10,7 @@ import type {
   NoiseFilterSettings,
   RiskCeilings,
   RiskLimits,
+  SizingSettings,
 } from './api_types.ts';
 
 /** Absolute ceilings for a wearable one-tap flow. Nothing can exceed these. */
@@ -36,6 +37,7 @@ export const DEFAULT_MINIAPP_SETTINGS: Readonly<MiniAppSettings> = Object.freeze
   risk: Object.freeze({ maxNotionalUsd: 250, maxLeverage: 2, maxSlippageBps: 25 }),
   guardian: Object.freeze({ enabled: true, liqDistancePct: 10, takeProfitUsd: 50, stopLossUsd: 25 }),
   noiseFilter: Object.freeze({ enabled: true }),
+  sizing: Object.freeze({ byRecord: true }),
 }) as Readonly<MiniAppSettings>;
 
 /**
@@ -94,8 +96,22 @@ function clampBool(raw: unknown, fallback: boolean, path: string, adjusted: stri
 }
 
 /**
+ * `sizing` was added after the first release. When it is simply absent (a settings file or a
+ * client from before it existed) the base value is kept without reporting an adjustment; a value
+ * that is present but not a boolean is reported like any other invalid field.
+ */
+function clampSizing(raw: unknown, baseByRecord: boolean, adjusted: string[]): SizingSettings {
+  if (raw === undefined) return { byRecord: baseByRecord };
+  const byRecord = isRecord(raw) ? raw.byRecord : null;
+  if (byRecord === undefined) return { byRecord: baseByRecord };
+  return { byRecord: clampBool(byRecord, baseByRecord, 'sizing.byRecord', adjusted) };
+}
+
+/**
  * Validates untrusted settings input. Missing/invalid fields fall back to
  * `base` (default: DEFAULT_MINIAPP_SETTINGS); numbers are clamped into range.
+ * `sizing` was added later: when it is absent the base value is kept silently, so settings
+ * files and clients from before it keep working.
  * Risk limits are clamped to `ceilings` (default: HARD_CEILINGS) and can never
  * exceed HARD_CEILINGS even if a looser `ceilings` object is passed.
  */
@@ -110,6 +126,8 @@ export function clampMiniAppSettings(
   const risk = isRecord(root.risk) ? root.risk : {};
   const guardian = isRecord(root.guardian) ? root.guardian : {};
   const noise = isRecord(root.noiseFilter) ? root.noiseFilter : {};
+  // `base` itself may predate the field (an older in-memory object): the default then applies.
+  const baseByRecord = base.sizing?.byRecord ?? DEFAULT_MINIAPP_SETTINGS.sizing.byRecord;
 
   const riskOut: RiskLimits = {
     maxNotionalUsd: clampNumber(risk.maxNotionalUsd, base.risk.maxNotionalUsd, RISK_FLOORS.maxNotionalUsd, cap.maxNotionalUsd, false, 'risk.maxNotionalUsd', adjusted),
@@ -129,7 +147,9 @@ export function clampMiniAppSettings(
     enabled: clampBool(noise.enabled, base.noiseFilter.enabled, 'noiseFilter.enabled', adjusted),
   };
 
-  return { settings: { risk: riskOut, guardian: guardianOut, noiseFilter: noiseOut }, adjusted };
+  const sizingOut = clampSizing(root.sizing, baseByRecord, adjusted);
+
+  return { settings: { risk: riskOut, guardian: guardianOut, noiseFilter: noiseOut, sizing: sizingOut }, adjusted };
 }
 
 /** True if `code` is a well-formed Glint pairing code (`NNN-NNN`). */

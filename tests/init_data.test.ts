@@ -8,6 +8,7 @@ import {
   validateInitData,
 } from '../server/telegram/init_data.ts';
 import {
+  DEFAULT_MINIAPP_SETTINGS,
   HARD_CEILINGS,
   clampMiniAppSettings,
   isPairingCode,
@@ -213,6 +214,38 @@ describe('Mini App settings clamping (server authority)', () => {
     const { settings, adjusted } = clampMiniAppSettings('not an object');
     expect(settings.risk.maxNotionalUsd).toBeLessThanOrEqual(HARD_CEILINGS.maxNotionalUsd);
     expect(adjusted).toContain('noiseFilter.enabled');
+  });
+
+  it('sizing by record: defaults on, keeps a stored choice, and a missing field is not an adjustment', () => {
+    const legacy = {
+      risk: { maxNotionalUsd: 120, maxLeverage: 2, maxSlippageBps: 20 },
+      guardian: { enabled: true, liqDistancePct: 10, takeProfitUsd: 50, stopLossUsd: 25 },
+      noiseFilter: { enabled: true },
+    };
+    expect(DEFAULT_MINIAPP_SETTINGS.sizing).toEqual({ byRecord: true });
+
+    // Settings from before the field existed: the default applies, silently.
+    const fromLegacy = clampMiniAppSettings(legacy);
+    expect(fromLegacy.settings.sizing).toEqual({ byRecord: true });
+    expect(fromLegacy.adjusted).toEqual([]);
+    expect(fromLegacy.settings.risk).toEqual(legacy.risk);
+
+    // With the field: the value is taken as sent.
+    const off = clampMiniAppSettings({ ...legacy, sizing: { byRecord: false } });
+    expect(off.settings.sizing).toEqual({ byRecord: false });
+    expect(off.adjusted).toEqual([]);
+
+    // A missing field falls back to the base (the stored choice), not to the default.
+    const keepOff = clampMiniAppSettings(legacy, off.settings);
+    expect(keepOff.settings.sizing).toEqual({ byRecord: false });
+    expect(clampMiniAppSettings({ ...legacy, sizing: {} }, off.settings).settings.sizing).toEqual({ byRecord: false });
+
+    // Present but not a boolean: the base is kept and the path is reported.
+    for (const bad of [{ byRecord: 'no' }, { byRecord: 0 }, { byRecord: null }, 'off', false, null, ['x']]) {
+      const r = clampMiniAppSettings({ ...legacy, sizing: bad }, off.settings);
+      expect(r.settings.sizing).toEqual({ byRecord: false });
+      expect(r.adjusted).toEqual(['sizing.byRecord']);
+    }
   });
 
   it('operator ceilings can only lower the hard ceilings', () => {

@@ -39,10 +39,20 @@ export interface NoiseFilterSettings {
   enabled: boolean;
 }
 
+export interface SizingSettings {
+  /**
+   * When on, the one-tap entry size follows the caller's graded record: full default size for a
+   * proven caller, half or a quarter for a mixed, weak or unproven one. It can only make an entry
+   * smaller than the default. A spoken amount always overrides it.
+   */
+  byRecord: boolean;
+}
+
 export interface MiniAppSettings {
   risk: RiskLimits;
   guardian: GuardianSettings;
   noiseFilter: NoiseFilterSettings;
+  sizing: SizingSettings;
 }
 
 export type PairingStatus = 'UNPAIRED' | 'PENDING' | 'PAIRED';
@@ -121,6 +131,11 @@ export interface MiniAppStateResponse {
   settings: MiniAppSettings;
   ceilings: RiskCeilings;
   integrations: MiniAppIntegrations;
+  /**
+   * False when the server operator turned sizing by record off (GLINT_SIZE_BY_RECORD=0): the
+   * `settings.sizing.byRecord` toggle then has no effect and the Mini App says so.
+   */
+  sizingOperatorEnabled: boolean;
 }
 
 /** POST /api/miniapp/settings — body */
