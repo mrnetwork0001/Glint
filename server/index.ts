@@ -18,6 +18,9 @@ const { createGlintServer } = await import('./app.ts');
 const { createMarketData } = await import('./market_data.ts');
 const { createSettingsStore } = await import('./settings_store.ts');
 const { createTrackRecordStore, DEFAULT_TRACK_RECORD_PATH } = await import('./track_record_store.ts');
+const { createPriceAlertStore } = await import('./price_alert_store.ts');
+const { createAssistant } = await import('./assistant/index.ts');
+const { createTonBalance } = await import('./venues/ton_balance.ts');
 const { PairingManager } = await import('./telegram/pairing.ts');
 const { TelegramBot } = await import('./telegram/bot.ts');
 const hl = await import('./venues/hyperliquid.ts');
@@ -52,6 +55,12 @@ const server = createGlintServer({
   trackRecord: /^(0|false|off)$/i.test(env.GLINT_TRACK_RECORD ?? '') ? null : createTrackRecordStore({ filePath: env.GLINT_TRACK_RECORD_PATH?.trim() || DEFAULT_TRACK_RECORD_PATH }),
   pairing: new PairingManager(),
   settings,
+  // Ask Glint + thread summaries. Provider from the env: Anthropic, else Groq, else RULES (no model).
+  createAssistant: (data) => createAssistant({ env, data, log: (m) => console.log(m) }),
+  // Read-only balance of the wearer's own TON wallet (mainnet, public toncenter API).
+  tonBalance: createTonBalance({ address: env.GLINT_TON_WALLET_ADDRESS, apiKey: env.TONCENTER_API_KEY }),
+  // Voice price alerts, persisted to data/price_alerts.json.
+  priceAlerts: createPriceAlertStore(),
   createTelegram: (h) => {
     const r = TelegramBot.fromEnv(
       {

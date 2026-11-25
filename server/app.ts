@@ -10,6 +10,15 @@
  *   gate on server data, places the real order, then sends the threaded Telegram reply with the
  *   real oid + explorer link. Nothing here fabricates hashes, fills, odds or transcripts.
  *
+ *   Assistant era (all read-only except where noted):
+ *     - every hydrated signal carries a second opinion and a size derived from the sender's graded
+ *       record (the entry draft uses that size; it can only be smaller than the default);
+ *     - GET /api/wallet: Hyperliquid testnet account + liquidation meter + TON mainnet balance;
+ *     - POST /api/ask and POST /api/assist/thread: the assistant answers from AssistantDataPort,
+ *       which this file implements from its own stores. The port has no way to place, close or
+ *       cancel anything, and no route turns a model's output into an action;
+ *     - /api/alerts: voice price alerts, checked against real testnet mids on a timer.
+ *
  * Everything external is injected (see GlintDeps) so tests can mock the network.
  */
 import crypto from 'node:crypto';
@@ -33,6 +42,10 @@ import {
 } from '../src/domain/voice_compiler.ts';
 import { parseSignal } from '../src/domain/signal_parser.ts';
 import { draftFingerprint } from '../src/domain/draft_fingerprint.ts';
+import { PRICE_ALERT_LIMITS, inferDirection, parsePriceAlertCommand } from '../src/domain/price_alerts.ts';
+import { sizeForRecord } from '../src/domain/record_sizing.ts';
+import { buildSecondOpinion, secondOpinionForSignal } from '../src/domain/second_opinion.ts';
+import { buildWalletView } from '../src/domain/wallet_view.ts';
 import { appendDigest, scoreMessage, summarizeDigest, type DigestItem } from '../src/domain/noise_filter.ts';
 import { buildTonTransferLinks, detectInvoiceRequest, validateTonAddress, type InvoiceRequest } from '../src/domain/ton_links.ts';
 import {
@@ -66,7 +79,18 @@ import type {
   TelegramDeliveryDetail,
   TelegramSignal,
 } from '../src/types/glint.ts';
+import type {
+  PriceAlertDirection,
+  PriceAlertEvent,
+  RecordSizing,
+  SecondOpinion,
+  WalletTon,
+  WalletView,
+} from '../src/types/glint_plus.ts';
+import { createAssistant as createDefaultAssistant, type Assistant } from './assistant/index.ts';
+import type { AssistantChatMessage, AssistantDataPort, AssistantSignalRow } from './assistant/ports.ts';
 import type { MarketData } from './market_data.ts';
+import { createPriceAlertStore, type PriceAlertStore } from './price_alert_store.ts';
 import type { SettingsStore } from './settings_store.ts';
 import type { TrackRecordStore } from './track_record_store.ts';
 import type { BotStatus, IncomingTelegramMessage, SendResult } from './telegram/bot.ts';
@@ -75,6 +99,7 @@ import { normalizePairingCode, type PairingManager } from './telegram/pairing.ts
 import type { HlCloseResult, HlOrderResult, HyperliquidVenue } from './venues/hyperliquid.ts';
 import { HL_TESTNET_API_URL } from './venues/hyperliquid.ts';
 import type { PolymarketResult } from './venues/polymarket.ts';
+import { createTonBalance, type TonBalance } from './venues/ton_balance.ts';
 import type { TranscribePcmRequest, TranscribePcmResult } from './voice/stt.ts';
 import { configuredEngines } from './voice/stt.ts';
 
@@ -116,6 +141,15 @@ export interface GlintDeps {
   settings: SettingsStore;
   /** Builds the Telegram bot (null / {error} when TELEGRAM_BOT_TOKEN is missing or invalid). */
   createTelegram?: (h: TelegramHandlers) => TelegramPort | { error: string } | null;
+  /**
+   * Builds the assistant over the read-only data port this server implements. Absent: an
+   * assistant with an empty env, i.e. the deterministic RULES provider (no model, no network).
+   */
+  createAssistant?: (data: AssistantDataPort) => Assistant;
+  /** Read-only TON mainnet balance of the wearer's own wallet. Absent: NOT_CONFIGURED. */
+  tonBalance?: TonBalance;
+  /** Voice price alerts. Absent: an in-memory store (nothing is written to disk). */
+  priceAlerts?: PriceAlertStore;
   now?: () => number;
   log?: (msg: string) => void;
 }
@@ -128,6 +162,8 @@ export interface GlintServer {
   stop(): Promise<void>;
   ingestTelegramMessage(m: IncomingTelegramMessage): Promise<'HUD' | 'DIGEST' | 'IGNORED'>;
   runGuardianOnce(): Promise<GuardianAlert[]>;
+  /** One price alert check (what the timer runs): fetches mids only when an alert is active. */
+  runPriceAlertsOnce(): Promise<PriceAlertEvent[]>;
   getPairing(): PairingSession;
   getSignals(): HydratedSignal[];
 }
@@ -145,6 +181,13 @@ const MAX_SIGNALS = 60;
 /** Local Vite dev origins allowed by CORS by default (see GLINT_CORS_ORIGINS). */
 export const DEFAULT_CORS_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 const MAX_EXECUTIONS = 200;
+/** Messages kept per followed chat for the thread summary and the assistant. */
+const CHAT_HISTORY_LIMIT = 40;
+/** POST /api/ask: one question at a time, and at most this many per rolling minute. */
+const ASK_LIMIT_PER_MINUTE = 20;
+const ASK_QUESTION_MAX = 200;
+/** Spoken / typed alert text (same bound as the question; the parser reads at most 400 chars). */
+const ALERT_TEXT_MAX = 200;
 
 type ApiError = { status: number; error: string; message: string; extra?: Record<string, unknown> };
 
@@ -281,6 +324,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     : null;
   const demoPairFailures: number[] = [];
   const autoCloseUnprotected = envFlag(env.GLINT_AUTO_CLOSE_UNPROTECTED) ?? true;
+  /** Operator switch for sizing by record: on unless GLINT_SIZE_BY_RECORD is 0 / false / no / off. */
+  const sizeByRecordOperator = !/^(0|false|no|off)$/i.test((env.GLINT_SIZE_BY_RECORD ?? '').trim());
+  const tonBalance: TonBalance = deps.tonBalance ?? createTonBalance({ address: null });
+  const priceAlerts: PriceAlertStore = deps.priceAlerts ?? createPriceAlertStore({ persist: false, now });
 
   let pairingSession: PairingSession = { ...UNPAIRED_SESSION, hlTestnetAgentAddress: agentAddress, hlTestnetAccountAddress: accountAddress ?? '' };
   /**
@@ -307,6 +354,17 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   // Polymarket health
   const polyStatus = { lastOkAt: null as number | null, lastError: null as string | null };
+
+  // Last CHAT_HISTORY_LIMIT messages per followed chat (plus the demo seeds), oldest first.
+  const chatHistory = new Map<string, AssistantChatMessage[]>();
+
+  // POST /api/ask budget: one question in flight, ASK_LIMIT_PER_MINUTE per rolling minute.
+  let askInFlight = false;
+  const askTimes: number[] = [];
+
+  // Price alert loop health
+  let priceAlertsLastCheckAt: number | null = null;
+  let priceAlertsLastError: string | null = null;
 
   // Telegram
   let telegram: TelegramPort | null = null;
@@ -349,6 +407,53 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       stopLossPct: prot.stopLossPct,
       ...extra,
     };
+  }
+
+  /** Sizing by record is on only when the operator allows it AND the wearer left it on. */
+  function sizingEnabled(): boolean {
+    return sizeByRecordOperator && deps.settings.get().settings.sizing?.byRecord !== false;
+  }
+
+  /**
+   * The one-tap default notional after the wearer's cap, in the whole dollars the draft builder
+   * uses. Sizing by record scales DOWN from this number; nothing ever sizes above it.
+   */
+  function baseNotionalUsd(): number {
+    const capped = Math.min(defaultNotionalUsd, effectiveBounds().maxNotionalUsd);
+    return capped >= 1 ? Math.floor(capped) : capped;
+  }
+
+  function sizingFor(record: SenderTrackRecord | null | undefined): RecordSizing {
+    return sizeForRecord({ baseNotionalUsd: baseNotionalUsd(), record, enabled: sizingEnabled() });
+  }
+
+  /** Draft options whose default notional is the sized one (never above the unsized default). */
+  function sizedDraftOptions(sizing: RecordSizing, extra: Partial<DraftOptions> = {}): DraftOptions {
+    const opts = draftOptions(extra);
+    return { ...opts, notionalUsd: Math.min(sizing.notionalUsd, opts.notionalUsd ?? sizing.notionalUsd) };
+  }
+
+  /**
+   * A Hyperliquid context as evidence for a second opinion. A delisted market (e.g. TON on the
+   * testnet) keeps a frozen mark, funding and 24h change; those are not live evidence, so they are
+   * passed as not live and the funding and momentum factors read "n/a" instead of "flat".
+   */
+  function opinionHl(hl: HyperliquidContext): HyperliquidContext {
+    return hl.tradable === false ? { ...hl, liveSource: false } : hl;
+  }
+
+  /** Second opinion for a signal's own direction, or for `direction` when a draft takes another. */
+  function opinionForSignal(h: HydratedSignal, direction?: 'LONG' | 'SHORT'): SecondOpinion | null {
+    return secondOpinionForSignal({ ...h, hyperliquid: opinionHl(h.hyperliquid) }, direction);
+  }
+
+  /* ------------------------------ chat history -------------------------- */
+
+  function rememberChatMessage(chatId: string, message: AssistantChatMessage): void {
+    const list = chatHistory.get(chatId) ?? [];
+    list.push(message);
+    if (list.length > CHAT_HISTORY_LIMIT) list.splice(0, list.length - CHAT_HISTORY_LIMIT);
+    chatHistory.set(chatId, list);
   }
 
   /* ------------------------------ hydration ----------------------------- */
@@ -529,7 +634,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       senderSummary(signal.senderHandle, meta.demo),
     ]);
     const gram = buildGramContext(signal, meta.invoice);
-    return createHydratedSignal(
+    // Demo and manual signals have no graded record (track is null): they size as UNPROVEN.
+    const sizing = sizingFor(track);
+    const h = createHydratedSignal(
       {
         signal,
         hyperliquid: hl,
@@ -542,9 +649,11 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         noise: meta.noise,
         invoice: meta.invoice ? { amount: meta.invoice.amount, asset: meta.invoice.asset, matched: meta.invoice.matched } : null,
         hydratedAt: now(),
+        sizing,
       },
-      draftOptions(),
+      sizedDraftOptions(sizing),
     );
+    return { ...h, secondOpinion: opinionForSignal(h) };
   }
 
   function metaOf(h: HydratedSignal): HydrateMeta {
@@ -579,6 +688,12 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     signals = signals.map((s) => byId.get(s.signalId) ?? s);
   }
 
+  /** Re-hydrates every stored signal and pushes them all (oldest first, so the newest lands last). */
+  async function refreshAllAndBroadcast(): Promise<void> {
+    await refreshAll();
+    for (const h of [...signals].reverse()) broadcast('signal', h);
+  }
+
   async function seedDemo(): Promise<void> {
     if (!demoSeed) return;
     const seeds = getDemoSeedMessages(now());
@@ -590,6 +705,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     );
     // keep seed order (newest first as defined)
     for (const h of hydrated.reverse()) upsertSignal(h);
+    // The demo chat's history is exactly the seed messages (oldest first), labelled as they are.
+    for (const s of [...seeds].sort((a, b) => a.timestamp - b.timestamp)) {
+      rememberChatMessage(DEMO_CHAT_ID, { sender: s.senderHandle, text: s.rawText, at: s.timestamp });
+    }
   }
 
   /* ------------------------------ Telegram ingest ----------------------- */
@@ -597,6 +716,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   async function ingestTelegramMessage(m: IncomingTelegramMessage): Promise<'HUD' | 'DIGEST' | 'IGNORED'> {
     deps.settings.touchChat({ chatId: m.chatId, title: m.chatTitle, type: m.chatType, lastMessageAt: m.date * 1000 });
     if (!telegram || !telegram.isFollowing(m.chatId)) return 'IGNORED';
+    // Every message of a followed chat is kept for the thread summary, digest-bound ones included.
+    rememberChatMessage(m.chatId, { sender: m.senderHandle, text: m.text, at: m.date * 1000 });
 
     const f = scoreMessage(m.text);
     const noiseOn = deps.settings.get().settings.noiseFilter.enabled;
@@ -751,6 +872,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     replayKey: string;
     hlCtx: HyperliquidContext;
     fingerprint: string;
+    /** How the default entry size was derived (a spoken amount overrides it in the draft). */
+    sizing: RecordSizing;
+    /** Second opinion for the direction this draft actually takes; null unless it is an entry. */
+    secondOpinion: SecondOpinion | null;
   }
 
   function findSignal(body: ExecRequest): HydratedSignal | ApiError {
@@ -784,11 +909,59 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     draftId: 1 | 2 | 3 | 'voice',
     transcript: string,
     hlByCoin: Partial<Record<GlintCoin, HyperliquidContext>>,
+    opts: DraftOptions,
   ): Promise<SmartDraft | null> {
     if (draftId === 'voice') {
-      return compileVoiceCommand(transcript, rebuilt.signal, rebuilt.hyperliquid, rebuilt.polymarket, rebuilt.gramWallet, draftOptions({ hlByCoin }));
+      // `opts.notionalUsd` (the sized default) only applies when no amount was spoken.
+      return compileVoiceCommand(transcript, rebuilt.signal, rebuilt.hyperliquid, rebuilt.polymarket, rebuilt.gramWallet, { ...opts, hlByCoin });
     }
     return rebuilt.smartDrafts.find((d) => d.id === draftId) ?? null;
+  }
+
+  /**
+   * Second opinion for the direction an entry draft actually takes (a spoken "short eth" on a
+   * LONG call fades the caller). Null for closes, paper bets, payments and replies.
+   */
+  function opinionForDraft(
+    rebuilt: HydratedSignal,
+    draft: SmartDraft,
+    hlByCoin: Partial<Record<GlintCoin, HyperliquidContext>>,
+  ): SecondOpinion | null {
+    const o = draft.orderSpec;
+    if (draft.actionType !== 'HL_ORDER_AND_TG_REPLY' || !o) return null;
+    const direction = o.isBuy ? 'LONG' : 'SHORT';
+    const signalCoin = rebuilt.signal.detectedTicker;
+    if (o.coin === signalCoin) return opinionForSignal(rebuilt, direction);
+    // Voice entry on another coin than the card ("long sol 200" on an ETH call): only that coin's
+    // own market data and position are evidence. The caller made no call on it and the card's
+    // Polymarket market is about the card's coin, so both are reported as not applicable.
+    const otherHl = hlByCoin[o.coin];
+    const opinion = buildSecondOpinion({
+      coin: o.coin,
+      direction,
+      trackRecord: null,
+      hl: otherHl
+        ? opinionHl(otherHl)
+        : {
+            liveSource: false,
+            fundingRateBp: 0,
+            change24hPct: 0,
+            openPosition: { szi: 0, entryPx: 0, unrealizedPnl: 0, leverage: 0, side: 'FLAT' },
+            positionStatus: 'UNAVAILABLE',
+          },
+      poly: { liveSource: false, yesPriceCents: 0, question: '' },
+      callerDirection: 'NEUTRAL',
+    });
+    return {
+      ...opinion,
+      factors: opinion.factors.map((f) =>
+        f.id === 'CALLER'
+          ? { ...f, short: `no ${o.coin} call`, detail: `The caller's message was about ${signalCoin}, so their record says nothing about a ${o.coin} ${direction}.` }
+          : f.id === 'ODDS'
+            ? { ...f, detail: `The Polymarket market on this card is about ${signalCoin}, not ${o.coin}.` }
+            : f,
+      ),
+    };
   }
 
   async function prepare(body: ExecRequest, mode: 'preview' | 'execute', gatePairing: PairingSession): Promise<Prepared | ApiError> {
@@ -810,16 +983,25 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     // 1) Rebuild context from server data (fresh market data + position + odds).
     const signalCoin = stored.signal.detectedTicker;
     const targetCoin = useVoice ? (spokenCoin(transcript) ?? signalCoin) : signalCoin;
-    const [hlSignal, poly] = await Promise.all([
+    const meta = metaOf(stored);
+    const [hlSignal, poly, track] = await Promise.all([
       buildHlContext(signalCoin, { fresh: true }),
       buildPolyContext(stored.signal.polymarketQuery || signalCoin),
+      senderSummary(stored.signal.senderHandle, meta.demo),
     ]);
     const hlByCoin: Partial<Record<GlintCoin, HyperliquidContext>> = {};
     if (targetCoin !== signalCoin) hlByCoin[targetCoin] = await buildHlContext(targetCoin, { fresh: true });
-    const gram = buildGramContext(stored.signal, metaOf(stored).invoice);
-    const opts = draftOptions();
-    let rebuilt = createHydratedSignal({ ...stored, hyperliquid: hlSignal, polymarket: poly, gramWallet: gram, hydratedAt: now() }, opts);
-    let draft = await pickDraft(rebuilt, effectiveDraftId, transcript, hlByCoin);
+    const gram = buildGramContext(stored.signal, meta.invoice);
+    // Same sizing rule as hydration, applied to the record as it is now, so the rebuilt entry
+    // carries the size the card shows. Preview and execute both come through here, so the
+    // fingerprint the wearer confirmed only stops matching when the size really changed.
+    const sizing = sizingFor(track);
+    const opts = sizedDraftOptions(sizing);
+    let rebuilt = createHydratedSignal(
+      { ...stored, hyperliquid: hlSignal, polymarket: poly, gramWallet: gram, trackRecord: track, sizing, hydratedAt: now() },
+      opts,
+    );
+    let draft = await pickDraft(rebuilt, effectiveDraftId, transcript, hlByCoin, opts);
     if (!draft) return apiError(404, 'DRAFT_NOT_FOUND', `Draft ${String(rawDraftId)} not found`);
 
     // 2) For perp drafts, fetch the mark price ourselves and rebuild the draft from it.
@@ -840,7 +1022,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           hlByCoin[order.coin] = { ...(hlByCoin[order.coin] ?? (await buildHlContext(order.coin))), markPx: m.markPx, liveSource: true };
           hlCtx = hlByCoin[order.coin]!;
         }
-        const again = await pickDraft(rebuilt, effectiveDraftId, transcript, hlByCoin);
+        const again = await pickDraft(rebuilt, effectiveDraftId, transcript, hlByCoin, opts);
         if (!again || again.actionType !== draft.actionType) {
           return apiError(409, 'DRAFT_CHANGED', 'The draft changed with fresh server data (e.g. the position closed). Review it again.');
         }
@@ -891,7 +1073,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       now: now(),
       openPositionLeverage: isEntry && hlCtx.coin === draft.orderSpec?.coin && hlCtx.openPosition.side !== 'FLAT' ? hlCtx.openPosition.leverage : 0,
     });
-    return { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx, fingerprint };
+    return { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx, fingerprint, sizing, secondOpinion: opinionForDraft(rebuilt, draft, hlByCoin) };
   }
 
   function canReplyTo(h: HydratedSignal): { ok: true } | { ok: false; reason: string } {
@@ -1310,6 +1492,166 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return { status: 200, json: result };
   }
 
+  /* ------------------------------ wallet -------------------------------- */
+
+  /** TON balance of the wearer's own wallet. The USD value uses the HL testnet TON mark, or stays null. */
+  async function readTonBalance(): Promise<WalletTon> {
+    try {
+      const tonPx = tonBalance.configured
+        ? await deps.marketData
+            .getAssetContexts()
+            .then((all) => all.TON?.markPx ?? 0)
+            .catch(() => 0)
+        : 0;
+      return await tonBalance.getBalance(tonPx > 0 ? tonPx : null);
+    } catch (err) {
+      // The reader reports its own failures as UNAVAILABLE; this only guards an injected one.
+      return { status: 'UNAVAILABLE', address: null, balanceTon: null, usdValue: null, error: (err as Error).message };
+    }
+  }
+
+  /**
+   * Wallet glance: the account's clearinghouseState + mids, read on this request, and the TON
+   * balance. Never throws: a failed upstream is a status inside the view (UNAVAILABLE), not a 5xx.
+   */
+  async function walletView(): Promise<WalletView> {
+    const dangerPct = deps.settings.get().settings.guardian.liqDistancePct;
+    if (!accountAddress) {
+      return buildWalletView({ account: null, state: null, mids: {}, ton: await readTonBalance(), dangerPct, now: now() });
+    }
+    const [stateR, midsR, ton] = await Promise.all([
+      deps.marketData.getClearinghouseState(accountAddress, true).then(
+        (state) => ({ state, error: null as string | null }),
+        (err: Error) => ({ state: null, error: err.message }),
+      ),
+      deps.marketData.getMids().then(
+        (mids) => ({ mids, error: null as string | null }),
+        (err: Error) => ({ mids: {} as Record<string, number>, error: err.message }),
+      ),
+      readTonBalance(),
+    ]);
+    return buildWalletView({
+      account: accountAddress,
+      state: stateR.state,
+      mids: midsR.mids,
+      ton,
+      dangerPct,
+      now: now(),
+      // Without the state there is no view (UNAVAILABLE). Without mids the view stays LIVE and the
+      // marks fall back to positionValue / size, which the error text says.
+      error: stateR.error ?? (midsR.error ? `Live marks unavailable (${midsR.error}): marks derived from position value` : null),
+    });
+  }
+
+  /* ------------------------------ assistant ----------------------------- */
+
+  function assistantSignalRow(h: HydratedSignal): AssistantSignalRow {
+    const live = h.hyperliquid.liveSource && h.hyperliquid.markPx > 0;
+    return {
+      signalId: h.signalId ?? signalIdOf(h.signal),
+      sender: h.signal.senderHandle,
+      chatTitle: h.signal.chatTitle,
+      text: h.signal.distilledText,
+      coin: h.signal.detectedTicker,
+      direction: h.signal.detectedDirection,
+      ageMinutes: Math.max(0, Math.round((now() - h.signal.timestamp) / 60_000)),
+      demo: Boolean(h.demo),
+      callerRecord: h.trackRecord?.hudLabel ?? null,
+      secondOpinion: h.secondOpinion?.hudLine ?? null,
+      markPx: live ? h.hyperliquid.markPx : null,
+      change24hPct: live ? h.hyperliquid.change24hPct : null,
+    };
+  }
+
+  function rowLimit(limit: number, max: number): number {
+    const n = Math.floor(Number(limit));
+    return Number.isFinite(n) ? Math.max(1, Math.min(max, n)) : 1;
+  }
+
+  /**
+   * Everything the assistant can see. Every method only READS this server's stores or a public
+   * read API; there is deliberately no method that places, closes, cancels or sends anything.
+   */
+  const assistantData: AssistantDataPort = {
+    getWallet: () => walletView(),
+    async getSignals(limit) {
+      return signals.slice(0, rowLimit(limit, MAX_SIGNALS)).map(assistantSignalRow);
+    },
+    async getSenderRecord(handle) {
+      if (!deps.trackRecord) return null;
+      const summary = await deps.trackRecord.getSenderSummary(handle, { resolveFirst: false });
+      // A sender the store has never seen has no record: null, not a row of zeros.
+      return summary.total + summary.pending > 0 ? summary : null;
+    },
+    async getMarket(coin) {
+      const c = await deps.marketData.getCoinContext(coin).catch(() => null);
+      return c ? { coin, markPx: c.markPx, change24hPct: c.change24hPct, fundingRateBp: c.fundingRateBp, network: 'HYPERLIQUID_TESTNET' } : null;
+    },
+    async getPolymarket(query) {
+      const r = await fetchPolymarket(query);
+      return r.ok ? { question: r.odds.question, yesPriceCents: r.odds.yesPriceCents, delta1hCents: r.odds.delta1hCents, url: r.odds.url } : null;
+    },
+    async getDigest() {
+      const d = summarizeDigest(digest);
+      return { totalCount: d.totalCount, chats: d.chats.map((c) => ({ chatTitle: c.chatTitle, count: c.count, hudLine: c.hudLine })) };
+    },
+    async getPriceAlerts() {
+      return priceAlerts.list();
+    },
+    async getExecutions(limit) {
+      return executions.slice(0, rowLimit(limit, MAX_EXECUTIONS)).map((r) => ({
+        at: r.timestamp,
+        coin: r.coin,
+        side: r.sideLabel,
+        notionalUsd: r.notionalUsd,
+        status: r.status,
+        fillPx: r.fillPx,
+      }));
+    },
+    async getChatMessages(chatId, limit) {
+      return (chatHistory.get(String(chatId)) ?? []).slice(-rowLimit(limit, CHAT_HISTORY_LIMIT)).map((m) => ({ ...m }));
+    },
+  };
+
+  /** Without an injected factory: an empty env, i.e. the deterministic RULES provider. */
+  const assistant: Assistant = deps.createAssistant
+    ? deps.createAssistant(assistantData)
+    : createDefaultAssistant({ env: {}, data: assistantData, now, log });
+
+  /* ------------------------------ price alerts -------------------------- */
+
+  function broadcastAlerts(): void {
+    broadcast('alerts', { alerts: priceAlerts.list() });
+  }
+
+  /**
+   * One check of the wearer's price alerts against the testnet mids fetched right now. Does
+   * nothing (and fetches nothing) while no alert is active. If the mids call fails, nothing can
+   * trigger on this tick, but expiry is still applied.
+   */
+  async function runPriceAlertsOnce(): Promise<PriceAlertEvent[]> {
+    if (priceAlerts.active().length === 0) return [];
+    let mids: Record<string, number> = {};
+    try {
+      mids = await deps.marketData.getMids();
+      priceAlertsLastError = null;
+    } catch (err) {
+      priceAlertsLastError = (err as Error).message;
+    }
+    priceAlertsLastCheckAt = now();
+    const activeBefore = priceAlerts.active().length;
+    const events = priceAlerts.tick(mids);
+    for (const e of events) broadcast('price_alert', e);
+    if (events.length > 0 || priceAlerts.active().length !== activeBefore) broadcastAlerts();
+    return events;
+  }
+
+  /** Optional signalId in a request body: null when absent, undefined when present but unusable. */
+  function optionalSignalId(raw: unknown): string | null | undefined {
+    if (raw === undefined || raw === null || raw === '') return null;
+    return typeof raw === 'string' && raw.length <= 80 ? raw : undefined;
+  }
+
   /* ------------------------------ Mini App ------------------------------ */
 
   function miniAppPairingFor(userId: number): MiniAppPairing {
@@ -1356,11 +1698,23 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     const md = deps.marketData.status();
     const tgStatus = telegram?.getStatus() ?? null;
     const t = now();
+    // `configured` = a language model is selected; RULES means answers are deterministic.
+    const assistantHealth = { provider: assistant.provider, model: assistant.model, configured: assistant.provider !== 'RULES' };
+    const tonWalletHealth = { configured: tonBalance.configured };
+    const priceAlertsHealth = {
+      active: priceAlerts.active().length,
+      pollMs: guardianPollMs,
+      lastCheckAt: priceAlertsLastCheckAt,
+      lastError: priceAlertsLastError,
+    };
     res.json({
       ok: true,
       service: 'glint-g2-backend',
       demoMode: demoSeed,
       pairingMode: pairingMode(),
+      assistant: assistantHealth,
+      tonWallet: tonWalletHealth,
+      priceAlerts: priceAlertsHealth,
       integrations: {
         telegram: {
           configured: Boolean(botToken),
@@ -1397,6 +1751,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           engines: configuredEngines(env).map((e) => e.engine),
         },
         ton: { recipientConfigured: Boolean(tonRecipientEnv) },
+        // Same objects as the top-level keys, listed with the other integrations too.
+        assistant: assistantHealth,
+        tonWallet: tonWalletHealth,
+        priceAlerts: priceAlertsHealth,
         trackRecord: { enabled: Boolean(deps.trackRecord), filePath: deps.trackRecord?.filePath ?? null },
         guardian: {
           enabled: Boolean(accountAddress) && deps.settings.get().settings.guardian.enabled,
@@ -1406,6 +1764,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         },
       },
       limits: { ceilings, effective: effectiveBounds(), orderProtection: deps.settings.get().orderProtection },
+      sizing: { byRecord: sizingEnabled(), operatorEnabled: sizeByRecordOperator, baseNotionalUsd: baseNotionalUsd() },
       pairing: pairingSession,
       sessionValid: callerHasSession(req),
       signalCount: signals.length,
@@ -1572,6 +1931,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       serverMarkPx: prep.serverMark?.markPx ?? null,
       hlConfigured: deps.hl.isConfigured(),
       telegramReply: reply.ok ? { available: true } : { available: false, reason: reply.reason },
+      secondOpinion: prep.secondOpinion,
+      sizing: prep.sizing,
     });
   });
 
@@ -1630,6 +1991,141 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     res.status(r.status).json(r.json);
   });
 
+  // ---- wallet glance ----
+  app.get('/api/wallet', async (_req, res) => {
+    res.json({ ok: true, wallet: await walletView() });
+  });
+
+  // ---- assistant (read-only: answers and suggestions, never an action) ----
+  app.post('/api/ask', requireSession, async (req, res) => {
+    const body = (req.body ?? {}) as { question?: unknown; signalId?: unknown };
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    if (question.length < 2 || question.length > ASK_QUESTION_MAX) {
+      return sendError(res, apiError(400, 'BAD_REQUEST', `question (2-${ASK_QUESTION_MAX} chars) is required`));
+    }
+    const focusSignalId = optionalSignalId(body.signalId);
+    if (focusSignalId === undefined) return sendError(res, apiError(400, 'BAD_REQUEST', 'signalId must be a string (max 80 chars)'));
+    const t = now();
+    while (askTimes.length && t - askTimes[0] >= 60_000) askTimes.shift();
+    if (askInFlight) {
+      return sendError(res, apiError(429, 'ASK_RATE_LIMITED', 'Glint is still answering the previous question. Try again in a moment.'));
+    }
+    if (askTimes.length >= ASK_LIMIT_PER_MINUTE) {
+      return sendError(
+        res,
+        apiError(429, 'ASK_RATE_LIMITED', `Too many questions: at most ${ASK_LIMIT_PER_MINUTE} per minute. Try again shortly.`, { retryAfterMs: 60_000 - (t - askTimes[0]) }),
+      );
+    }
+    askInFlight = true;
+    askTimes.push(t);
+    try {
+      // Always resolves: without a model, or when the model fails, the answer is labelled RULES.
+      const answer = await assistant.ask({ question, focusSignalId });
+      res.json({ ok: true, answer });
+    } finally {
+      askInFlight = false;
+    }
+  });
+
+  app.post('/api/assist/thread', requireSession, async (req, res) => {
+    const signalId = ((req.body ?? {}) as { signalId?: unknown }).signalId;
+    if (typeof signalId !== 'string' || !signalId || signalId.length > 80) {
+      return sendError(res, apiError(400, 'BAD_REQUEST', 'signalId is required'));
+    }
+    const h = signals.find((x) => x.signalId === signalId);
+    if (!h) return sendError(res, apiError(404, 'SIGNAL_NOT_FOUND', `No signal ${signalId} in the server store`));
+    // Suggestions only: a picked reply still goes through /api/execute and the safety gate.
+    const thread = await assistant.summarizeThread({
+      signalId,
+      chatId: h.signal.chatId,
+      chatTitle: h.signal.chatTitle,
+      focusText: h.signal.distilledText,
+      direction: h.signal.detectedDirection,
+      coin: h.signal.detectedTicker,
+    });
+    res.json({ ok: true, thread });
+  });
+
+  // ---- voice price alerts ----
+  app.get('/api/alerts', (_req, res) => {
+    res.json({ ok: true, alerts: priceAlerts.list() });
+  });
+
+  app.post('/api/alerts', requireSession, async (req, res) => {
+    const body = (req.body ?? {}) as { text?: unknown; signalId?: unknown; coin?: unknown; targetPx?: unknown; direction?: unknown };
+    let coin: GlintCoin;
+    let targetPx: number;
+    let direction: PriceAlertDirection | null;
+    let sourceText: string;
+    if (body.text !== undefined) {
+      // Spoken / typed form: "tell me when ETH hits 1700" (the coin may come from the card on screen).
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (text.length < 2 || text.length > ALERT_TEXT_MAX) {
+        return sendError(res, apiError(400, 'BAD_REQUEST', `text (2-${ALERT_TEXT_MAX} chars) is required`));
+      }
+      const focusSignalId = optionalSignalId(body.signalId);
+      if (focusSignalId === undefined) return sendError(res, apiError(400, 'BAD_REQUEST', 'signalId must be a string (max 80 chars)'));
+      const defaultCoin = focusSignalId ? (signals.find((x) => x.signalId === focusSignalId)?.signal.detectedTicker ?? null) : null;
+      const parsed = parsePriceAlertCommand(text, defaultCoin);
+      if (!parsed) {
+        return sendError(res, apiError(400, 'ALERT_UNPARSEABLE', 'Could not read a price alert from that. Say for example: tell me when ETH hits 1700'));
+      }
+      ({ coin, targetPx, direction } = parsed);
+      sourceText = text;
+    } else {
+      // Structured form: { coin, targetPx, direction? }.
+      if (!isGlintCoin(body.coin)) {
+        return sendError(res, apiError(400, 'BAD_REQUEST', `Send { text } or { coin, targetPx, direction? }; coin must be one of ${GLINT_COINS.join(', ')}`));
+      }
+      const px = typeof body.targetPx === 'number' ? body.targetPx : typeof body.targetPx === 'string' && body.targetPx.trim() ? Number(body.targetPx) : NaN;
+      if (!Number.isFinite(px) || px <= 0) return sendError(res, apiError(400, 'BAD_REQUEST', 'targetPx must be a positive number'));
+      if (body.direction !== undefined && body.direction !== null && body.direction !== 'ABOVE' && body.direction !== 'BELOW') {
+        return sendError(res, apiError(400, 'BAD_REQUEST', 'direction must be ABOVE or BELOW (or omitted to infer it from the current price)'));
+      }
+      coin = body.coin.toUpperCase() as GlintCoin;
+      targetPx = px;
+      direction = body.direction ?? null;
+      sourceText = `${coin} ${direction ? direction.toLowerCase() : 'hits'} ${px} (structured request)`;
+    }
+
+    // The current testnet mid: stored as the creation price, and needed to turn "hits" into a side.
+    let mid: number | null = null;
+    let midError: string | null = null;
+    try {
+      const m = (await deps.marketData.getMids())[coin];
+      mid = typeof m === 'number' && m > 0 ? m : null;
+    } catch (err) {
+      midError = (err as Error).message;
+    }
+    if (direction === null) {
+      if (mid === null) {
+        return sendError(
+          res,
+          apiError(502, 'PRICE_UNAVAILABLE', `No Hyperliquid testnet price for ${coin} right now${midError ? ` (${midError})` : ''}, so "hits" cannot be read as above or below. Say above or below.`),
+        );
+      }
+      direction = inferDirection(targetPx, mid);
+    }
+    const created = priceAlerts.create({ coin, targetPx, direction, createdPx: mid, sourceText });
+    if ('error' in created) {
+      return sendError(
+        res,
+        created.error === 'ALERT_LIMIT'
+          ? apiError(409, 'ALERT_LIMIT', `You already have ${PRICE_ALERT_LIMITS.maxActive} active price alerts. Cancel one first.`)
+          : apiError(400, 'BAD_REQUEST', 'The target price must be a positive number'),
+      );
+    }
+    broadcastAlerts();
+    res.json({ ok: true, alert: created });
+  });
+
+  app.delete('/api/alerts/:id', requireSession, (req, res) => {
+    const cancelled = priceAlerts.cancel(String(req.params.id));
+    if (!cancelled) return sendError(res, apiError(404, 'ALERT_NOT_FOUND', 'No active price alert with this id'));
+    broadcastAlerts();
+    res.json({ ok: true, alert: cancelled });
+  });
+
   // ---- track record ----
   app.get('/api/track-record', async (req, res) => {
     if (!deps.trackRecord) return sendError(res, apiError(503, 'TRACK_RECORD_DISABLED', 'Track record store is disabled'));
@@ -1665,6 +2161,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         hyperliquidAgent: deps.hl.isConfigured(),
         hyperliquidNetwork: 'testnet',
       },
+      sizingOperatorEnabled: sizeByRecordOperator,
       orderProtection: st.orderProtection,
     };
     res.json(body);
@@ -1672,6 +2169,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   app.post('/api/miniapp/settings', (req, res) => {
     const body = (req.body ?? {}) as { settings?: unknown; orderProtection?: unknown };
+    const sizeKey = () => `${sizingEnabled()}:${baseNotionalUsd()}`;
+    const sizeKeyBefore = sizeKey();
     const r = deps.settings.saveSettings(body.settings, ceilings);
     const adjusted = [...r.adjusted];
     let orderProtection = deps.settings.get().orderProtection;
@@ -1681,6 +2180,11 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       adjusted.push(...p.adjusted);
     }
     res.json({ ok: true, settings: r.settings, adjusted, orderProtection });
+    // The entry size on every card follows these settings (sizing toggle, max order size): push
+    // re-hydrated cards so the glasses show the size an entry would really use.
+    if (sizeKey() !== sizeKeyBefore) {
+      void refreshAllAndBroadcast().catch((err: Error) => log(`[signals] refresh after settings change failed: ${err.message}`));
+    }
   });
 
   app.post('/api/miniapp/follow', (req, res) => {
@@ -1744,12 +2248,21 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       if (botToken && ownerIds.length === 0) {
         log('[glint] GLINT_TELEGRAM_OWNER_IDS is empty: /pair and the Mini App refuse everyone. Send /pair to the bot to learn your user id.');
       }
+      // Never the keys: only which provider / model answers and whether a wallet address is set.
+      log(
+        `[glint] assistant=${assistant.provider}${assistant.model ? ` (${assistant.model})` : ' (no model: rule-based answers)'} ` +
+          `ton-wallet=${tonBalance.configured ? 'configured' : 'not set'} size-by-record=${sizeByRecordOperator ? 'on' : 'off (GLINT_SIZE_BY_RECORD)'}`,
+      );
       telegram?.start();
       if (telegramError && botToken) log(`[telegram] ${telegramError}`);
       if (accountAddress) {
         void runGuardianOnce();
         timers.push(setInterval(() => void runGuardianOnce(), guardianPollMs));
       }
+      // Price alerts only need public mids, so they run without a Hyperliquid account too.
+      const checkAlerts = () => runPriceAlertsOnce().catch((err: Error) => log(`[price-alerts] check failed: ${err.message}`));
+      void checkAlerts();
+      timers.push(setInterval(checkAlerts, guardianPollMs));
       if (deps.trackRecord) {
         const tr = deps.trackRecord;
         const resolve = () => tr.resolvePending().catch((err: Error) => log(`[track-record] resolve failed: ${err.message}`));
@@ -1771,6 +2284,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     },
     ingestTelegramMessage,
     runGuardianOnce,
+    runPriceAlertsOnce,
     getPairing: () => {
       syncPairingFromManager();
       return pairingSession;
