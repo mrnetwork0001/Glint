@@ -1014,7 +1014,9 @@ export class GlintHudController {
       hydrated.signal,
       hydrated.hyperliquid,
       hydrated.polymarket,
-      hydrated.gramWallet
+      hydrated.gramWallet,
+      // Same default size the server uses for this sender, so the local preview matches its draft.
+      hydrated.sizing ? { notionalUsd: hydrated.sizing.notionalUsd } : {}
     );
     await this.enterSafetyGate(hydrated, compiled, 'voice', source, text);
   }
