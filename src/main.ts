@@ -23,15 +23,20 @@ import {
 import {
   connectRealtime,
   createGlintApi,
+  toAskOutcome,
   toCloseOutcome,
   toExecuteOutcome,
   toPreviewOutcome,
+  toPriceAlertOutcome,
+  toThreadOutcome,
   toTranscribeOutcome,
+  toWalletOutcome,
   type RealtimeStatus,
 } from './hud/glint_api.ts';
 import { G2_DISPLAY, generateSparklineRawData, sanitizeForG2Font } from './hud/pretext_layout.ts';
 import { isHlTestnetExplorerUrl } from './miniapp/api_types.ts';
 import type { ExecutionReceipt, HydratedSignal, PairingSession, SafetyCheckItem, SmartDraft } from './types/glint.ts';
+import type { PriceAlertEvent } from './types/glint_plus.ts';
 
 const API_BASE: string = (import.meta.env?.VITE_GLINT_API_BASE as string | undefined) ?? '';
 const api = createGlintApi({ base: API_BASE });
@@ -188,7 +193,12 @@ const hud = new GlintHudController({
       }
       return toCloseOutcome(r, req.coin, req.fraction);
     },
-    onTranscribePcm: async (chunks) => toTranscribeOutcome(await api.transcribe(chunks)),
+    // The signal on screen (null when voice is used without one) is not needed for transcription.
+    onTranscribePcm: async (chunks, _hydrated) => toTranscribeOutcome(await api.transcribe(chunks)),
+    onWallet: async () => toWalletOutcome(await api.wallet()),
+    onAsk: async (question, focusSignalId) => toAskOutcome(await api.ask(question, focusSignalId)),
+    onThreadAssist: async (signalId) => toThreadOutcome(await api.threadAssist(signalId)),
+    onCreatePriceAlert: async (text, focusSignalId) => toPriceAlertOutcome(await api.createAlert(text, focusSignalId)),
   },
 });
 
@@ -1165,6 +1175,10 @@ function onStreamEvent(event: string, data: unknown): void {
     case 'position_closed':
       void loadGuardian();
       break;
+    case 'price_alert':
+      // A price alert the wearer set has fired: the HUD shows it (or holds it while busy).
+      void hud.pushPriceAlert(data as PriceAlertEvent);
+      break;
     default:
       break;
   }
@@ -1184,6 +1198,8 @@ function bindStaticEvents(): void {
   });
   $('btn-digest')?.addEventListener('click', () => bridge.emitMenuClick(5));
 
+  // Typed commands take the same route as speech: the HUD classifies them (trade, question,
+  // price alert, wallet, busy mode, thread summary) before anything is compiled.
   const runTyped = (text: string) => {
     const t = text.trim();
     if (t.length >= 2) void hud.applyVoiceTranscript(t, 'TYPED');
