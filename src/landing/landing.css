@@ -5,90 +5,17 @@
  * for callout numbers and figure markers, one blue for dimension lines.
  * The G2 phosphor green appears only inside the dark display plates.
  *
- * Uses the spacing / layout / G2 tokens from src/design/tokens.css and adds
- * landing-only tokens below. Fonts: IBM Plex (SIL OFL 1.1), self-hosted in
- * landing/fonts/.
+ * Uses the palette / spacing / layout / G2 tokens from src/design/tokens.css
+ * and adds landing-only tokens below. Fonts: IBM Plex (SIL OFL 1.1), declared
+ * once in src/design/fonts.css, files in landing/fonts/.
  */
-
-/* ---------------------------------------------------------------------- */
-/* Fonts                                                                  */
-/* ---------------------------------------------------------------------- */
-
-@font-face {
-  font-family: "IBM Plex Sans";
-  src: url("../../landing/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  src: url("../../landing/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  src: url("../../landing/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "IBM Plex Sans Condensed";
-  src: url("../../landing/fonts/ibm-plex-sans-condensed-latin-500-normal.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "IBM Plex Sans Condensed";
-  src: url("../../landing/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "IBM Plex Mono";
-  src: url("../../landing/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "IBM Plex Mono";
-  src: url("../../landing/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
 
 /* ---------------------------------------------------------------------- */
 /* Landing-only tokens                                                    */
 /* ---------------------------------------------------------------------- */
 
 :root {
-  color-scheme: light;
-
-  --paper: #f2efe8;
-  --paper-2: #e9e5dc;
-  --paper-3: #dfdace;
-  --ink: #1b1a17;
-  --ink-2: #47443e;
-  --ink-3: #69655d;        /* 4.9:1 on paper */
-  --rule: #1b1a17;
-  --rule-soft: #c9c3b6;
-  --rule-faint: #e3ded4;
-
-  --signal: #d2440f;       /* callouts, figure markers. 4.8:1 on paper */
-  --signal-strong: #b13a0c;
-  --blue: #1f48a3;         /* dimension lines, focus. 7.6:1 on paper */
-
-  --font-text: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
-  --font-cond: "IBM Plex Sans Condensed", "IBM Plex Sans", "Arial Narrow", sans-serif;
-  --font-code: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-
+  /* Paper, ink, signal and blue live in src/design/tokens.css (shared with the console). */
   --col-gap: clamp(1rem, 0.5rem + 1.2vw, 1.5rem);
   --nav-h: 3.5rem;
   --sec-pad: clamp(4rem, 2.5rem + 5vw, 7rem);
