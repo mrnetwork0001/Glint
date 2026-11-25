@@ -8,8 +8,9 @@
 > - **Track 01 · Messaging & News:** Telegram (Accounts, Bots, Channels, Mini Apps)  
 > - **Track 02 · Crypto & DeFi:** Hyperliquid (Testnet) · Polymarket · Gram Wallet  
 > - **Special Prize:** Best Telegram Integration ($1,000 USDT)  
+> - **Presented for (positioning updated Nov 25):** the Exchanges and AI Assistants categories. The integrations above are unchanged; see "Additions on Nov 25" below for the assistant features.  
 > - **Overall Target:** Grand Prize ($2,000 USDT + 2 pairs of Even G2 + Fast-Track VC Pitch to TVM Ventures)  
-> **Core Tech Stack:** `@evenrealities/even_hub_sdk` (`v0.0.16`) · `@evenrealities/pretext` (`v0.1.4`) · `@evenrealities/evenhub-cli` (`v0.2.0`) · `@evenrealities/evenhub-simulator` (`v0.9.5`) · `@maticsh/testing` (`v0.2.0`) · TypeScript · Vite · Node.js Express backend (`server/`) · Telegram Bot API (long polling) + Mini App · Hyperliquid Testnet API · Polymarket CLOB API · OpenAI / Groq Whisper STT  
+> **Core Tech Stack:** `@evenrealities/even_hub_sdk` (`v0.0.16`) · `@evenrealities/pretext` (`v0.1.4`) · `@evenrealities/evenhub-cli` (`v0.2.0`) · `@evenrealities/evenhub-simulator` (`v0.9.5`) · `@maticsh/testing` (`v0.2.0`) · TypeScript · Vite · Node.js Express backend (`server/`) · Telegram Bot API (long polling) + Mini App · Hyperliquid Testnet API · Polymarket CLOB API · OpenAI / Groq Whisper STT · Anthropic Messages API or Groq chat completions (read-only assistant) · toncenter (read-only TON balance)  
 > **License:** Apache 2.0 Open Source  
 > **Author:** Ifeanyichukwu Onwo (`mrnetwork`)  
 
@@ -80,6 +81,8 @@ Every frame is strictly measured with `@evenrealities/pretext` so no line ever o
 └────────────────────────────────────────────────────────┘
 ```
 
+As built: the fifth body line of this frame is the second opinion (`2ND: SUPPORTS | caller 70% | odds 68c | 24h +4.8%`), and the footer is `[TAP] Drafts [2x TAP] Wallet [HOLD] Voice [SWIPE] Next`. Double tap on the feed opens the wallet; swipe moves between signals.
+
 ### Frame 2: `INTENT_WRITE` (Silent R1 Ring Drafts OR 3-Word Voice)
 ```text
 ┌────────────────────────────────────────────────────────┐
@@ -91,6 +94,8 @@ Every frame is strictly measured with `@evenrealities/pretext` so no line ever o
 │ [SWIPE] Cycle Draft     [TAP] Select     [2x TAP] Back │
 └────────────────────────────────────────────────────────┘
 ```
+
+As built: when the selected draft is an entry, this frame also shows how its size was derived from the sender's record (`SIZE $60 = 0.25x | unproven caller (2 graded)`).
 
 ### Frame 3: `SAFETY_GATE` (Deterministic 1-Tap Confirmation)
 ```text
@@ -125,6 +130,45 @@ Every frame is strictly measured with `@evenrealities/pretext` so no line ever o
   - Live read + paper order logging on **Polymarket CLOB** (`https://clob.polymarket.com`) and optional **Gram Wallet** TON transfer request deep-links inside Telegram.
   - Hard caps on max order notional (`$500` testnet default) and leverage (`3x` max, including an already open position), plus an automatic TP/SL on every entry (9 checks in total, all on server-fetched data).
   - Atomic Dual-Write: executes the testnet trade and replies to the originating Telegram message with the verifiable order ID and PnL snapshot.
+
+---
+
+## Additions on Nov 25: assistant, wallet, alerts
+
+Seven features were added on top of the 3-frame loop. The README is the reference for behaviour; this section lists what the blueprint above does not cover.
+
+| # | Feature | Where | Model? |
+|---|---------|-------|--------|
+| 1 | **Ask Glint**: a spoken question answered in at most 3 lines of 48 ASCII characters from 9 read-only tools (wallet, signals, sender record, market, Polymarket, digest, price alerts, executions, chat messages). No trading tool exists. | `server/assistant/ask_glint.ts`, `llm.ts`, `ports.ts` | Claude (`ANTHROPIC_API_KEY`), else Groq (`GROQ_API_KEY`), else rules; any model failure falls back to rules, labelled `RULES` |
+| 2 | **Second opinion**: one line per signal from five factors (caller record, hourly funding, Polymarket odds, 24h momentum, own position). Verdict `SUPPORTS` / `MIXED` / `AGAINST` / `no data yet`. | `src/domain/second_opinion.ts` | Rules |
+| 3 | **Wallet glance + liquidation meter**: account value, positions with PnL and a 10-cell meter (full at 25% from liquidation), `!!` blink at or under the guardian threshold, read-only TON mainnet balance. | `src/domain/wallet_view.ts`, `server/venues/ton_balance.ts` | No |
+| 4 | **Voice price alerts**: "tell me when ETH hits 1700"; checked against testnet mids every `GLINT_GUARDIAN_POLL_MS`; 20 active, 7-day expiry; persisted to `data/price_alerts.json`. | `src/domain/price_alerts.ts`, `server/price_alert_store.ts` | Rules |
+| 5 | **Size by the sender's record**: 1x for a proven caller (5+ graded, 60%+ green), 0.5x mixed (45%+), 0.25x weak or unproven; only scales down; a spoken amount overrides it. | `src/domain/record_sizing.ts` | Rules |
+| 6 | **Busy mode**: only `LIQ_NEAR` and `PNL_STOP` alerts interrupt; signals, `PNL_TP` alerts and price alerts are held and summarized in a catch-up frame. State lives on the glasses client. | `src/domain/busy_mode.ts`, `src/hud/glint_hud.ts` | No |
+| 7 | **Thread summary + 3 suggested replies** from the last 40 messages of the chat; the picked reply goes through the safety gate and the undo. | `server/assistant/thread_assist.ts` | Same providers as 1 |
+
+**Voice routing.** `src/domain/voice_intent.ts` classifies every transcript before anything is compiled: BUSY, PRICE_ALERT, THREAD, WALLET, ASK, else TRADE (the existing compiler). An explicit reply ("reply ...", "tell him ...", "say ...", "message ...") always compiles to a Telegram reply, never to an order.
+
+**New HUD phases.** `WALLET`, `ASKING`, `ASK_ANSWER`, `THREAD_LOADING`, `THREAD`, `PRICE_ALERT`, `BUSY`, `CATCH_UP`. OS menu items 6 Wallet, 7 Thread summary, 8 Busy mode.
+
+**New routes** (session = the paired device's bearer token):
+
+| Route | Auth | Result |
+|-------|------|--------|
+| `GET /api/wallet` | none | `{ ok, wallet: WalletView }` |
+| `POST /api/ask` | session | `{ ok, answer: AskAnswer }`; one in flight, 20 per minute (`429 ASK_RATE_LIMITED`) |
+| `POST /api/assist/thread` | session | `{ ok, thread: ThreadAssist }` |
+| `GET /api/alerts` | none | active alerts + last 20 closed |
+| `POST /api/alerts` | session | `{ text, signalId? }` or `{ coin, targetPx, direction? }` |
+| `DELETE /api/alerts/:id` | session | cancel |
+
+Realtime events `price_alert` and `alerts` were added to `/api/stream`. `/api/health` reports `assistant`, `tonWallet`, `priceAlerts` and `sizing`. `/api/execute/preview` returns `secondOpinion` and `sizing`.
+
+**New env.** `ANTHROPIC_API_KEY`, `GLINT_ASSISTANT_MODEL` (default `claude-opus-5-5`), `GLINT_ASSISTANT_PROVIDER` (`claude` / `groq` / `rules`), `GLINT_GROQ_CHAT_MODEL`, `GLINT_TON_WALLET_ADDRESS`, `TONCENTER_API_KEY`, `GLINT_SIZE_BY_RECORD` (default on).
+
+**New shared types.** `src/types/glint_plus.ts`. **Tests.** 19 vitest files, 752 tests (1 opt-in live test skipped), all network mocked.
+
+**Not yet verified with real keys:** the assistant with Claude or Groq, a real Hyperliquid testnet order, the Telegram round trip, speech to text and the toncenter balance. See README section 6.
 
 ---
 
