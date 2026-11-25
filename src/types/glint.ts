@@ -8,6 +8,8 @@
  *    Nothing in the server ever synthesizes an order hash.
  */
 
+import type { RecordSizing, SecondOpinion } from './glint_plus.ts';
+
 export type HudPhase =
   | 'GLANCE_READ'
   | 'INTENT_WRITE'
@@ -144,6 +146,10 @@ export interface HydratedSignal {
   invoice?: { amount: number; asset: 'TON' | 'USDT'; matched: string } | null;
   /** Epoch ms of the last server hydration. */
   hydratedAt?: number;
+  /** Second opinion for the signal's own direction (null when the call is NEUTRAL). */
+  secondOpinion?: SecondOpinion | null;
+  /** How the one-tap entry size was derived from the sender's graded record. */
+  sizing?: RecordSizing | null;
 }
 
 export interface OrderSpec {

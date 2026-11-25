@@ -1,0 +1,226 @@
+/**
+ * Shared types for the assistant-era features (browser + server). No secrets, no Node-only imports.
+ *
+ *   1. Ask Glint           -> AskAnswer
+ *   2. Second opinion      -> SecondOpinion
+ *   3. Wallet glance       -> WalletView
+ *   4. Voice price alerts  -> PriceAlert, PriceAlertEvent
+ *   5. Size by record      -> RecordSizing
+ *   6. Busy mode           -> BusyState, HeldSummary
+ *   7. Thread summary      -> ThreadAssist
+ *
+ * Honesty rules (same as ./glint.ts): a value is only reported as LIVE when it came from the
+ * upstream API on this request; anything computed without a language model is labelled RULES.
+ */
+import type { GlintCoin } from './glint.ts';
+
+/* ------------------------------------------------------------------------ */
+/* 2. Second opinion                                                        */
+/* ------------------------------------------------------------------------ */
+
+/** How one piece of evidence relates to the trade direction being considered. */
+export type OpinionStance = 'FOR' | 'AGAINST' | 'NEUTRAL' | 'NA';
+export type OpinionVerdict = 'SUPPORTS' | 'MIXED' | 'AGAINST' | 'NO_DATA';
+export type OpinionFactorId = 'CALLER' | 'FUNDING' | 'ODDS' | 'MOMENTUM' | 'POSITION';
+
+export interface OpinionFactor {
+  id: OpinionFactorId;
+  stance: OpinionStance;
+  /** HUD fragment, <= 18 ASCII chars, e.g. "caller 38%", "funding vs you", "odds 41c". */
+  short: string;
+  /** Full plain sentence for the companion, e.g. "Caller is 3 of 8 green over 30 days (38%)." */
+  detail: string;
+}
+
+export interface SecondOpinion {
+  direction: 'LONG' | 'SHORT';
+  coin: GlintCoin;
+  verdict: OpinionVerdict;
+  /** Always one entry per OpinionFactorId that could be evaluated or was unavailable (stance NA). */
+  factors: OpinionFactor[];
+  /** One ASCII HUD line, <= 50 chars, e.g. "2ND: AGAINST | caller 38% | funding vs you". */
+  hudLine: string;
+}
+
+/* ------------------------------------------------------------------------ */
+/* 5. Size by the sender's record                                           */
+/* ------------------------------------------------------------------------ */
+
+export type SizingTier = 'PROVEN' | 'MIXED' | 'WEAK' | 'UNPROVEN';
+
+export interface RecordSizing {
+  /** False when the user turned the feature off: notionalUsd === baseNotionalUsd. */
+  enabled: boolean;
+  tier: SizingTier;
+  multiplier: number;
+  /** The default notional before sizing (already capped by the user's limit). */
+  baseNotionalUsd: number;
+  /** The notional the one-tap entry draft uses. Never above baseNotionalUsd. */
+  notionalUsd: number;
+  /** One ASCII HUD line, <= 50 chars, e.g. "SIZE $60 = 0.25x | unproven caller (2 graded)". */
+  hudLine: string;
+  /** Plain sentence for the companion. */
+  reason: string;
+}
+
+/* ------------------------------------------------------------------------ */
+/* 3. Wallet glance + liquidation meter                                     */
+/* ------------------------------------------------------------------------ */
+
+export type LiqLevel = 'SAFE' | 'WATCH' | 'DANGER' | 'NA';
+
+export interface WalletPosition {
+  coin: string;
+  side: 'LONG' | 'SHORT';
+  /** Absolute size in coin units. */
+  size: number;
+  entryPx: number;
+  markPx: number | null;
+  positionValueUsd: number;
+  unrealizedPnlUsd: number;
+  leverage: number;
+  liquidationPx: number | null;
+  /** Distance from mark to liquidation as % of mark; null when HL reports no liquidation price. */
+  liqDistancePct: number | null;
+  liqLevel: LiqLevel;
+  /** ASCII meter, e.g. "[####------]". Full = far from liquidation. "[  n/a   ]" style when NA. */
+  meter: string;
+  /** One ASCII HUD line, <= 50 chars, e.g. "ETH LONG 0.5 +$12 LIQ [###-------] 8.2%". */
+  hudLine: string;
+}
+
+export interface WalletTon {
+  /** NOT_CONFIGURED = GLINT_TON_WALLET_ADDRESS is not set. */
+  status: 'LIVE' | 'NOT_CONFIGURED' | 'UNAVAILABLE';
+  address: string | null;
+  balanceTon: number | null;
+  usdValue: number | null;
+  error: string | null;
+}
+
+export interface WalletView {
+  /** NOT_CONFIGURED = no HL_TESTNET_ACCOUNT_ADDRESS; UNAVAILABLE = the HL request failed. */
+  status: 'LIVE' | 'NOT_CONFIGURED' | 'UNAVAILABLE';
+  network: 'HYPERLIQUID_TESTNET';
+  account: string | null;
+  accountValueUsd: number | null;
+  marginUsedUsd: number | null;
+  totalUnrealizedPnlUsd: number | null;
+  /** Sorted most dangerous first (smallest liqDistancePct), positions without a liq price last. */
+  positions: WalletPosition[];
+  /** Worst liquidation level across positions (NA when flat). */
+  worstLiqLevel: LiqLevel;
+  ton: WalletTon;
+  /** HUD header, <= 50 ASCII chars, e.g. "WALLET | HL testnet $1,234.56 | uPnL +$12". */
+  headerLine: string;
+  /** HUD body: one line per position, then the TON line. Each <= 50 ASCII chars. */
+  hudLines: string[];
+  fetchedAt: number;
+  error: string | null;
+}
+
+/* ------------------------------------------------------------------------ */
+/* 4. Voice price alerts                                                    */
+/* ------------------------------------------------------------------------ */
+
+export type PriceAlertDirection = 'ABOVE' | 'BELOW';
+export type PriceAlertStatus = 'ACTIVE' | 'TRIGGERED' | 'CANCELLED' | 'EXPIRED';
+
+export interface PriceAlert {
+  id: string;
+  coin: GlintCoin;
+  targetPx: number;
+  direction: PriceAlertDirection;
+  status: PriceAlertStatus;
+  createdAt: number;
+  /** Mark price when the alert was created (null if unknown). */
+  createdPx: number | null;
+  /** The spoken / typed text it was created from. */
+  sourceText: string;
+  expiresAt: number;
+  triggeredAt: number | null;
+  triggeredPx: number | null;
+  /** One ASCII HUD line, <= 50 chars, e.g. "ETH above $1,700 (now $1,680)". */
+  hudLine: string;
+}
+
+/** Payload of the `price_alert` realtime event. */
+export interface PriceAlertEvent {
+  alert: PriceAlert;
+  markPx: number;
+  at: number;
+  /** e.g. "ETH crossed above $1,700 | now $1,702". <= 50 ASCII chars. */
+  hudLine: string;
+}
+
+/* ------------------------------------------------------------------------ */
+/* 1 + 7. Assistant                                                         */
+/* ------------------------------------------------------------------------ */
+
+/** Who produced an assistant answer. RULES = deterministic fallback, no language model. */
+export type AssistSource = 'CLAUDE' | 'GROQ' | 'RULES';
+
+export interface AskAnswer {
+  question: string;
+  /** Plain answer text (the lines joined with a space). */
+  answer: string;
+  /** 1-3 ASCII lines for the HUD, each <= 48 chars. */
+  lines: string[];
+  source: AssistSource;
+  /** Model id when a language model answered, else null. */
+  model: string | null;
+  /** Names of the read-only tools the answer used, in call order. */
+  toolsUsed: string[];
+  ms: number;
+  /** Honest caveat for the companion, e.g. "No AI key configured: rule-based answer." */
+  note: string | null;
+}
+
+export interface ThreadAssist {
+  signalId: string;
+  chatTitle: string;
+  /** How many recent messages of that chat were summarized. */
+  messageCount: number;
+  /** One line, <= 96 ASCII chars. */
+  summary: string;
+  /** Exactly 3 suggested replies, each <= 60 ASCII chars. */
+  replies: string[];
+  source: AssistSource;
+  model: string | null;
+  ms: number;
+  note: string | null;
+}
+
+/* ------------------------------------------------------------------------ */
+/* 6. Busy mode (state lives on the glasses client)                         */
+/* ------------------------------------------------------------------------ */
+
+export interface BusyState {
+  enabled: boolean;
+  since: number | null;
+  /** Auto-off time (epoch ms), or null = until turned off. */
+  until: number | null;
+}
+
+/** What was held back while busy mode was on. */
+export interface HeldSummary {
+  signals: number;
+  alerts: number;
+  priceAlerts: number;
+  /** Up to 4 ASCII HUD lines, each <= 50 chars, newest first. */
+  hudLines: string[];
+}
+
+/* ------------------------------------------------------------------------ */
+/* Voice routing                                                            */
+/* ------------------------------------------------------------------------ */
+
+/** What a spoken / typed command is, before anything is compiled or sent. */
+export type VoiceIntent =
+  /** A trade / reply command for compileVoiceCommand (the existing path). */
+  | { kind: 'TRADE' }
+  | { kind: 'ASK'; question: string }
+  | { kind: 'PRICE_ALERT'; text: string }
+  | { kind: 'WALLET' }
+  | { kind: 'BUSY'; enable: boolean; minutes: number | null }
+  | { kind: 'THREAD' };
