@@ -1,7 +1,7 @@
 {
   "name": "glint",
   "version": "1.0.0",
-  "description": "Glint \u2014 Telegram-to-Market Context & 1-Tap Execution HUD for Even Realities G2 Smart Glasses",
+  "description": "Glint — Telegram-to-Market Context & 1-Tap Execution HUD for Even Realities G2 Smart Glasses",
   "type": "module",
   "license": "Apache-2.0",
   "author": "Ifeanyichukwu Onwo (mrnetwork)",
@@ -20,6 +20,7 @@
     "build:site": "vite build --config vite.site.config.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@evenrealities/even_hub_sdk": "^0.0.16",
     "@evenrealities/pretext": "^0.1.4",
     "@nktkas/hyperliquid": "^0.33.3",
