@@ -5,7 +5,7 @@
  *   issues via /pair) and type it on the glasses companion, which verifies it.
  * - Follow / unfollow the chats Glint listens to.
  * - Risk limits (only stricter than $500 / 3x / 35 bps), guardian thresholds,
- *   noise filter.
+ *   noise filter, sizing by the caller's record.
  * - Recent executions with Hyperliquid TESTNET explorer links.
  *
  * Every API call sends `Authorization: tma <Telegram.WebApp.initData>`; the
@@ -597,6 +597,20 @@ function renderNoise(draft: MiniAppSettings): HTMLElement {
   );
 }
 
+function renderSizing(draft: MiniAppSettings, operatorEnabled: boolean): HTMLElement {
+  return card(
+    'Order size',
+    toggle(
+      "Size by the caller's record",
+      draft.sizing?.byRecord ?? true,
+      (value) => updateDraft((d) => void (d.sizing = { byRecord: value })),
+      operatorEnabled
+        ? 'Proven callers get your full default size; mixed, weak or unproven callers get half or a quarter. An amount you say always wins.'
+        : 'Turned off on the server (GLINT_SIZE_BY_RECORD=0): every caller gets your default size.',
+    ),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Executions
 // ---------------------------------------------------------------------------
@@ -694,6 +708,7 @@ function render(): void {
     renderRisk(state.draft, s.ceilings),
     renderGuardian(state.draft),
     renderNoise(state.draft),
+    renderSizing(state.draft, s.sizingOperatorEnabled !== false),
     renderExecutions(),
     h('p', { class: 'tma-footer tma-hint' }, 'Glint trades on Hyperliquid TESTNET only. The safety gate re-checks every order on the server.'),
   );
