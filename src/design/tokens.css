@@ -131,6 +131,10 @@
   --container-lg: 72rem;   /* 1152 - default page width */
   --container-xl: 80rem;   /* 1280 */
   --gutter: clamp(1.25rem, 0.6rem + 2.8vw, 2.5rem);
+  /* Side margin of a page column: half of the old centred-container margin
+     ((viewport - container) / 2), never below 1rem. */
+  --page-inset-lg: max(1rem, calc(var(--gutter) / 2), calc((100vw - var(--container-lg)) / 4));
+  --page-inset-xl: max(1rem, calc(var(--gutter) / 2), calc((100vw - var(--container-xl)) / 4));
 
   /* ---- Radii ---- */
   --radius-xs: 3px;
