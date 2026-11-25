@@ -326,6 +326,15 @@ export function compileVoiceCommand(
   const spokenAmount = numMatch ? Number(numMatch[1]) : o.notionalUsd;
   const coin: GlintCoin = spokenCoin(clean) ?? hl.coin;
 
+  // Case 0: Pure Telegram reply ("reply ...", "tell him ..."). Checked FIRST: the words after an
+  // explicit reply verb are message text, so "reply no thanks, I will close if it breaks" must
+  // never compile to a close order or a paper bet.
+  if (/^(reply|tell|say|message)\b/i.test(clean)) {
+    const msgBody =
+      clean.replace(/^(reply|tell(\s+him|\s+her|\s+them)?|say|message)\s*:?\s*/i, '').trim() || 'Copy that.';
+    return replyDraft(1, `VOICE TG Reply: "${clip(msgBody, 60)}"`, `VOICE TG REPLY: "${clip(msgBody, 50)}"`, msgBody, 'VOICE_STT');
+  }
+
   // Case 1: Close ("close half", "close", "exit", "trim")
   if (/\b(close|exit|trim|flatten)\b/.test(lower)) {
     const fraction = /\b(half|50|trim)\b/.test(lower) ? 0.5 : 1;
@@ -350,14 +359,7 @@ export function compileVoiceCommand(
     return gramDraft(1, gram, numMatch ? spokenAmount : gram.suggestedUsdt, 'VOICE_STT');
   }
 
-  // Case 4: Pure Telegram reply ("reply ...", "tell him ...")
-  if (/^(reply|tell|say|message)\b/i.test(clean)) {
-    const msgBody =
-      clean.replace(/^(reply|tell(\s+him|\s+her|\s+them)?|say|message)\s*:?\s*/i, '').trim() || 'Copy that.';
-    return replyDraft(1, `VOICE TG Reply: "${clip(msgBody, 60)}"`, `VOICE TG REPLY: "${clip(msgBody, 50)}"`, msgBody, 'VOICE_STT');
-  }
-
-  // Case 5: Directional perp entry ("long eth 250", "short sol 200", "buy 300")
+  // Case 4: Directional perp entry ("long eth 250", "short sol 200", "buy 300")
   const isShort = /\b(short|sell|hedge)\b/.test(lower);
   return entryDraft(1, hl, coin, !isShort, spokenAmount, o, 'VOICE_STT');
 }
