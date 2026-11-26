@@ -17,6 +17,8 @@ import {
   GlintHudController,
   WALLET_REFRESH_MS,
   WALLET_TICK_MS,
+  HUD_WRITE_BURST,
+  HUD_WRITE_INTERVAL_MS,
   assistLabel,
   clockLabel,
   type AskOutcome,
@@ -69,7 +71,7 @@ function makeHud(bridge: FakeBridge, callbacks: GlintHudCallbacks = {}, signals 
     signals,
     pairing: { ...DEFAULT_PAIRING_SESSION },
     callbacks,
-    undoTickMs: 5,
+    undoTickMs: 5, hudWriteIntervalMs: 0,
   });
 }
 
@@ -286,7 +288,7 @@ describe('voice routing: classifyVoiceIntent decides before anything is compiled
     await hud.applyVoiceTranscript('Long ETH 300', 'TYPED');
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
     expect(bridge.text('main')).toContain('BUY $300 ETH');
-    expect(bridge.text('main')).toContain('TYPED COMMAND (not speech): "Long ETH 300"');
+    expect(bridge.text('main')).toContain('TYPED (not speech): "Long ETH 300"');
     // "tell him ..." and "reply ..." stay Telegram replies, never a question or an alert.
     await hud.applyVoiceTranscript('tell him I am in', 'TYPED');
     expect(hud.getSnapshot().activeDraft?.actionType).toBe('TG_REPLY_ONLY');
@@ -408,7 +410,7 @@ describe('voice routing: classifyVoiceIntent decides before anything is compiled
   it('BUSY turns busy mode on (with a spoken duration) and off', async () => {
     const bridge = new FakeBridge();
     const now = Date.now();
-    const hud = new GlintHudController({ bridge, signals: getInitialHydratedSignals(), pairing: { ...DEFAULT_PAIRING_SESSION }, now: () => now });
+    const hud = new GlintHudController({ bridge, signals: getInitialHydratedSignals(), pairing: { ...DEFAULT_PAIRING_SESSION }, now: () => now, hudWriteIntervalMs: 0 });
     await hud.init();
     await hud.applyVoiceTranscript('quiet for 30 minutes', 'STT');
     expect(hud.getSnapshot().phase).toBe('BUSY');
@@ -448,7 +450,7 @@ describe('voice with no signal on screen', () => {
     const hud = makeHud(bridge, { onTranscribePcm, onAsk: s.onAsk }, []);
     await hud.init();
     expect(bridge.text('hdr')).toBe('GLINT | WAITING FOR SIGNALS');
-    expect(bridge.text('ftr')).toContain('[HOLD] Voice');
+    expect(bridge.text('ftr')).toContain('HOLD voice');
     assertFrameFits(bridge);
 
     bridge.hold();
@@ -530,7 +532,7 @@ describe('voice capture housekeeping', () => {
         checked += 1;
       }
     }
-    expect(checked).toBeGreaterThanOrEqual(10);
+    expect(checked).toBe(7); // 2 trade + 2 ask with a signal, 2 ask + 1 alert without
     expect(classifyVoiceIntent('Wallet').kind).toBe('WALLET');
     expect(classifyVoiceIntent('Busy mode on').kind).toBe('BUSY');
     expect(classifyVoiceIntent('How is my ETH?').kind).toBe('ASK');
@@ -572,7 +574,7 @@ describe('voice capture housekeeping', () => {
     await wait();
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
     expect(bridge.text('main')).toContain('BUY $250 ETH');
-    expect(bridge.text('main')).toContain('VOICE (speech-to-text): "Long ETH 250"');
+    expect(bridge.text('main')).toContain('VOICE: "Long ETH 250"');
     hud.destroy();
   });
 
@@ -614,20 +616,19 @@ describe('voice capture housekeeping', () => {
     bridge.hold();
     await wait();
     expect(bridge.audioOpen).toBe(true);
-    bridge.menu(6);
+    bridge.menu(2);
     await wait();
     expect(bridge.audioOpen).toBe(false);
     expect(hud.getSnapshot().micActive).toBe(false);
     expect(hud.getSnapshot().phase).toBe('WALLET');
 
-    for (const item of [1, 4, 7]) {
-      bridge.tap();
-      await wait();
-      bridge.menu(item);
-      await wait();
-      expect(hud.getSnapshot().notice).toBe('No signal on screen for that command.');
-      expect(bridge.text('main')).toContain('Nothing was compiled or sent.');
-    }
+    // Thread summary is the one menu item that needs a signal.
+    bridge.tap();
+    await wait();
+    bridge.menu(3);
+    await wait();
+    expect(hud.getSnapshot().notice).toBe('No signal on screen for that command.');
+    expect(bridge.text('main')).toContain('Nothing was compiled or sent.');
     bridge.assertNoViolations();
     hud.destroy();
   });
@@ -656,17 +657,19 @@ describe('voice capture housekeeping', () => {
 /* --------------------------------- wallet --------------------------------- */
 
 describe('wallet glance', () => {
-  it('double tap on the feed opens the wallet, tap returns; swipe still moves between signals', async () => {
+  it('double tap on the feed does nothing (reserved by the glasses); the menu and the word "wallet" open the wallet', async () => {
     const bridge = new FakeBridge();
     const s = spies();
     const hud = makeHud(bridge, { onWallet: s.onWallet });
     await hud.init();
     // While the link is not live its status is kept and the gesture hints give way.
-    expect(bridge.text('ftr')).toBe('[TAP] Drafts [2x] Wallet [HOLD] Voice | CONNECTING');
+    expect(bridge.text('ftr')).toBe('TAP drafts  SWIPE next  HOLD voice | CONNECTING');
     await hud.setLinkStatus('LIVE');
-    expect(bridge.text('ftr')).toBe('[TAP] Drafts [2x TAP] Wallet [HOLD] Voice [SWIPE] Next');
+    expect(bridge.text('ftr')).toBe('TAP drafts  SWIPE next  HOLD voice');
     await hud.setDigest({ totalCount: 12, chats: [] });
-    expect(bridge.text('ftr')).toBe('[TAP] Drafts [2x] Wallet [HOLD] Voice [SWIPE] Next | DIGEST 12');
+    expect(bridge.text('ftr')).toBe('TAP drafts  SWIPE next  HOLD voice | DIGEST 12');
+    // The first page never advertises a double tap: the glasses use it there for their exit dialog.
+    expect(bridge.text('ftr')).not.toMatch(/2x|double/i);
     assertFrameFits(bridge);
     await hud.setDigest({ totalCount: 0, chats: [] });
 
@@ -677,17 +680,30 @@ describe('wallet glance', () => {
     await wait();
     expect(hud.getSnapshot().activeSignalIndex).toBe(0);
 
+    const before = bridge.calls.length;
     bridge.doubleTap();
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    expect(hud.getSnapshot().activeSignalIndex).toBe(0);
+    expect(s.onWallet).not.toHaveBeenCalled();
+    expect(bridge.calls.length).toBe(before); // nothing was drawn, started or stored
+
+    bridge.menu(2);
     await wait();
     const snap = hud.getSnapshot();
     expect(snap.phase).toBe('WALLET');
-    expect(snap.activeSignalIndex).toBe(0); // double tap no longer means "next signal"
     expect(snap.wallet?.accountValueUsd).toBe(1234.56);
     expect(bridge.text('hdr')).toBe('WALLET | HL testnet $1,234.56 | uPnL -$35');
     expect(mainLines(bridge)).toEqual(['!! ETH LONG 0.5 -$40 LIQ [#---------] 3.1%', 'SOL LONG 0.5 +$5 LIQ [#######---] 18%', 'TON 12.50 ($68.75)']);
-    expect(bridge.text('ftr')).toBe('!! = near liquidation  |  [TAP] Back');
+    expect(bridge.text('ftr')).toBe('TAP back  !! = near liquidation');
     assertFrameFits(bridge);
 
+    // In the wallet (not the first page) a double tap still means back.
+    bridge.doubleTap();
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    await hud.applyVoiceTranscript('wallet', 'STT');
+    expect(hud.getSnapshot().phase).toBe('WALLET');
     bridge.tap();
     await wait();
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
@@ -695,19 +711,24 @@ describe('wallet glance', () => {
     hud.destroy();
   });
 
-  it('the idle frame opens the wallet with a double tap too', async () => {
+  it('the idle frame leaves double tap alone too, and points to the menu for the wallet', async () => {
     const bridge = new FakeBridge();
     const s = spies();
     const hud = makeHud(bridge, { onWallet: s.onWallet }, []);
     await hud.init();
-    expect(bridge.text('ftr')).toBe('[2x TAP] Wallet [HOLD] Voice [MENU] More | CONNECTING');
+    expect(bridge.text('ftr')).toBe('HOLD voice  MENU wallet, busy, digest | CONNECTING');
     bridge.doubleTap();
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    expect(s.onWallet).not.toHaveBeenCalled();
+    bridge.menu(2);
     await wait();
     expect(hud.getSnapshot().phase).toBe('WALLET');
     bridge.doubleTap();
     await wait();
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
     expect(bridge.text('hdr')).toBe('GLINT | WAITING FOR SIGNALS');
+    assertFrameFits(bridge);
     hud.destroy();
   });
 
@@ -717,13 +738,13 @@ describe('wallet glance', () => {
     const onWallet = vi.fn(async (): Promise<WalletOutcome> => ({ ok: true, wallet: makeWallet(6) })); // 6 positions + TON = 7 lines
     const hud = makeHud(bridge, { onWallet });
     await hud.init();
-    bridge.menu(6);
+    bridge.menu(2);
     await settle();
     expect(hud.getSnapshot().phase).toBe('WALLET');
     expect(onWallet).toHaveBeenCalledTimes(1);
     expect(mainLines(bridge)).toHaveLength(5);
     expect(mainLines(bridge)[0]).toBe('!! ETH LONG 0.5 -$40 LIQ [#---------] 3.1%');
-    expect(bridge.text('ftr')).toBe('[SWIPE] Page 1/2  |  !! = near liquidation  |  [TAP] Back');
+    expect(bridge.text('ftr')).toBe('SWIPE page 1/2  TAP back  !! = near liquidation');
     assertFrameFits(bridge);
 
     // Blink: a text-only update of the main container, never a sparkline redraw.
@@ -740,11 +761,11 @@ describe('wallet glance', () => {
     bridge.swipe('down');
     await settle();
     expect(mainLines(bridge)).toEqual(['LINK LONG 0.5 +$5 LIQ [#######---] 18%', 'TON 12.50 ($68.75)']);
-    expect(bridge.text('ftr')).toContain('[SWIPE] Page 2/2');
+    expect(bridge.text('ftr')).toContain('SWIPE page 2/2');
     assertFrameFits(bridge);
     bridge.swipe('down');
     await settle();
-    expect(bridge.text('ftr')).toContain('[SWIPE] Page 1/2');
+    expect(bridge.text('ftr')).toContain('SWIPE page 1/2');
 
     // Refresh every 10 s while the frame is open.
     await vi.advanceTimersByTimeAsync(WALLET_REFRESH_MS - 2 * WALLET_TICK_MS);
@@ -824,7 +845,7 @@ describe('wallet glance', () => {
     await hud2.openWallet();
     expect(bridge2.text('hdr')).toBe('WALLET | Hyperliquid data unavailable');
     expect(bridge2.text('main')).toBe('Hyperliquid unavailable: HTTP 502\nTON balance unavailable');
-    expect(bridge2.text('ftr')).toBe('[TAP] Back');
+    expect(bridge2.text('ftr')).toBe('TAP back');
     hud2.destroy();
   });
 });
@@ -927,7 +948,7 @@ describe('ask Glint', () => {
     await hud.applyVoiceTranscript('Long ETH 250', 'TYPED');
     bridge.hold();
     bridge.tap();
-    bridge.menu(6);
+    bridge.menu(2);
     await wait();
     expect(onAsk).toHaveBeenCalledTimes(1);
     expect(hud.getSnapshot().phase).toBe('ASKING');
@@ -980,7 +1001,7 @@ describe('thread summary + suggested replies', () => {
       },
     });
     await hud.init();
-    bridge.menu(7);
+    bridge.menu(3);
     await wait();
     expect(hud.getSnapshot().phase).toBe('THREAD_LOADING');
     expect(bridge.text('main')).toContain('Nothing is sent to Telegram.');
@@ -989,12 +1010,12 @@ describe('thread summary + suggested replies', () => {
     thread.resolve({ ok: true, thread: makeThread() });
     await wait();
     expect(hud.getSnapshot().phase).toBe('THREAD');
-    expect(bridge.text('hdr')).toBe('THREAD | Alpha Desk | 12 msgs | CLAUDE');
+    expect(bridge.text('hdr')).toBe('THREAD Alpha Desk, 12 msgs | CLAUDE');
     const lines = mainLines(bridge);
     expect(lines).toHaveLength(5);
     expect(`${lines[0]} ${lines[1]}`).toBe(makeThread().summary); // the whole summary, wrapped, not cut
     expect(lines.slice(2)).toEqual(['> Thanks, watching ETH for the long.', 'What is your stop on this one?', 'No thanks, I will close if it breaks.']);
-    expect(bridge.text('ftr')).toBe('[SWIPE] Pick  |  [TAP] Safety gate  |  [2x TAP] Back');
+    expect(bridge.text('ftr')).toBe('SWIPE pick  TAP safety gate  2x TAP back');
     assertFrameFits(bridge);
 
     bridge.swipe('down');
@@ -1078,7 +1099,7 @@ describe('thread summary + suggested replies', () => {
     });
     await hud2.init();
     await hud2.openThreadAssist();
-    expect(bridge2.text('hdr')).toMatch(/^THREAD \| The Very Long.*\.\. \| 40 msgs \| RULES$/);
+    expect(bridge2.text('hdr')).toMatch(/^THREAD The Very Long.*\.\., 40 msgs \| RULES$/);
     assertFrameFits(bridge2);
     hud2.destroy();
   });
@@ -1099,7 +1120,7 @@ describe('price alerts on the HUD', () => {
     expect(mainLines(bridge)[0]).toBe('ETH crossed above $1,700 | now $1,702');
     expect(mainLines(bridge)[1]).toMatch(/^Fired at \d\d:\d\d \(price at that moment\)$/);
     expect(mainLines(bridge)[2]).toBe('You asked: "tell me when ETH hits 1700"');
-    expect(bridge.text('ftr')).toBe('[TAP / 2x TAP] Dismiss');
+    expect(bridge.text('ftr')).toBe('TAP dismiss');
     assertFrameFits(bridge);
 
     // Nothing else starts while it is up.
@@ -1128,7 +1149,7 @@ describe('price alerts on the HUD', () => {
       bridge,
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
-      undoTickMs: 15,
+      undoTickMs: 15, hudWriteIntervalMs: 0,
       callbacks: { onExecute: async () => ({ kind: 'NOT_EXECUTED', error: 'HL_ORDER_REJECTED', message: 'could not immediately match' }) },
     });
     await hud.init();
@@ -1164,7 +1185,7 @@ describe('price alerts on the HUD', () => {
     await hud.pushGuardianAlert(guardianAlert());
     await hud.pushPriceAlert(priceEvent('pa_3'));
     expect(hud.getSnapshot().phase).toBe('GUARDIAN_ALERT');
-    expect(bridge.text('main')).toContain('1 more alert(s) waiting');
+    expect(bridge.text('main')).toContain('1 more alert waiting');
     bridge.doubleTap();
     await wait();
     expect(hud.getSnapshot().phase).toBe('PRICE_ALERT');
@@ -1198,7 +1219,7 @@ describe('busy mode', () => {
       bridge,
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
-      undoTickMs: 5,
+      undoTickMs: 5, hudWriteIntervalMs: 0,
       now: () => now,
     });
     await hud.init();
@@ -1210,9 +1231,9 @@ describe('busy mode', () => {
     expect(mainLines(bridge)).toEqual([
       'Nothing held yet.',
       `Auto-off at ${clockLabel(now + 30 * 60_000, now)}`,
-      'Near-liquidation and stop alerts still interrupt.',
+      'Liquidation and stop alerts still interrupt.',
     ]);
-    expect(bridge.text('ftr')).toBe('[2x TAP] End busy mode  |  [HOLD] Voice');
+    expect(bridge.text('ftr')).toBe('2x TAP end busy mode  HOLD voice');
     assertFrameFits(bridge);
 
     // A new signal is stored but never takes the display.
@@ -1234,7 +1255,7 @@ describe('busy mode', () => {
     expect(snap.priceAlert).toBeNull();
     expect(snap.queuedAlerts).toBe(0);
     expect(snap.held).toMatchObject({ signals: 1, alerts: 1, priceAlerts: 1 });
-    expect(mainLines(bridge)[0]).toBe('Held: 1 signal | 1 alert | 1 price alert');
+    expect(mainLines(bridge)[0]).toBe('Held: 1 signal, 1 alert, 1 price alert');
     assertFrameFits(bridge);
 
     // Near liquidation is urgent: it interrupts, and dismissing it returns to the busy frame.
@@ -1275,11 +1296,13 @@ describe('busy mode', () => {
     expect(JSON.parse(bridge.storage.get(BUSY_STORAGE_KEY) ?? '{}').enabled).toBe(false);
     expect(snap.held).toMatchObject({ signals: 1, alerts: 1, priceAlerts: 1 });
     expect(bridge.text('hdr')).toBe('WHILE YOU WERE BUSY');
-    expect(mainLines(bridge)).toEqual(snap.held?.hudLines);
-    expect(mainLines(bridge)[0]).toBe('1 signal | 1 alert | 1 price alert');
+    // The summary as the server-side helper built it; only the totals line reads with commas on the glasses.
+    expect(mainLines(bridge).slice(1)).toEqual(snap.held?.hudLines.slice(1));
+    expect(snap.held?.hudLines[0]).toBe('1 signal | 1 alert | 1 price alert');
+    expect(mainLines(bridge)[0]).toBe('1 signal, 1 alert, 1 price alert');
     expect(bridge.text('main')).toContain('SOL profit level hit (+$152)');
     expect(bridge.text('main')).toContain('ETH crossed above $1,700');
-    expect(bridge.text('ftr')).toBe('[TAP] Next: 1 held alert');
+    expect(bridge.text('ftr')).toBe('TAP next: 1 held alert');
     expect(snap.guardianAlert).toBeNull(); // held alerts wait until the summary was read
     assertFrameFits(bridge);
 
@@ -1304,11 +1327,11 @@ describe('busy mode', () => {
     const bridge = new FakeBridge();
     const hud = makeHud(bridge, {}, []);
     await hud.init();
-    bridge.menu(8);
+    bridge.menu(4);
     await wait();
     expect(hud.getSnapshot().phase).toBe('BUSY');
     expect(hud.getSnapshot().held).toMatchObject({ signals: 0, alerts: 0, priceAlerts: 0, hudLines: ['Nothing was held'] });
-    bridge.menu(8);
+    bridge.menu(4);
     await wait();
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
     expect(hud.getSnapshot().busy.enabled).toBe(false);
@@ -1322,11 +1345,11 @@ describe('busy mode', () => {
     const hud = makeHud(bridge);
     await hud.init();
     await hud.setBusy(true);
-    bridge.menu(1);
-    await wait();
-    expect(hud.getSnapshot().phase).toBe('INTENT_WRITE');
+    // The feed and its drafts are hidden while busy; a spoken or typed command still reaches the gate.
     bridge.tap();
     await wait();
+    expect(hud.getSnapshot().phase).toBe('BUSY');
+    await hud.applyVoiceTranscript('Long ETH 100', 'STT');
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
     bridge.tap();
     await wait(1);
@@ -1334,15 +1357,16 @@ describe('busy mode', () => {
     await wait(60);
     expect(hud.getSnapshot().phase).toBe('RECEIPT_TOAST');
     expect(bridge.text('hdr')).toBe('NOT EXECUTED: NO_BACKEND');
-    expect(bridge.text('ftr')).toBe('[TAP] Back | CONNECTING'); // not "Back to feed": the feed is hidden
+    expect(bridge.text('ftr')).toBe('TAP back | CONNECTING'); // not "back to feed": the feed is hidden
     bridge.tap();
     await wait();
     expect(hud.getSnapshot().phase).toBe('BUSY');
 
-    // "Next signal" from the menu says why nothing moves.
-    bridge.menu(3);
+    // Menu ids outside the 5 items (the old 6 to 8) do nothing.
+    for (const stale of [6, 7, 8]) bridge.menu(stale);
     await wait();
-    expect(bridge.text('hdr')).toBe('BUSY MODE IS ON');
+    expect(hud.getSnapshot().phase).toBe('BUSY');
+    expect(hud.getSnapshot().busy.enabled).toBe(true);
     assertFrameFits(bridge);
     hud.destroy();
   });
@@ -1401,7 +1425,7 @@ describe('busy mode', () => {
     await vi.advanceTimersByTimeAsync(600);
     expect(started).toBe(true);
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
-    expect(bridge.text('main')).toContain('HL ETH');
+    expect(bridge.text('main')).toContain('ETH: no live price');
     expect(vi.getTimerCount()).toBe(0);
     hud.destroy();
   });
@@ -1440,10 +1464,7 @@ describe('busy mode', () => {
     await hud.init();
     await hud.setBusy(true, 1);
     await hud.pushPriceAlert(priceEvent('pa_5'));
-    bridge.menu(1);
-    await settle();
-    bridge.tap();
-    await settle();
+    await hud.applyVoiceTranscript('Long ETH 100', 'STT');
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(hud.getSnapshot().busy.enabled).toBe(false);
@@ -1452,7 +1473,7 @@ describe('busy mode', () => {
     await settle();
     expect(hud.getSnapshot().phase).toBe('CATCH_UP');
     expect(bridge.text('main')).toContain('1 price alert');
-    expect(bridge.text('ftr')).toBe('[TAP] Back to feed');
+    expect(bridge.text('ftr')).toBe('TAP back to feed');
     bridge.tap();
     await settle();
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
@@ -1463,26 +1484,57 @@ describe('busy mode', () => {
 /* ------------------------- second opinion + sizing ------------------------ */
 
 describe('second opinion and sizing lines', () => {
-  it('glance line 5 is the second opinion when the card has one', async () => {
+  it('the glance card shows the caller record once: in the second opinion, or on its own line when there is none', async () => {
     const bridge = new FakeBridge();
     const h = liveSignal(42, { noise: { score: 0.9, reasons: ['ticker', 'direction'] } });
     expect(h.secondOpinion?.verdict).toBe('AGAINST');
+    expect(h.secondOpinion?.hudLine).toContain('caller 38%');
     const hud = makeHud(bridge, {}, [h]);
     await hud.init();
-    const lines = mainLines(bridge);
-    expect(lines).toHaveLength(5);
-    expect(lines[4]).toBe(h.secondOpinion?.hudLine);
-    expect(lines[4]).toMatch(/^2ND: AGAINST \| /);
-    expect(bridge.text('main')).not.toContain('WHY:');
+    // Four lines: message, price and position, odds, second opinion.
+    let lines = mainLines(bridge);
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toMatch(/^"/);
+    expect(lines[1]).toMatch(/^ETH \$[\d.]+ [+-][\d.]+% \| You: flat$/);
+    expect(lines[2]).toMatch(/^Odds/);
+    // The server's line in plain words: the verdict, what it is about, and the same reasons.
+    const reasons = (h.secondOpinion?.hudLine ?? '').split(' | ').slice(1);
+    expect(lines[3]).toBe(`2nd opinion on LONG: AGAINST (${reasons.join(', ')})`);
+    expect(lines[3]).toContain('caller 38%');
+    // The caller's rate is on the card once: no separate record line next to the opinion,
+    // and the "why shown" note gives way to it.
+    expect(bridge.text('main')).not.toContain('Why shown');
+    expect(bridge.text('main')).not.toContain('green');
+    expect(bridge.text('main')).not.toContain('2ND:');
     assertFrameFits(bridge);
     hud.destroy();
 
-    // No opinion (a neutral message): the existing line keeps its place.
+    // No opinion (a neutral message): the record is not lost, it gets its own line.
     const bridge2 = new FakeBridge();
     const hud2 = makeHud(bridge2, {}, [liveSignal(43, { secondOpinion: null, noise: { score: 0.9, reasons: ['ticker', 'direction'] } })]);
     await hud2.init();
-    expect(mainLines(bridge2)[4]).toBe('WHY: ticker, direction');
+    lines = mainLines(bridge2);
+    expect(lines).toHaveLength(5);
+    expect(lines[1]).toBe('Call LONG | caller 3/8 green 30d');
+    expect(lines[4]).toBe('Why shown: ticker, direction');
+    assertFrameFits(bridge2);
     hud2.destroy();
+
+    // An opinion that does not carry the rate (caller unproven, so the caller is not one of its
+    // reasons): the record line stays, and with the opinion that makes exactly 5 lines.
+    const unproven = liveSignal(44, { trackRecord: null, noise: { score: 0.9, reasons: ['ticker', 'direction'] } });
+    expect(unproven.secondOpinion?.hudLine).not.toMatch(/caller \d+%/);
+    expect(unproven.secondOpinion?.verdict).not.toBe('NO_DATA');
+    const bridge3 = new FakeBridge();
+    const hud3 = makeHud(bridge3, {}, [unproven]);
+    await hud3.init();
+    lines = mainLines(bridge3);
+    expect(lines).toHaveLength(5);
+    expect(lines[1]).toBe('Call LONG | caller has no graded calls');
+    expect(lines[4]).toMatch(/^2nd opinion on LONG: /);
+    expect(bridge3.text('ftr')).toBe('TAP drafts  HOLD voice | CONNECTING'); // one signal: no swipe hint
+    assertFrameFits(bridge3);
+    hud3.destroy();
   });
 
   it('the drafts frame shows the sizing line for a Hyperliquid entry only', async () => {
@@ -1499,7 +1551,9 @@ describe('second opinion and sizing lines', () => {
     expect(lines).toHaveLength(5);
     expect(lines[3]).toBe(h.sizing?.hudLine);
     expect(lines[3]).toMatch(/^SIZE \$/);
-    expect(lines[4]).toMatch(/^TG REPLY: "/);
+    expect(lines[4]).toMatch(/^Reply: "/);
+    expect(bridge.text('hdr')).toBe('DRAFTS | @MacroDesk');
+    expect(bridge.text('ftr')).toBe('SWIPE pick  TAP safety gate  2x TAP back');
     assertFrameFits(bridge);
 
     const other = h.smartDrafts.findIndex((d) => d.actionType !== 'HL_ORDER_AND_TG_REPLY');
@@ -1517,7 +1571,8 @@ describe('second opinion and sizing lines', () => {
     await hud2.init();
     bridge2.tap();
     await wait();
-    expect(mainLines(bridge2).at(-1)).toMatch(/^TG REPLY \(not sent, demo\): "/);
+    expect(mainLines(bridge2).at(-1)).toMatch(/^Reply \(not sent, demo\): "/);
+    expect(bridge2.text('hdr')).toBe('[DEMO] DRAFTS | @MacroDesk');
     assertFrameFits(bridge2);
     hud2.destroy();
   });
@@ -1534,10 +1589,14 @@ describe('second opinion and sizing lines', () => {
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
     let lines = mainLines(bridge);
     expect(lines).toHaveLength(5);
-    expect(lines[2]).toBe(secondOpinionForSignal(h, 'LONG')?.hudLine);
-    expect(lines[3]).toBe('TG: threaded reply to @MacroDesk after the action');
+    const plain = (hudLine: string | undefined, dir: string) => {
+      const [verdict, ...why] = (hudLine ?? '').replace(/^2ND: /, '').split(' | ');
+      return `2nd opinion on ${dir}: ${verdict} (${why.join(', ')})`;
+    };
+    expect(lines[2]).toBe(plain(secondOpinionForSignal(h, 'LONG')?.hudLine, 'LONG'));
+    expect(lines[3]).toBe('TG: reply to @MacroDesk in the chat');
     expect(lines[4]).toMatch(/^LOCAL CHECK \d+\/\d+ - server re-checks on send$/);
-    expect(bridge.text('main')).not.toContain('PRESET DRAFT');
+    expect(bridge.text('main')).not.toContain('Preset draft');
     assertFrameFits(bridge);
 
     // A typed command the other way: the opinion is for SHORT (fading the caller), the safety
@@ -1547,21 +1606,21 @@ describe('second opinion and sizing lines', () => {
     const fade = secondOpinionForSignal(h, 'SHORT');
     expect(fade?.direction).toBe('SHORT');
     expect(lines).toHaveLength(5);
-    expect(lines[2]).toBe(fade?.hudLine);
+    expect(lines[2]).toBe(plain(fade?.hudLine, 'SHORT'));
     expect(lines[3]).toMatch(/^LOCAL CHECK /);
-    expect(lines[4]).toBe('TYPED COMMAND (not speech): "Short ETH 100"');
+    expect(lines[4]).toBe('TYPED (not speech): "Short ETH 100"');
     assertFrameFits(bridge);
 
     // Another coin than the card: the card has no evidence about it, so no opinion line.
     await hud.applyVoiceTranscript('Long SOL 100', 'TYPED');
     lines = mainLines(bridge);
-    expect(bridge.text('main')).not.toContain('2ND:');
+    expect(bridge.text('main')).not.toContain('2nd opinion');
     expect(lines.some((l) => /^LOCAL (CHECK|BLOCK)/.test(l))).toBe(true);
-    expect(lines[4]).toBe('TYPED COMMAND (not speech): "Long SOL 100"');
+    expect(lines[4]).toBe('TYPED (not speech): "Long SOL 100"');
 
     // A close is not an entry: no opinion line either.
     await hud.applyVoiceTranscript('Reply watching for now', 'TYPED');
-    expect(bridge.text('main')).not.toContain('2ND:');
+    expect(bridge.text('main')).not.toContain('2nd opinion');
     hud.destroy();
   });
 });
@@ -1595,7 +1654,7 @@ describe('every new frame stays inside the HUD budgets with worst-case text', ()
     assertFrameFits(bridge);
     await hud.openThreadAssist();
     expect(hud.getSnapshot().phase).toBe('THREAD');
-    expect(bridge.text('hdr')).toMatch(/\| 40 msgs \| CLAUDE$/);
+    expect(bridge.text('hdr')).toMatch(/, 40 msgs \| CLAUDE$/);
     assertFrameFits(bridge);
     await hud.openWallet();
     expect(hud.getSnapshot().phase).toBe('WALLET');
@@ -1761,5 +1820,117 @@ describe('Glint backend client: wallet, ask, thread, alerts (mocked fetch)', () 
       ['alerts', { alerts: [] }],
     ]);
     conn.close();
+  });
+});
+
+/* ------------------------------ write limiter ----------------------------- */
+
+describe('text write limiter (about 4 container writes per second over Bluetooth)', () => {
+  const textWrites = (bridge: FakeBridge) => bridge.calls.filter((c) => c.method === 'textContainerUpgrade').length;
+  /** A HUD with the real limiter (the other tests turn it off). */
+  const limitedHud = (bridge: FakeBridge) =>
+    new GlintHudController({ bridge, signals: getInitialHydratedSignals(), pairing: { ...DEFAULT_PAIRING_SESSION }, undoTickMs: 1000 });
+
+  it('defaults to 250 ms per write with a burst of one full frame plus one', () => {
+    expect(HUD_WRITE_INTERVAL_MS).toBe(250);
+    expect(HUD_WRITE_BURST).toBe(4);
+  });
+
+  it('a frame after a quiet moment goes out at once; a run of frames is thinned and the last one always arrives', async () => {
+    vi.useFakeTimers();
+    const bridge = new FakeBridge();
+    const hud = limitedHud(bridge);
+    await hud.init();
+    await vi.advanceTimersByTimeAsync(2_000); // quiet: the budget is full
+    const start = textWrites(bridge);
+
+    // A tap: header, body and footer change. All three are written with no delay.
+    bridge.tap();
+    await settle();
+    expect(hud.getSnapshot().phase).toBe('INTENT_WRITE');
+    expect(textWrites(bridge) - start).toBe(3);
+    expect(bridge.text('hdr')).toBe('[DEMO] DRAFTS | @MacroDesk');
+    expect(bridge.text('main')).toBe(hud.getSnapshot().mainText);
+
+    // Six swipes in a row with no time in between: one write is left in the budget.
+    for (let i = 0; i < 6; i++) {
+      bridge.swipe('down');
+      await settle();
+    }
+    expect(hud.getSnapshot().selectedDraftIndex).toBe(6 % 3);
+    expect(textWrites(bridge) - start).toBe(4);
+    expect(bridge.text('main')).not.toBe(hud.getSnapshot().mainText); // the newest frame is being held
+
+    // When the next write is earned the frame that is current then goes out: the latest wins,
+    // the frames in between are never sent.
+    await vi.advanceTimersByTimeAsync(HUD_WRITE_INTERVAL_MS);
+    expect(textWrites(bridge) - start).toBe(5);
+    expect(bridge.text('main')).toBe(hud.getSnapshot().mainText);
+    expect(bridge.text('main')).toContain('> 1. ');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(textWrites(bridge) - start).toBe(5); // nothing more to send
+    hud.destroy();
+  });
+
+  it('never writes more than the burst plus 4 per second, however fast frames are composed', async () => {
+    vi.useFakeTimers();
+    const bridge = new FakeBridge();
+    const hud = limitedHud(bridge);
+    await hud.init();
+    await vi.advanceTimersByTimeAsync(2_000);
+    const start = textWrites(bridge);
+    // 100 footer changes in 2 seconds (one every 20 ms).
+    for (let i = 0; i < 100; i++) {
+      await hud.setLinkStatus(`S${i}`);
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    const written = textWrites(bridge) - start;
+    expect(written).toBeLessThanOrEqual(HUD_WRITE_BURST + 2 * (1000 / HUD_WRITE_INTERVAL_MS));
+    expect(written).toBeGreaterThanOrEqual(8); // and it keeps moving: about 4 per second
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(bridge.text('ftr')).toBe(hud.getSnapshot().footerText);
+    expect(bridge.text('ftr')).toContain('S99');
+    hud.destroy();
+  });
+
+  it('the undo countdown is never held back: one header write per second is inside the budget', async () => {
+    vi.useFakeTimers();
+    const bridge = new FakeBridge();
+    const onExecute = vi.fn(async (): Promise<ExecuteOutcome> => ({ kind: 'NOT_EXECUTED', error: 'TEST', message: 'not under test' }));
+    const hud = new GlintHudController({ bridge, signals: getInitialHydratedSignals(), pairing: { ...DEFAULT_PAIRING_SESSION }, callbacks: { onExecute } });
+    await hud.init();
+    await vi.advanceTimersByTimeAsync(2_000);
+    bridge.tap();
+    await settle();
+    await vi.advanceTimersByTimeAsync(1_000);
+    bridge.tap();
+    await settle();
+    expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
+    await vi.advanceTimersByTimeAsync(1_000);
+    bridge.tap();
+    await settle();
+    expect(bridge.text('hdr')).toBe('SENDING IN 3..');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(bridge.text('hdr')).toBe('SENDING IN 2..');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(bridge.text('hdr')).toBe('SENDING IN 1..');
+    expect(onExecute).not.toHaveBeenCalled();
+    bridge.doubleTap();
+    await settle();
+    expect(bridge.text('hdr')).toBe('UNDONE - NOTHING WAS SENT');
+    hud.destroy();
+  });
+
+  it('destroy() drops a held frame instead of writing after the app closed', async () => {
+    vi.useFakeTimers();
+    const bridge = new FakeBridge();
+    const hud = limitedHud(bridge);
+    await hud.init();
+    for (let i = 0; i < 10; i++) await hud.setLinkStatus(`S${i}`);
+    const before = textWrites(bridge);
+    hud.destroy();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(textWrites(bridge)).toBe(before);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

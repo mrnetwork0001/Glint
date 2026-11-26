@@ -17,6 +17,7 @@ import {
   GlintHudController,
   explorerRef,
   undoHeaderLine,
+  HUD_MENU_ITEMS,
   type ExecuteOutcome,
   type ExecuteRequest,
   type GlintHudCallbacks,
@@ -178,7 +179,7 @@ function makeHud(bridge: FakeBridge, callbacks: GlintHudCallbacks = {}, signals 
     signals,
     pairing: { ...DEFAULT_PAIRING_SESSION },
     callbacks,
-    undoTickMs: 5,
+    undoTickMs: 5, hudWriteIntervalMs: 0,
   });
 }
 
@@ -234,18 +235,14 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     await hud.init();
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
     expect(bridge.text('hdr')).toContain('[DEMO] @MacroDesk');
-    expect(bridge.text('main')).toContain('HL ETH');
-    expect(bridge.text('main')).toContain('TRACK');
-    expect(bridge.menuLabels).toEqual([
-      'Smart Drafts',
-      'Voice Command',
-      'Next Signal',
-      'Safety Gate',
-      'Digest',
-      'Wallet',
-      'Thread summary',
-      'Busy mode',
-    ]);
+    expect(bridge.text('main')).toContain('ETH: no live price');
+    // No second opinion on this card, so the caller line carries the record.
+    expect(bridge.text('main')).toContain('Call LONG | caller has no graded calls');
+    // The feed never advertises a double tap: the glasses reserve it there for their exit dialog.
+    expect(bridge.text('ftr')).toBe('TAP drafts  SWIPE next  HOLD voice | CONNECTING');
+    // Short menu (Even: at most 10 items, and users do not want a long one): 5 items, in this order.
+    expect(bridge.menuLabels).toEqual(['Voice command', 'Wallet', 'Thread summary', 'Busy mode', 'Digest']);
+    expect(HUD_MENU_ITEMS.map((m) => m.itemID)).toEqual([1, 2, 3, 4, 5]);
     assertFrameFits(bridge);
 
     bridge.tap();
@@ -265,13 +262,17 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(hud.getSnapshot().safetySource).toBe('SERVER');
     expect(bridge.text('hdr')).toContain('CONFIRM | SERVER CHECKED');
     expect(bridge.text('main')).toMatch(/AUTO TP \+3% \(~\$[\d.]+\) \/ SL -1\.5% \(~\$[\d.]+\)/);
-    expect(bridge.text('main')).toContain('SERVER: RISK PASS');
+    // The safety line is whole (it used to run off the display) and the footer says what a tap sends.
+    expect(bridge.text('main')).toContain('SERVER: RISK PASS: 9/9 CHECKS');
+    expect(bridge.text('main')).not.toContain('...');
+    expect(bridge.text('ftr')).toBe('TAP send (3s undo)  2x TAP cancel');
     assertFrameFits(bridge);
 
     bridge.tap();
     await wait(1);
     expect(hud.getSnapshot().phase).toBe('UNDO_COUNTDOWN');
-    expect(bridge.text('hdr')).toBe('EXECUTING IN 3.. 2x TAP = UNDO');
+    expect(bridge.text('hdr')).toBe('SENDING IN 3..');
+    expect(bridge.text('ftr')).toBe('2x TAP UNDO (nothing sent yet)');
     expect(executed).toHaveLength(0);
     assertFrameFits(bridge);
 
@@ -282,9 +283,10 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(snap.phase).toBe('RECEIPT_TOAST');
     expect(snap.lastReceipt?.oid).toBe('123456789');
     expect(bridge.text('hdr')).toContain('FILLED LONG ETH | oid 123456789');
-    expect(bridge.text('main')).toContain('EXPLORER: tx 0xabab...abab');
+    expect(bridge.text('main')).toContain('Explorer: tx 0xabab...abab');
     expect(bridge.text('main')).toContain('TP $1735.1 / SL $1659.3 attached');
-    expect(bridge.text('main')).toContain('TG: threaded reply sent to Alpha Desk (msg 77)');
+    expect(bridge.text('main')).toContain('TG: reply sent to Alpha Desk (msg 77)');
+    expect(bridge.text('ftr')).toBe('TAP back to feed | CONNECTING');
     assertFrameFits(bridge);
 
     bridge.tap();
@@ -372,7 +374,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     bridge.tap();
     await wait();
     expect(bridge.text('hdr')).toBe('SAFETY VETO | HL_COIN_NOT_TRADABLE');
-    expect(bridge.text('ftr')).toContain('Back & adjust');
+    expect(bridge.text('ftr')).toBe('2x TAP back');
     bridge.tap();
     await wait(40);
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
@@ -387,7 +389,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
       bridge: bridge2,
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
-      undoTickMs: 20,
+      undoTickMs: 20, hudWriteIntervalMs: 0,
       callbacks: { onPreview: () => new Promise((r) => (resolvePreview = r)), onExecute: onExecute2 },
     });
     await hud2.init();
@@ -408,7 +410,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
 
   it('blocks locally when unpaired', async () => {
     const bridge = new FakeBridge();
-    const hud = new GlintHudController({ bridge, signals: getInitialHydratedSignals(), pairing: { ...UNPAIRED_SESSION }, undoTickMs: 5 });
+    const hud = new GlintHudController({ bridge, signals: getInitialHydratedSignals(), pairing: { ...UNPAIRED_SESSION }, undoTickMs: 5, hudWriteIntervalMs: 0 });
     await hud.init();
     bridge.tap();
     await wait();
@@ -483,7 +485,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(bridge.text('hdr')).toBe('GUARDIAN CRITICAL | ETH NEAR LIQUIDATION');
     expect(bridge.text('main')).toContain('ETH LONG 3.1% from liq $1,631 - TAP CLOSE');
     expect(bridge.text('main')).toContain('reduce-only SELL 0.1484 ETH');
-    expect(bridge.text('ftr')).toBe('[TAP] CLOSE POSITION  |  [2x TAP] Dismiss');
+    expect(bridge.text('ftr')).toBe('TAP CLOSE POSITION  2x TAP dismiss');
     assertFrameFits(bridge);
 
     // A repeated alert id is ignored.
@@ -494,7 +496,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     await wait(20);
     expect(closes).toEqual([{ coin: 'ETH', fraction: 1, alertId: 'g_1_ETH_LIQ_NEAR' }]);
     expect(bridge.text('hdr')).toBe('CLOSED 100% ETH | oid 987');
-    expect(bridge.text('main')).toContain(`EXPLORER: ${explorerRef(TX_HASH, null)}`);
+    expect(bridge.text('main')).toContain(`Explorer: ${explorerRef(TX_HASH, null)}`);
 
     bridge.tap();
     await wait();
@@ -517,7 +519,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
       bridge,
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
-      undoTickMs: 15,
+      undoTickMs: 15, hudWriteIntervalMs: 0,
       callbacks: { onExecute: async () => ({ kind: 'NOT_EXECUTED', error: 'HL_ORDER_REJECTED', message: 'could not immediately match' }) },
     });
     await hud.init();
@@ -549,7 +551,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     const bridge = new FakeBridge({ pageFromBefore: true });
     const hud = makeHud(bridge);
     await hud.init();
-    expect(bridge.text('main')).toContain('HL ETH');
+    expect(bridge.text('main')).toContain('ETH: no live price');
     bridge.assertNoViolations();
     hud.destroy();
   });
@@ -585,7 +587,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
     expect(hud.getSnapshot().activeDraft?.orderSpec?.notionalUsd).toBe(300);
     expect(bridge.text('main')).toContain('BUY $300 ETH');
-    expect(bridge.text('main')).toContain('VOICE (speech-to-text): "Long ETH 300."');
+    expect(bridge.text('main')).toContain('VOICE: "Long ETH 300."');
     bridge.assertNoViolations();
     hud.destroy();
   });
@@ -622,7 +624,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     const hud = makeHud(bridge);
     await hud.init();
     await hud.applyVoiceTranscript('Short BTC 300', 'TYPED');
-    expect(bridge.text('main')).toContain('TYPED COMMAND (not speech): "Short BTC 300"');
+    expect(bridge.text('main')).toContain('TYPED (not speech): "Short BTC 300"');
     hud.destroy();
   });
 
@@ -642,8 +644,9 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
 
     await hud.pushSignal(live(42, 'ETH reclaiming the range high, long'));
     expect(hud.getSnapshot().activeSignalKey).toBe('-1001:42');
-    expect(bridge.text('hdr')).toContain('TG @MacroDesk | Alpha Desk 1/5');
-    expect(bridge.text('main')).toContain('TRACK @MacroDesk 7/10 green 30d');
+    // A live Telegram card needs no tag; [DEMO] and [MANUAL] mark the ones that are not.
+    expect(bridge.text('hdr')).toBe('@MacroDesk | Alpha Desk 1/5');
+    expect(bridge.text('main')).toContain('Call LONG | caller 7/10 green 30d');
 
     bridge.tap();
     await wait();
@@ -663,10 +666,14 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     const hud = makeHud(bridge, {}, []);
     await hud.init();
     expect(bridge.text('hdr')).toBe('GLINT | WAITING FOR SIGNALS');
+    expect((bridge.text('main') ?? '').split('\n')).toEqual(['No signals yet.', 'Post a ticker and a direction in a followed chat.', 'Hold to ask a question or set a price alert.']);
+    expect(bridge.text('ftr')).toBe('HOLD voice  MENU wallet, busy, digest | CONNECTING');
     bridge.tap();
     bridge.swipe('down');
+    bridge.doubleTap(); // reserved by the glasses on the first page: Glint does nothing
     await wait();
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    expect(bridge.text('hdr')).toBe('GLINT | WAITING FOR SIGNALS');
     // Hold works with no signal on screen (questions, wallet, price alerts need none); 2x tap cancels.
     bridge.hold();
     await wait();
@@ -679,7 +686,8 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     bridge.menu(5);
     await wait();
     expect(hud.getSnapshot().phase).toBe('DIGEST');
-    expect(bridge.text('hdr')).toBe('DIGEST | 5 held back by noise filter');
+    expect(bridge.text('hdr')).toBe('DIGEST | 5 low-signal messages');
+    expect(bridge.text('ftr')).toBe('TAP back to feed');
     expect(bridge.text('main')).toBe('Alpha Desk: 5 msgs | ETH x3, SOL x1');
     assertFrameFits(bridge);
     bridge.assertNoViolations();

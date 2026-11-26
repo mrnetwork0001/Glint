@@ -268,6 +268,11 @@ export interface GlintHudOptions {
   undoTickMs?: number;
   /** Clock for busy mode (default Date.now). */
   now?: () => number;
+  /**
+   * Text write budget: one container write is earned back every this many ms (default 250, i.e.
+   * about 4 per second, the practical ceiling over Bluetooth). 0 turns the limiter off (tests).
+   */
+  hudWriteIntervalMs?: number;
 }
 
 interface PendingAction {
@@ -301,6 +306,18 @@ const MAX_TIMER_MS = 2_147_483_647;
 const STORAGE_READ_TIMEOUT_MS = 1_500;
 /** Telegram dates are whole seconds on another clock: slack when comparing them with the busy start. */
 const HELD_CLOCK_SKEW_MS = 120_000;
+/** Default refill time of one text write (about 4 per second over Bluetooth). */
+export const HUD_WRITE_INTERVAL_MS = 250;
+/** Writes that may go out at once after a quiet period: one full frame (3 containers) plus one. */
+export const HUD_WRITE_BURST = 4;
+/** The 5 items of the glasses menu, in order. Tap and swipe already do everything else. */
+export const HUD_MENU_ITEMS = [
+  { itemID: 1, itemName: 'Voice command' },
+  { itemID: 2, itemName: 'Wallet' },
+  { itemID: 3, itemName: 'Thread summary' },
+  { itemID: 4, itemName: 'Busy mode' },
+  { itemID: 5, itemName: 'Digest' },
+] as const;
 const NO_BACKEND_MESSAGE = 'No Glint backend connected';
 const NO_SIGNAL_MESSAGE = 'No signal on screen for that command';
 
@@ -362,10 +379,31 @@ export function explorerRef(txHash: string | null | undefined, explorerUrl: stri
   return 'n/a';
 }
 
+/** Marks a card that is not a real Telegram message. A live one needs no tag. */
 function sourceTag(h: HydratedSignal): string {
   if (h.source === 'MANUAL_INJECT') return '[MANUAL]';
   if (h.demo || h.source === 'DEMO_SEED') return '[DEMO]';
-  return 'TG';
+  return '';
+}
+
+/** True when the second-opinion line carries the caller's hit rate ("caller 70%", "fading caller 38%"). */
+function opinionShowsCallerRate(hudLine: string): boolean {
+  return /caller \d+%/.test(hudLine);
+}
+
+/**
+ * The server's second-opinion line ("2ND: MIXED | funding vs you | caller 70%") in plain words:
+ * "2nd opinion on LONG: MIXED (funding vs you, caller 70%)". Falls back to shorter forms, and
+ * last to the server's own line, when it would not fit the display.
+ */
+function opinionLine(o: { hudLine: string; direction?: string | null }): string {
+  const m = /^2ND: ([A-Z_]+)((?: \| .+)*)$/.exec(o.hudLine);
+  if (!m) return o.hudLine;
+  const reasons = m[2] ? m[2].split(' | ').filter((r) => r.length > 0) : [];
+  const why = reasons.length ? ` (${reasons.join(', ')})` : '';
+  const on = o.direction ? ` on ${o.direction}` : '';
+  const verdict = m[1].replace(/_/g, ' ');
+  return fitFooter([`2nd opinion${on}: ${verdict}${why}`, `2nd opinion: ${verdict}${why}`, `2nd: ${verdict}${why}`, o.hudLine]);
 }
 
 function skippedReasonText(reason: string | null): string {
@@ -382,7 +420,7 @@ function skippedReasonText(reason: string | null): string {
 }
 
 export function telegramStatusLine(t: TelegramDeliveryDetail, chatTitle: string): string {
-  if (t.delivered) return `TG: threaded reply sent to ${chatTitle} (msg ${t.messageId ?? '?'})`;
+  if (t.delivered) return `TG: reply sent to ${chatTitle} (msg ${t.messageId ?? '?'})`;
   if (t.attempted) return `TG: REPLY FAILED - ${t.error ?? 'unknown error'}`;
   return `TG: no reply (${skippedReasonText(t.skippedReason)})`;
 }
@@ -424,14 +462,25 @@ export function protectionLine(draft: SmartDraft): string {
 }
 
 export function undoHeaderLine(remaining: number): string {
-  return `EXECUTING IN ${remaining}.. 2x TAP = UNDO`;
+  return `SENDING IN ${remaining}..`;
+}
+
+/** One-line footer: each hint is a gesture in capitals and what it does ("TAP drafts"). */
+function hints(...parts: string[]): string {
+  return parts.filter((p) => p.length > 0).join('  ');
+}
+
+/** "NO_MARKET" -> "no market" for a status shown in a sentence. */
+function plainStatus(code: string | null | undefined): string {
+  return (code ?? '').replace(/_/g, ' ').trim().toLowerCase();
 }
 
 /** Who answered: "CLAUDE opus-5-5", "GROQ llama-3.3-70b-versatile", or RULES for a deterministic answer. */
 export function assistLabel(source: AssistSource, model?: string | null): string {
   if (source === 'RULES') return 'RULES (no AI model)';
   const short = (model ?? '').split('/').pop()?.replace(/^claude-/i, '').trim() ?? '';
-  return short ? `${source} ${short}` : source;
+  const name = source === 'ZEROG' ? '0G' : source;
+  return short ? `${name} ${short}` : name;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -470,6 +519,11 @@ function fitFooter(candidates: string[], suffix = ''): string {
     if (fitsHud(`${c}${suffix}`, G2_DISPLAY.CONTENT_WIDTH)) return `${c}${suffix}`;
   }
   return `${candidates[candidates.length - 1] ?? ''}${suffix}`;
+}
+
+/** "3 signals | 1 alert" -> "3 signals, 1 alert": a list reads easier with commas than with pipes. */
+function commaList(line: string): string {
+  return line.split(' | ').join(', ');
 }
 
 function plural(n: number, noun: string): string {
@@ -517,7 +571,8 @@ function parseBusyState(raw: string, now: number): BusyState | null {
  * the failure, never a stand-in value.
  *
  * Gestures per frame (the footer of each frame says the same):
- *   feed / idle     tap = drafts, 2x tap = wallet, swipe = next / previous signal, hold = voice
+ *   feed / idle     tap = drafts, swipe = next / previous signal, hold = voice. 2x tap does
+ *                   nothing here: the glasses reserve it on an app's first page for their exit dialog
  *   drafts          swipe = pick, tap = safety gate, 2x tap = back
  *   safety gate     tap = start the undo countdown, 2x tap = cancel
  *   undo countdown  2x tap = undo (nothing sent)
@@ -531,6 +586,9 @@ function parseBusyState(raw: string, now: number): BusyState | null {
  * Everything that sends something (an order, a paper trade, a wallet link, a Telegram reply) goes
  * safety gate -> undo countdown -> server. Questions, the wallet, summaries and busy mode send
  * nothing; a price alert only asks the server to watch a price.
+ * The wallet opens from the glasses menu (HUD_MENU_ITEMS) or by saying / typing "wallet".
+ *
+ * Text writes are rate limited (see flushText): about 4 container writes per second, latest frame wins.
  */
 export class GlintHudController {
   private bridge: EvenGlassesBridgeLike;
@@ -540,6 +598,7 @@ export class GlintHudController {
   private readonly undoSeconds: number;
   private readonly undoTickMs: number;
   private readonly now: () => number;
+  private readonly writeIntervalMs: number;
 
   private phase: GlintHudPhase = 'GLANCE_READ';
   private activeKey: string | null = null;
@@ -618,9 +677,17 @@ export class GlintHudController {
   private unsubEvents: (() => void) | null = null;
   private unsubStatus: (() => void) | null = null;
 
+  /** The frame the HUD wants on the glasses (the snapshot reports this one). */
   private currentHeader = '';
   private currentMain = '';
   private currentFooter = '';
+  /** What was last written to the glasses; differs from current* only while the limiter holds a frame. */
+  private sentHeader = '';
+  private sentMain = '';
+  private sentFooter = '';
+  private writeTokens = HUD_WRITE_BURST;
+  private writeTokensAt = 0;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(params: GlintHudOptions) {
     this.bridge = params.bridge;
@@ -630,6 +697,7 @@ export class GlintHudController {
     this.undoSeconds = Math.max(1, Math.floor(params.undoSeconds ?? 3));
     this.undoTickMs = Math.max(1, params.undoTickMs ?? 1000);
     this.now = params.now ?? (() => Date.now());
+    this.writeIntervalMs = Math.max(0, params.hudWriteIntervalMs ?? HUD_WRITE_INTERVAL_MS);
     this.activeKey = this.signals[0] ? signalKeyOf(this.signals[0]) : null;
   }
 
@@ -643,6 +711,9 @@ export class GlintHudController {
     this.currentHeader = frames.header;
     this.currentMain = frames.main;
     this.currentFooter = frames.footer;
+    this.sentHeader = frames.header;
+    this.sentMain = frames.main;
+    this.sentFooter = frames.footer;
 
     const pageSpec = {
       containerTotalNum: 4,
@@ -696,16 +767,7 @@ export class GlintHudController {
         }),
       ],
       menuObject: new MenuContainerProperty({
-        menuItems: [
-          new MenuItemProperty({ itemID: 1, itemName: 'Smart Drafts' }),
-          new MenuItemProperty({ itemID: 2, itemName: 'Voice Command' }),
-          new MenuItemProperty({ itemID: 3, itemName: 'Next Signal' }),
-          new MenuItemProperty({ itemID: 4, itemName: 'Safety Gate' }),
-          new MenuItemProperty({ itemID: 5, itemName: 'Digest' }),
-          new MenuItemProperty({ itemID: 6, itemName: 'Wallet' }),
-          new MenuItemProperty({ itemID: 7, itemName: 'Thread summary' }),
-          new MenuItemProperty({ itemID: 8, itemName: 'Busy mode' }),
-        ],
+        menuItems: HUD_MENU_ITEMS.map((m) => new MenuItemProperty({ itemID: m.itemID, itemName: m.itemName })),
       }),
     };
 
@@ -743,6 +805,8 @@ export class GlintHudController {
     this.clearCountdown();
     this.stopWalletTimer();
     this.clearBusyTimer();
+    if (this.flushTimer !== null) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
     this.unsubEvents?.();
     this.unsubStatus?.();
   }
@@ -1043,44 +1107,22 @@ export class GlintHudController {
       const itemID = event.menuItemClickEvent.itemID;
       this.lastInputSourceLabel = 'G2 OS MENU';
       if (!this.canStartAction()) return;
-      if (itemID === 2) {
+      if (itemID === 1) {
         await this.startVoiceCapture();
         return;
       }
-      if (itemID < 1 || itemID > 8) return;
+      if (itemID < 1 || itemID > HUD_MENU_ITEMS.length) return;
       if (this.micActive) await this.stopMic(); // any other menu choice ends a capture in progress
-      if (itemID === 1) {
-        if (!this.getCurrentSignal()) {
-          await this.showNoSignalNotice();
-          return;
-        }
-        this.resetToFeedState();
-        this.phase = 'INTENT_WRITE';
-        await this.refreshHudContainers(false);
+      if (itemID === 2) {
+        await this.enterWallet();
       } else if (itemID === 3) {
-        if (this.busy.enabled) {
-          await this.showNotice('BUSY MODE IS ON', 'The feed is hidden while busy mode is on.', 'INFO', [
-            'The feed is hidden while busy mode is on.',
-            'End busy mode to see the signals that were held.',
-          ]);
-          return;
-        }
-        await this.cycleSignal(1);
+        await this.enterThread();
       } else if (itemID === 4) {
-        const h = this.getCurrentSignal();
-        const d = this.getActiveDraft();
-        if (h && d) await this.enterSafetyGate(h, d, d.id, 'PRESET');
-        else await this.showNoSignalNotice();
+        await this.applyBusy(!this.busy.enabled, null, true);
       } else if (itemID === 5) {
         this.resetToFeedState();
         this.phase = 'DIGEST';
         await this.refreshHudContainers(false);
-      } else if (itemID === 6) {
-        await this.enterWallet();
-      } else if (itemID === 7) {
-        await this.enterThread();
-      } else if (itemID === 8) {
-        await this.applyBusy(!this.busy.enabled, null, true);
       }
       return;
     }
@@ -1262,11 +1304,10 @@ export class GlintHudController {
       await this.dismissInterrupt();
       return;
     }
+    // Feed and idle frame: nothing. The glasses reserve double tap on an app's first page for
+    // their own exit dialog, so Glint leaves it alone there (the wallet is in the menu).
+    if (this.phase === 'GLANCE_READ') return;
     if (this.micActive) await this.stopMic();
-    if (this.phase === 'GLANCE_READ') {
-      await this.enterWallet(); // swipe moves between signals; double tap is the wallet glance
-      return;
-    }
     if (this.phase === 'BUSY') {
       await this.applyBusy(false, null, true);
       return;
@@ -2059,7 +2100,7 @@ export class GlintHudController {
       case 'EXECUTING':
         return {
           header: 'SENDING... (cannot undo now)',
-          lines: [this.executingLabel, 'Waiting for the server / exchange response.', 'The result shown next comes from the server.'],
+          lines: [this.executingLabel, 'Waiting for the result from the server.'],
           footer: 'Please wait',
         };
       case 'DIGEST':
@@ -2075,9 +2116,9 @@ export class GlintHudController {
       case 'VOICE_TRANSCRIBING': {
         const secs = (this.pcmBytesCaptured / 32_000).toFixed(1);
         return {
-          header: 'TRANSCRIBING VOICE...',
-          lines: [`Sending ${secs}s of G2 mic audio to speech-to-text`, 'Trades and replies then go to the safety gate.'],
-          footer: '[2x TAP] Cancel',
+          header: 'TRANSCRIBING...',
+          lines: [`Turning ${secs}s of speech into text.`, 'A trade or a reply goes to the safety gate next.'],
+          footer: hints('2x TAP cancel'),
         };
       }
       case 'WALLET':
@@ -2086,7 +2127,7 @@ export class GlintHudController {
         return {
           header: 'ASKING GLINT...',
           lines: [this.questionLine(), 'Reading live data. Read-only: it cannot trade.'],
-          footer: '[2x TAP] Cancel',
+          footer: hints('2x TAP cancel'),
         };
       case 'ASK_ANSWER':
         if (this.askAnswer) return this.askAnswerFrame(this.askAnswer);
@@ -2094,8 +2135,8 @@ export class GlintHudController {
       case 'THREAD_LOADING':
         return {
           header: 'THREAD | reading the chat...',
-          lines: ['Summarizing the recent messages of this chat.', 'Nothing is sent to Telegram.'],
-          footer: '[2x TAP] Cancel',
+          lines: ['Summarizing the recent messages.', 'Nothing is sent to Telegram.'],
+          footer: hints('2x TAP cancel'),
         };
       case 'THREAD':
         if (this.thread) return this.threadFrame(this.thread);
@@ -2116,7 +2157,7 @@ export class GlintHudController {
 
   /** Where a tap leads from a result / reading frame: the feed, unless busy mode or its catch-up is next. */
   private backHint(): string {
-    return this.busy.enabled || this.catchUp ? 'Back' : 'Back to feed';
+    return this.busy.enabled || this.catchUp ? 'back' : 'back to feed';
   }
 
   private footerSuffix(): string {
@@ -2130,32 +2171,37 @@ export class GlintHudController {
     return {
       header: 'GLINT | WAITING FOR SIGNALS',
       lines: [
-        'No Telegram signals on the HUD yet.',
-        `Realtime link: ${this.linkStatus}`,
-        'Post a message with a ticker + direction in a followed group.',
-        this.digest.totalCount > 0 ? `${this.digest.totalCount} low-signal messages held in the digest.` : 'Digest: empty',
-        'Hold to ask Glint or set a price alert.',
+        'No signals yet.',
+        'Post a ticker and a direction in a followed chat.',
+        'Hold to ask a question or set a price alert.',
       ],
-      footer: fitFooter(
-        ['[2x TAP] Wallet [HOLD] Voice [MENU] More', '[2x] Wallet [HOLD] Voice [MENU] More', '[2x] Wallet [HOLD] Voice', '[2x] Wallet'],
-        this.footerSuffix()
-      ),
+      // No double tap here: the glasses keep it for their exit dialog on an app's first page.
+      footer: fitFooter([hints('HOLD voice', 'MENU wallet, busy, digest'), hints('HOLD voice', 'MENU more'), hints('HOLD voice')], this.footerSuffix()),
     };
+  }
+
+  /**
+   * The caller's record on the feed card: "Call LONG | caller 7/10 green 30d". Left out when the
+   * second-opinion line already shows the caller's hit rate, so the number is on the card once.
+   */
+  private callerLine(h: HydratedSignal): string {
+    const tr = h.trackRecord;
+    const record = tr && tr.total > 0 ? `caller ${tr.green}/${tr.total} green ${tr.windowDays}d` : 'caller has no graded calls';
+    return `Call ${h.signal.detectedDirection} | ${record}`;
   }
 
   private glanceFrame(h: HydratedSignal): RawFrame {
     const { signal, hyperliquid: hl, polymarket: poly } = h;
     const idx = this.signals.indexOf(h) + 1;
-    const header = `${sourceTag(h)} ${signal.senderHandle} | ${signal.chatTitle} ${idx}/${this.signals.length}`;
+    const tag = sourceTag(h);
+    const header = `${tag ? `${tag} ` : ''}${signal.senderHandle} | ${signal.chatTitle} ${idx}/${this.signals.length}`;
 
-    const track = h.trackRecord?.hudLabel ? `TRACK ${h.trackRecord.hudLabel}` : 'TRACK: no graded calls';
-    const trackLine = `${track} | CALL ${signal.detectedDirection}`;
-
+    // Price and the wearer's own position.
     let hlLine: string;
     if (hl.tradable === false) {
-      hlLine = `HL ${hl.coin}: not tradable on testnet (read-only card)`;
+      hlLine = `${hl.coin}: not on HL testnet (read-only card)`;
     } else if (!hl.liveSource || !(hl.markPx > 0)) {
-      hlLine = `HL ${hl.coin}: price N/A${hl.error ? ` (${hl.error})` : ''}`;
+      hlLine = `${hl.coin}: no live price${hl.error ? ` (${hl.error})` : ''}`;
     } else {
       const chg = `${hl.change24hPct >= 0 ? '+' : ''}${hl.change24hPct.toFixed(1)}%`;
       const pos = hl.openPosition;
@@ -2163,49 +2209,55 @@ export class GlintHudController {
       if (hl.positionStatus === 'LIVE') {
         posText =
           pos.side === 'FLAT'
-            ? 'POS FLAT'
-            : `POS ${pos.side} ${Math.abs(pos.szi)} ${pos.unrealizedPnl >= 0 ? '+' : '-'}$${Math.abs(pos.unrealizedPnl).toFixed(0)}`;
+            ? 'flat'
+            : `${pos.side} ${Math.abs(pos.szi)} ${pos.unrealizedPnl >= 0 ? '+' : '-'}$${Math.abs(pos.unrealizedPnl).toFixed(0)}`;
       } else if (hl.positionStatus === 'NOT_CONFIGURED') {
-        posText = 'POS n/a (no account)';
+        posText = 'no account set';
       } else {
-        posText = `POS ${hl.positionStatus ?? '?'}`;
+        posText = `position ${plainStatus(hl.positionStatus) || 'n/a'}`;
       }
-      hlLine = `HL ${hl.coin} $${fmtPx(hl.markPx)} ${chg} | ${posText}`;
+      hlLine = `${hl.coin} $${fmtPx(hl.markPx)} ${chg} | You: ${posText}`;
     }
 
     let polyLine: string;
     if (poly.liveSource && poly.yesPriceCents > 0) {
-      const delta = poly.delta1hAvailable === false ? '--' : `${poly.delta1hCents >= 0 ? '+' : ''}${poly.delta1hCents}c`;
-      polyLine = `POLY ${poly.yesPriceCents}c (${delta} 1h) ${poly.question}`;
+      const delta = poly.delta1hAvailable === false ? '' : ` (${poly.delta1hCents >= 0 ? '+' : ''}${poly.delta1hCents}c 1h)`;
+      polyLine = `Odds ${poly.yesPriceCents}c${delta}: ${poly.question}`;
     } else {
-      polyLine = `POLY: ODDS N/A (${poly.status ?? 'UNAVAILABLE'})`;
+      polyLine = `Odds: n/a (${plainStatus(poly.status) || 'unavailable'})`;
     }
 
     let extra: string;
     if (h.invoice) {
       extra = h.gramWallet.hudLine ?? `PAY ${h.invoice.amount} ${h.invoice.asset}: ${h.gramWallet.linkStatus ?? 'n/a'}`;
     } else if (h.noise?.reasons?.length) {
-      extra = `WHY: ${h.noise.reasons.join(', ')}`;
+      extra = `Why shown: ${h.noise.reasons.join(', ')}`;
     } else {
-      extra = h.demo ? 'DEMO card: seeded message, live market data' : '';
+      extra = h.demo ? 'Demo card: seeded message, live market data' : '';
     }
 
-    // Line 5: the second opinion on this call. A NO_DATA opinion says nothing, so the existing
-    // line keeps its place then (and the opinion is shown only when that line is empty).
+    // Message, price and position, odds, second opinion: 4 lines when the opinion carries the
+    // caller's rate. The caller line is added only when it does not (no opinion, no data, or the
+    // rate did not fit), so the record is never lost. The note line (why shown / demo card) needs a
+    // free line and gives way to the opinion; a payment line always stays.
     const opinion = h.secondOpinion ?? null;
-    const fifth = opinion && opinion.verdict !== 'NO_DATA' ? opinion.hudLine : extra || (opinion?.hudLine ?? '');
+    const hasOpinion = opinion !== null && opinion.verdict !== 'NO_DATA';
+    const caller = hasOpinion && opinionShowsCallerRate(opinion.hudLine) ? '' : this.callerLine(h);
+    const opinionText = opinion ? opinionLine(opinion) : '';
+    const note = h.invoice || !hasOpinion ? extra : '';
+    let lines = [`"${signal.distilledText}"`, caller, hlLine, polyLine, hasOpinion ? opinionText : '', note].filter((l) => l.length > 0);
+    // A payment card with an opinion and no rate in it is one line too many: the payment line outranks the record.
+    if (lines.length > MAIN_LINES) lines = lines.filter((l) => l !== caller);
+    // An opinion without data says nothing: it is shown only when a line is free.
+    else if (lines.length < MAIN_LINES && opinion && !hasOpinion) lines.push(opinionText);
 
+    const next = this.signals.length > 1 ? 'SWIPE next' : '';
     return {
       header,
-      lines: [`"${signal.distilledText}"`, trackLine, hlLine, polyLine, fifth].filter((l) => l.length > 0),
+      lines,
+      // No double tap on the feed: the glasses keep it for their exit dialog on an app's first page.
       footer: fitFooter(
-        [
-          '[TAP] Drafts [2x TAP] Wallet [HOLD] Voice [SWIPE] Next',
-          '[TAP] Drafts [2x] Wallet [HOLD] Voice [SWIPE] Next',
-          '[TAP] Drafts [2x] Wallet [HOLD] Voice',
-          '[TAP] Drafts [2x] Wallet',
-          '[TAP] Drafts',
-        ],
+        [hints('TAP drafts', next, 'HOLD voice'), hints('TAP drafts', next), hints('TAP drafts')],
         this.footerSuffix()
       ),
     };
@@ -2218,35 +2270,31 @@ export class GlintHudController {
     const sizing = selected?.actionType === 'HL_ORDER_AND_TG_REPLY' ? (h.sizing?.hudLine ?? '') : '';
     const noReply = h.source === 'LIVE_TELEGRAM' && !h.demo ? '' : h.source === 'MANUAL_INJECT' ? 'manual' : 'demo';
     const replyText = selected?.telegramReplyText ?? '';
-    const replyLine = noReply ? `TG REPLY (not sent, ${noReply}): "${replyText}"` : `TG REPLY: "${replyText}"`;
+    const replyLine = noReply ? `Reply (not sent, ${noReply}): "${replyText}"` : `Reply: "${replyText}"`;
+    const tag = sourceTag(h);
     return {
-      header: `${sourceTag(h)} ACT ON ${h.signal.senderHandle} | DRAFTS`,
+      header: `${tag ? `${tag} ` : ''}DRAFTS | ${h.signal.senderHandle}`,
       lines: [...draftLines, sizing, replyLine].filter((l) => l.length > 0),
-      footer: '[SWIPE] Cycle  |  [TAP] Safety Gate  |  [2x TAP] Back',
+      footer: hints('SWIPE pick', 'TAP safety gate', '2x TAP back'),
     };
   }
 
   private voiceCaptureFrame(h: HydratedSignal | null): RawFrame {
-    const secs = (this.pcmBytesCaptured / 32_000).toFixed(1);
-    const listening = `LISTENING... ${secs}s captured (${this.pcmBytesCaptured} B PCM)`;
-    const release = 'Release (or tap) to transcribe. Max 10 seconds.';
     return {
-      header: 'G2 MIC LIVE | COMMAND OR QUESTION',
+      header: 'LISTENING | max 10 seconds',
       lines: h
         ? [
-            listening,
-            `Trade: "Long ${h.hyperliquid.coin} 250" | "Close half" | "Bet 100 Yes"`,
-            `Ask: "How is my ${h.hyperliquid.coin}?" | "Wallet" | "Busy mode on"`,
-            release,
+            'Say a command or a question.',
+            `Trade: "Long ${h.hyperliquid.coin} 250", "Close half"`,
+            `Ask: "How is my ${h.hyperliquid.coin}?", "Wallet"`,
           ]
         : [
-            listening,
-            'Ask: "How is my ETH?" | "Wallet" | "Busy mode on"',
+            'Say a question or a command.',
+            'Ask: "How is my ETH?", "Wallet"',
             'Alert: "Tell me when ETH hits 1700"',
             'No signal on screen: trade commands need one.',
-            release,
           ],
-      footer: '[RELEASE / TAP] Transcribe  |  [2x TAP] Cancel',
+      footer: hints('RELEASE or TAP done', '2x TAP cancel'),
     };
   }
 
@@ -2263,27 +2311,30 @@ export class GlintHudController {
     }
     const isHl = p.draft.actionType === 'HL_ORDER_AND_TG_REPLY' || p.draft.actionType === 'HL_CLOSE_AND_TG_REPLY';
     if (isHl && !pv.preview.hlConfigured) return 'SERVER: HL testnet trading NOT CONFIGURED';
-    return `SERVER: ${pv.preview.safety.hudSummaryLine}`;
+    // A pass shows the verdict ("RISK PASS: 9/9 CHECKS"); its tail repeats the size and leverage
+    // of line 1 and ran off the display. A block keeps the server's whole reason.
+    const summary = pv.preview.safety.hudSummaryLine;
+    return `SERVER: ${pv.preview.safety.passed ? summary.split(' | ')[0] : summary}`;
   }
 
   private telegramPlanLine(p: PendingAction): string {
     const pv = p.preview;
     if (pv && pv !== 'PENDING' && pv.ok) {
       return pv.preview.telegramReply.available
-        ? `TG: threaded reply to ${p.hydrated.signal.senderHandle} after the action`
+        ? `TG: reply to ${p.hydrated.signal.senderHandle} in the chat`
         : `TG: no reply (${skippedReasonText(pv.preview.telegramReply.reason ?? null)})`;
     }
     if (p.hydrated.demo || p.hydrated.source !== 'LIVE_TELEGRAM') {
       return `TG: no reply (${p.hydrated.source === 'MANUAL_INJECT' ? 'manual inject' : 'demo signal'})`;
     }
-    return `TG: threaded reply to ${p.hydrated.signal.senderHandle} after the action`;
+    return `TG: reply to ${p.hydrated.signal.senderHandle} in the chat`;
   }
 
   private inputLine(p: PendingAction): string {
-    if (p.inputSource === 'STT') return `VOICE (speech-to-text): "${p.voiceTranscript ?? ''}"`;
-    if (p.inputSource === 'TYPED') return `TYPED COMMAND (not speech): "${p.voiceTranscript ?? ''}"`;
+    if (p.inputSource === 'STT') return `VOICE: "${p.voiceTranscript ?? ''}"`;
+    if (p.inputSource === 'TYPED') return `TYPED (not speech): "${p.voiceTranscript ?? ''}"`;
     if (p.inputSource === 'SUGGESTED') return p.inputLabel ?? 'SUGGESTED REPLY, picked by you';
-    return `PRESET DRAFT #${p.draft.id}`;
+    return `Preset draft ${p.draft.id}`;
   }
 
   /**
@@ -2295,7 +2346,7 @@ export class GlintHudController {
     const o = draft.orderSpec;
     if (draft.actionType !== 'HL_ORDER_AND_TG_REPLY' || !o || o.coin !== p.hydrated.hyperliquid.coin) return '';
     const opinion = secondOpinionForSignal(p.hydrated, o.isBuy ? 'LONG' : 'SHORT');
-    return opinion && opinion.verdict !== 'NO_DATA' ? opinion.hudLine : '';
+    return opinion && opinion.verdict !== 'NO_DATA' ? opinionLine(opinion) : '';
   }
 
   private gateFrame(p: PendingAction): RawFrame {
@@ -2316,7 +2367,7 @@ export class GlintHudController {
     return {
       header,
       lines,
-      footer: block ? '[2x TAP] Back & adjust' : `[TAP] Execute (${this.undoSeconds}s undo)  |  [2x TAP] Cancel`,
+      footer: block ? hints('2x TAP back') : hints(`TAP send (${this.undoSeconds}s undo)`, '2x TAP cancel'),
     };
   }
 
@@ -2328,9 +2379,8 @@ export class GlintHudController {
         describeDraft(draft),
         protectionLine(draft),
         this.telegramPlanLine(p),
-        `Nothing is sent until the countdown reaches 0.`,
       ],
-      footer: '[2x TAP] UNDO (nothing sent yet)',
+      footer: hints('2x TAP UNDO (nothing sent yet)'),
     };
   }
 
@@ -2343,9 +2393,9 @@ export class GlintHudController {
         a.hudLine,
         `Close ${Math.round(s.fraction * 100)}%: reduce-only ${s.isBuy ? 'BUY' : 'SELL'} ${s.size} ${s.coin}`,
         'Tap sends it to Hyperliquid testnet now (no undo).',
-        this.queuedCount() > 0 ? `${this.queuedCount()} more alert(s) waiting` : '',
+        this.queuedCount() > 0 ? `${plural(this.queuedCount(), 'more alert')} waiting` : '',
       ].filter((l) => l.length > 0),
-      footer: '[TAP] CLOSE POSITION  |  [2x TAP] Dismiss',
+      footer: hints('TAP CLOSE POSITION', '2x TAP dismiss'),
     };
   }
 
@@ -2358,9 +2408,9 @@ export class GlintHudController {
         // An alert can wait behind a countdown or another alert: say when it fired, not "now".
         `Fired at ${clockLabel(e.at, this.now())} (price at that moment)`,
         a.sourceText ? `You asked: "${a.sourceText}"` : '',
-        this.queuedCount() > 0 ? `${this.queuedCount()} more alert(s) waiting` : '',
+        this.queuedCount() > 0 ? `${plural(this.queuedCount(), 'more alert')} waiting` : '',
       ].filter((l) => l.length > 0),
-      footer: '[TAP / 2x TAP] Dismiss',
+      footer: hints('TAP dismiss'),
     };
   }
 
@@ -2376,7 +2426,7 @@ export class GlintHudController {
       header: `ASK | ${assistLabel(a.source, a.model)}`,
       // Question, up to 3 answer lines, then the server's caveat when there is room for it.
       lines: [this.questionLine(), ...body, a.note ?? ''].filter((l) => l.length > 0),
-      footer: '[TAP] Back  |  [HOLD] Ask again',
+      footer: hints(`TAP ${this.backHint()}`, 'HOLD ask again'),
     };
   }
 
@@ -2384,9 +2434,9 @@ export class GlintHudController {
     const summary = wrapG2Lines(t.summary, G2_DISPLAY.CONTENT_WIDTH, 2);
     const replies = t.replies.slice(0, 3).map((r, i) => `${i === this.selectedReplyIndex ? '> ' : '  '}${r}`);
     return {
-      header: this.threadNotice ?? fitHeader('THREAD | ', t.chatTitle, ` | ${t.messageCount} msgs | ${t.source}`),
+      header: this.threadNotice ?? fitHeader('THREAD ', t.chatTitle, `, ${t.messageCount} msgs | ${t.source}`),
       lines: [...summary, ...replies],
-      footer: '[SWIPE] Pick  |  [TAP] Safety gate  |  [2x TAP] Back',
+      footer: hints('SWIPE pick', 'TAP safety gate', '2x TAP back'),
     };
   }
 
@@ -2394,11 +2444,11 @@ export class GlintHudController {
     const w = this.wallet;
     if (!w) {
       const err = this.walletError;
-      if (!err) return { header: 'WALLET', lines: ['Loading wallet...'], footer: '[TAP] Back' };
+      if (!err) return { header: 'WALLET', lines: ['Loading wallet...'], footer: hints('TAP back') };
       return {
         header: err.error === 'NO_BACKEND' ? 'WALLET' : `WALLET | ${err.error}`,
         lines: [...failureLines(err, 'The wallet could not be loaded.'), 'No balances are shown.'],
-        footer: '[TAP] Back',
+        footer: hints('TAP back'),
       };
     }
     const pages = this.walletPageCount();
@@ -2409,11 +2459,12 @@ export class GlintHudController {
       // "!! " costs 13 px; fall back to "!!" before the fit helper would cut the distance off.
       return fitsHud(`!! ${line}`, G2_DISPLAY.CONTENT_WIDTH) ? `!! ${line}` : `!!${line}`;
     });
-    const hints = [pages > 1 ? `[SWIPE] Page ${page + 1}/${pages}` : '', danger.size > 0 ? '!! = near liquidation' : '', '[TAP] Back'];
+    const paging = pages > 1 ? `SWIPE page ${page + 1}/${pages}` : '';
+    const legend = danger.size > 0 ? '!! = near liquidation' : '';
     return {
       header: w.headerLine,
       lines: lines.length > 0 ? lines : ['Nothing to show.'],
-      footer: fitFooter([hints.filter((h) => h.length > 0).join('  |  '), [hints[0], hints[2]].filter((h) => h.length > 0).join('  |  '), '[TAP] Back']),
+      footer: fitFooter([hints(paging, 'TAP back', legend), hints(paging, 'TAP back'), hints('TAP back')]),
     };
   }
 
@@ -2425,35 +2476,35 @@ export class GlintHudController {
       header: 'BUSY MODE | urgent alerts only',
       lines: [
         // Line 1 of the summary is the totals line ("3 signals | 1 alert | 1 price alert").
-        total > 0 ? `Held: ${held.hudLines[0]}` : 'Nothing held yet.',
+        total > 0 ? `Held: ${commaList(held.hudLines[0])}` : 'Nothing held yet.',
         until !== null ? `Auto-off at ${clockLabel(until, this.now())}` : 'On until you turn it off.',
-        'Near-liquidation and stop alerts still interrupt.',
+        'Liquidation and stop alerts still interrupt.',
       ],
-      footer: '[2x TAP] End busy mode  |  [HOLD] Voice',
+      footer: hints('2x TAP end busy mode', 'HOLD voice'),
     };
   }
 
   private catchUpFrame(held: HeldSummary): RawFrame {
     return {
       header: 'WHILE YOU WERE BUSY',
-      lines: held.hudLines,
-      footer: this.heldAlerts.length > 0 ? `[TAP] Next: ${plural(this.heldAlerts.length, 'held alert')}` : '[TAP] Back to feed',
+      lines: held.hudLines.map((l, i) => (i === 0 ? commaList(l) : l)),
+      footer: hints(this.heldAlerts.length > 0 ? `TAP next: ${plural(this.heldAlerts.length, 'held alert')}` : 'TAP back to feed'),
     };
   }
 
   private digestFrame(): RawFrame {
     const d = this.digest;
     return {
-      header: `DIGEST | ${d.totalCount} held back by noise filter`,
+      header: `DIGEST | ${plural(d.totalCount, 'low-signal message')}`,
       lines: d.chats.length ? d.chats.slice(0, MAIN_LINES).map((c) => c.hudLine) : ['Nothing held back.'],
-      footer: `[TAP / 2x TAP] ${this.backHint()}`,
+      footer: hints(`TAP ${this.backHint()}`),
     };
   }
 
   private toastFrame(t: HudToast): RawFrame {
-    const back = `[TAP] ${this.backHint()}${this.footerSuffix()}`;
+    const back = `${hints(`TAP ${this.backHint()}`)}${this.footerSuffix()}`;
     if (t.kind === 'NOTICE') {
-      return { header: t.title, lines: t.hudLines, footer: t.pending ? 'Please wait  |  [TAP] Back' : back };
+      return { header: t.title, lines: t.hudLines, footer: t.pending ? hints('Please wait', 'TAP back') : back };
     }
     if (t.kind === 'FAILED') {
       const o = t.outcome;
@@ -2480,7 +2531,7 @@ export class GlintHudController {
       return {
         header: `VOICE FAILED: ${t.error}`,
         lines: [...wrapG2Lines(t.message, G2_DISPLAY.CONTENT_WIDTH, 3), hint, 'No command was compiled.'].filter((l) => l.length > 0),
-        footer: `[HOLD] Retry  |  [TAP] ${this.backHint()}`,
+        footer: hints('HOLD retry', `TAP ${this.backHint()}`),
       };
     }
     if (t.kind === 'CLOSED') {
@@ -2488,9 +2539,9 @@ export class GlintHudController {
       return {
         header: `CLOSED ${Math.round(r.fraction * 100)}% ${r.coin} | oid ${r.oid ?? 'n/a'}`,
         lines: [
-          `Fill @ $${fmtPx(r.fillPx)} (reduce-only IOC, HL testnet)`,
-          `EXPLORER: ${explorerRef(r.txHash, r.explorerUrl)}`,
-          'Resting TP/SL triggers for this coin were cancelled.',
+          `Filled @ $${fmtPx(r.fillPx)} (reduce-only, HL testnet)`,
+          `Explorer: ${explorerRef(r.txHash, r.explorerUrl)}`,
+          `Resting TP/SL orders for ${r.coin} were cancelled.`,
         ],
         footer: back,
       };
@@ -2506,7 +2557,7 @@ export class GlintHudController {
         lines: [
           `${r.sideLabel} ${r.hl?.totalSz ?? '?'} ${r.coin} @ $${fmtPx(r.fillPx)} filled, then closed`,
           `CLOSE oid ${r.protectionClose?.oid ?? '?'} @ $${fmtPx(r.protectionClose?.avgPx ?? null)}`,
-          `EXPLORER: ${explorerRef(r.txHash, r.explorerUrl)}`,
+          `Explorer: ${explorerRef(r.txHash, r.explorerUrl)}`,
           'No open risk left from this order.',
           tg,
         ].filter((l) => l.length > 0),
@@ -2533,10 +2584,10 @@ export class GlintHudController {
             : 'No TP/SL legs reported';
       return {
         header,
-        lines: [fillLine, `EXPLORER: ${explorerRef(r.txHash, r.explorerUrl)}`, protection, tg, r.warnings[0] ?? ''].filter(
+        lines: [fillLine, `Explorer: ${explorerRef(r.txHash, r.explorerUrl)}`, protection, tg, r.warnings[0] ?? ''].filter(
           (l) => l.length > 0
         ),
-        footer: r.status === 'PROTECTION_FAILED' ? '[TAP] CLOSE POSITION NOW  |  [2x TAP] Keep open' : back,
+        footer: r.status === 'PROTECTION_FAILED' ? hints('TAP CLOSE POSITION NOW', '2x TAP keep open') : back,
       };
     }
     if (r.status === 'PAPER_LOGGED' && r.paper) {
@@ -2572,32 +2623,62 @@ export class GlintHudController {
       return;
     }
     const frames = this.composeContainerTexts();
-    const changed = {
-      hdr: frames.header !== this.currentHeader,
-      main: frames.main !== this.currentMain,
-      ftr: frames.footer !== this.currentFooter,
-    };
     this.currentHeader = frames.header;
     this.currentMain = frames.main;
     this.currentFooter = frames.footer;
-
-    if (changed.hdr) {
-      await this.bridge.textContainerUpgrade(
-        new TextContainerUpgrade({ containerID: 1, containerName: 'hdr', content: this.currentHeader, textColor: 3 })
-      );
-    }
-    if (changed.main) {
-      await this.bridge.textContainerUpgrade(
-        new TextContainerUpgrade({ containerID: 2, containerName: 'main', content: this.currentMain, textColor: 4 })
-      );
-    }
-    if (changed.ftr) {
-      await this.bridge.textContainerUpgrade(
-        new TextContainerUpgrade({ containerID: 3, containerName: 'ftr', content: this.currentFooter, textColor: 2 })
-      );
-    }
+    await this.flushText();
     if (updateSparkline) await this.enqueueSparklineUpdate();
     this.notifyState();
+  }
+
+  /** Tops the write budget up for the time that passed and returns the tokens available. */
+  private availableWrites(): number {
+    const now = Date.now();
+    const earned = (now - this.writeTokensAt) / this.writeIntervalMs;
+    if (earned > 0) this.writeTokens = Math.min(HUD_WRITE_BURST, this.writeTokens + earned);
+    this.writeTokensAt = now;
+    return this.writeTokens;
+  }
+
+  /**
+   * Writes the changed text containers of the current frame, within the write budget: Even's
+   * practical ceiling over Bluetooth is about 4 to 5 display updates per second. One container
+   * write costs one token; a token comes back every `writeIntervalMs` (250 ms) and at most
+   * HUD_WRITE_BURST are kept. So a frame after a quiet moment (a tap, a new signal) goes out at
+   * once, and a run of frames is thinned to about 4 writes per second. A frame that has to wait
+   * is not queued: when its turn comes the frame that is current THEN is written, so the latest
+   * frame wins, nothing stale is sent, and the last frame is always delivered.
+   */
+  private async flushText(): Promise<void> {
+    if (this.destroyed || this.flushTimer !== null) return; // a held frame is already scheduled
+    const parts = [
+      { id: 1, name: 'hdr', color: 3, current: () => this.currentHeader, sent: () => this.sentHeader, mark: (v: string) => (this.sentHeader = v) },
+      { id: 2, name: 'main', color: 4, current: () => this.currentMain, sent: () => this.sentMain, mark: (v: string) => (this.sentMain = v) },
+      { id: 3, name: 'ftr', color: 2, current: () => this.currentFooter, sent: () => this.sentFooter, mark: (v: string) => (this.sentFooter = v) },
+    ];
+    const limited = this.writeIntervalMs > 0;
+    if (limited) {
+      const need = parts.filter((p) => p.current() !== p.sent()).length;
+      if (need === 0) return;
+      const missing = need - this.availableWrites();
+      if (missing > 0) {
+        this.flushTimer = setTimeout(() => {
+          this.flushTimer = null;
+          void this.flushText();
+        }, Math.ceil(missing * this.writeIntervalMs));
+        return;
+      }
+    }
+    for (const p of parts) {
+      // Read at write time: another frame may have been composed while the previous write was awaited.
+      const content = p.current();
+      if (content === p.sent()) continue;
+      p.mark(content);
+      if (limited) this.writeTokens -= 1;
+      await this.bridge.textContainerUpgrade(
+        new TextContainerUpgrade({ containerID: p.id, containerName: p.name, content, textColor: p.color })
+      );
+    }
   }
 
   private enqueueSparklineUpdate(): Promise<void> {
