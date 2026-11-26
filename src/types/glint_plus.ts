@@ -284,3 +284,36 @@ export type VoiceIntent =
   | { kind: 'WALLET' }
   | { kind: 'BUSY'; enable: boolean; minutes: number | null }
   | { kind: 'THREAD' };
+
+/* ------------------------------------------------------------------------ */
+/* Verdict-first card and the "how did it go?" follow-up                    */
+/* ------------------------------------------------------------------------ */
+
+/** One-word advice derived from the second opinion and the sender's record. Rule-based, never a prediction. */
+export type CallVerdictWord = 'FOLLOW' | 'FOLLOW SMALL' | 'CAUTION' | 'SKIP' | 'NO DATA';
+
+export interface CallVerdict {
+  word: CallVerdictWord;
+  /** One ASCII HUD line, <= 50 chars, e.g. "SKIP: caller 3/8, funding against you". */
+  hudLine: string;
+  /** Plain sentence for the console, e.g. "Skip: the caller is 3 of 8 green and funding is against a long." */
+  reason: string;
+}
+
+/** Payload of the `call_outcome` realtime event: a call the wearer acted on has been graded. */
+export interface CallOutcomeEvent {
+  executionId: string;
+  signalId: string;
+  sender: string;
+  coin: string;
+  direction: 'LONG' | 'SHORT';
+  /** Direction-adjusted price move over the grading horizon, in percent. */
+  movePct: number;
+  outcome: 'GREEN' | 'RED';
+  horizonHours: number;
+  /** The sender's record after this call, e.g. "@x 4/9 green 30d". */
+  callerLabel: string;
+  /** One ASCII HUD line, <= 50 chars, e.g. "Your ETH long from @x: +2.1% after 4h". */
+  hudLine: string;
+  at: number;
+}
