@@ -4,6 +4,8 @@
  *
  * - Inside the Even Hub WebView the HUD drives the real G2 glasses through the SDK bridge.
  * - In a desktop browser the same HUD renders into a 576x288 twin and the buttons emulate the ring.
+ * - Around the display sits the console: a sidebar (src/app/sidebar.ts), one view per sidebar item
+ *   (src/app/router.ts) and a glasses column that stays in sight in every view.
  *
  * Nothing here fabricates results: receipts, order ids, explorer links, transcripts and safety
  * results all come from the Glint backend. When the backend is down the HUD says so.
@@ -42,6 +44,9 @@ import { G2_DISPLAY, generateSparklineRawData, sanitizeForG2Font } from './hud/p
 import { secondOpinionForSignal } from './domain/second_opinion.ts';
 import { LIQ_METER } from './domain/wallet_view.ts';
 import { isHlTestnetExplorerUrl } from './miniapp/api_types.ts';
+import { icon } from './app/icons.ts';
+import { startRouter, viewHref, type Router, type ViewId } from './app/router.ts';
+import { brandHtml, moreRowsHtml, mountSidebar, navMeta, setNavState, sidebarHtml, tabbarHtml, type NavCounts } from './app/sidebar.ts';
 import type { ExecutionReceipt, HydratedSignal, PairingSession, SafetyCheckItem, SmartDraft } from './types/glint.ts';
 import type {
   AskAnswer,
@@ -101,6 +106,10 @@ let gateOpinion: { signalId: string; opinion: SecondOpinion | null } | null = nu
 
 /** Signal cards whose second opinion detail is open (the feed is re-rendered on every price update). */
 const openOpinionKeys = new Set<string>();
+
+/** The view on screen. Every view stays in the DOM; the router shows one. */
+let router: Router | null = null;
+let currentView: ViewId = 'overview';
 
 /* --------------------------------- helpers -------------------------------- */
 
@@ -190,7 +199,7 @@ const SESSION_CODES = new Set(['SESSION_REQUIRED', 'SESSION_INVALID']);
 function refusalHtml(code: string, message: string): string {
   const said = `${esc(message || 'No reason given.')} <code>${esc(code)}</code>`;
   return SESSION_CODES.has(code)
-    ? `This device is not paired. Pair it in <a href="#pair-title">4 Pairing</a>. <span class="muted">The server said: ${said}</span>`
+    ? `This device is not paired. Pair it in <a href="${viewHref('pairing')}">Pairing</a>. <span class="muted">The server said: ${said}</span>`
     : said;
 }
 
@@ -274,13 +283,6 @@ const hud = new GlintHudController({
 
 /* --------------------------------- rendering ------------------------------- */
 
-const WORDMARK = `
-  <svg class="wordmark__mark" viewBox="0 0 22 14" aria-hidden="true">
-    <rect x="0.75" y="0.75" width="20.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.5" />
-    <rect x="12.5" y="4" width="5.5" height="6" class="wordmark__pixel" />
-  </svg>
-  <span class="wordmark__name">Glint</span>`;
-
 /** Gesture notation, as on the landing page: the ring's touch strip, the contact point (orange dot) and the motion. */
 const STRIP = '<rect x="3" y="14" width="74" height="20" rx="10" class="g-strip" />';
 const GLYPHS: Record<string, string> = {
@@ -302,17 +304,31 @@ function padButton(
   const svg = GLYPHS[glyph];
   return `<button type="button" class="pad__btn ${opts.cls ?? ''}${svg ? '' : ' pad__btn--text'}" id="${id}"${opts.pressed !== undefined ? ` aria-pressed="${opts.pressed}"` : ''}>
     ${svg ? `<svg class="pad__glyph" viewBox="0 0 80 48" aria-hidden="true">${svg}</svg>` : ''}
-    <span class="pad__name"><span class="pad__n" aria-hidden="true">${n}</span>${label}</span>
+    <span class="pad__name">${n ? `<span class="pad__n" aria-hidden="true">${n}</span>` : ''}${label}</span>
     <span class="pad__sub"${opts.subId ? ` id="${opts.subId}"` : ''}>${sub}</span>
   </button>`;
 }
 
-/** Section head: orange number, condensed title, optional meta on the right. */
-function head(n: string, title: string, id: string, meta = ''): string {
-  return `<div class="head">
-    <h2 class="head__title" id="${id}"><span class="head__n">${n}</span>${title}</h2>
-    ${meta}
-  </div>`;
+/** Head of a view: mono eyebrow with its number and group, a light title, optional meta and one plain line. */
+function viewHead(view: ViewId, title: string, opts: { meta?: string; lede?: string } = {}): string {
+  const m = navMeta(view);
+  return `<header class="vhead">
+    <p class="eyebrow"><span class="eyebrow__n">${String(Math.max(m.index, 0)).padStart(2, '0')}</span><span class="eyebrow__sep" aria-hidden="true">·</span>${m.group || 'Console'}</p>
+    <div class="vhead__row">
+      <h1 class="vhead__title" id="${view}-title">${title}</h1>
+      ${opts.meta ?? ''}
+    </div>
+    ${opts.lede ? `<p class="vhead__lede">${opts.lede}</p>` : ''}
+  </header>`;
+}
+
+/** A sub-heading inside a view: a mono label with a hairline running to the edge. */
+function sub(title: string, id = '', tag = 'h2'): string {
+  return `<${tag} class="sub"${id ? ` id="${id}"` : ''}><span>${title}</span></${tag}>`;
+}
+
+function view(id: ViewId, body: string): string {
+  return `<section class="view" data-view="${id}" aria-labelledby="${id}-title" hidden>${body}</section>`;
 }
 
 /** The five frames of the main flow, named as on the landing page (Detail A, A.1 to A.5). */
@@ -324,41 +340,30 @@ const MENU_ITEMS = HUD_MENU_ITEMS.map((m) => ({ item: m.itemID, label: m.itemNam
 const ASK_EXAMPLES = ['How is my ETH?', 'What did I miss?', 'Is this caller any good?'];
 const ALERT_COINS = ['ETH', 'SOL', 'BTC', 'TON'] as const;
 
-const ARROW_BACK = '<svg class="btn__arw" viewBox="0 0 14 10" aria-hidden="true"><path d="M14 5 H2 M6 1 L1.5 5 L6 9" /></svg>';
-
 function renderShell(): void {
   const root = $('app');
   if (!root) return;
   const native = bridge.isNativeEvenWebView;
   root.innerHTML = `
-    <a class="skip-link" href="#main">Skip to content</a>
-    <header class="nav">
-      <div class="nav__inner">
-        <div class="nav__brand">
-          <a class="wordmark" href="/landing/">${WORDMARK}</a>
-          <span class="wordmark__doc">Glasses console</span>
-        </div>
-        <div class="nav__status" id="pills" role="status" aria-label="Connection status"></div>
-        <a class="btn btn--ghost btn--sm nav__manual" href="/landing/">${ARROW_BACK}<span class="nav__manual-long">Operating manual</span><span class="nav__manual-short">Manual</span></a>
-      </div>
-    </header>
+    <a class="skip-link" href="#main" id="skip-link">Skip to content</a>
+    <div class="shell">
+      ${sidebarHtml()}
 
-    <main class="page" id="main">
-      <section class="console" aria-labelledby="console-title">
-        <div class="console__guides" aria-hidden="true">${'<span></span>'.repeat(12)}</div>
-        <span class="crop crop--tl" aria-hidden="true"></span>
-        <span class="crop crop--tr" aria-hidden="true"></span>
-        <div class="console__kicker">
-          <h1 id="console-title">Glasses console</h1>
-          <p>${native ? 'Even G2, live display' : 'Browser copy of the G2 display'}<span class="console__sep" aria-hidden="true"> · </span><span class="console__note">Testnet and paper trades only</span></p>
-        </div>
+      <div class="shell__col">
+        <header class="topbar">
+          ${brandHtml('brand--top')}
+          <div class="topbar__status" id="top-status" role="status" aria-label="Connection and data"></div>
+        </header>
+        <div id="banner"></div>
 
-        <div class="console__grid">
-          <figure class="stage" aria-labelledby="display-title">
-            ${head('1', 'Display', 'display-title', '<p class="head__meta phase"><span class="label">Frame</span><span class="phase__name" id="phase-label"></span></p>')}
-            <div class="plate">
-              <p class="plate__label">Detail A<span aria-hidden="true"> · </span>${native ? 'display on the glasses, live' : 'display area, live'}</p>
-              <div class="plate__row">
+        <div class="work">
+          <aside class="glasses" aria-labelledby="display-title">
+            <div class="glasses__screen">
+              <div class="glasses__bar">
+                <h2 class="eyebrow" id="display-title">G2 display<span class="eyebrow__sep" aria-hidden="true">·</span><span id="device">${native ? 'On the glasses' : 'Browser copy'}</span></h2>
+                <p class="frame"><span class="label">Frame</span><span class="frame__name" id="phase-label"></span></p>
+              </div>
+              <div class="bezel">
                 <div class="g2" role="img" aria-label="Glasses display" aria-describedby="g2-text">
                   <div class="g2__screen" aria-hidden="true">
                     <div class="g2__hdr" id="g2-hdr"></div>
@@ -367,237 +372,300 @@ function renderShell(): void {
                     <div class="g2__ftr" id="g2-ftr"></div>
                   </div>
                 </div>
-                <div class="dim dim--v" aria-hidden="true"><span class="dim__line"></span><span class="dim__t">${G2_DISPLAY.HEIGHT} px</span></div>
               </div>
-              <div class="dim dim--h" aria-hidden="true"><span class="dim__line"></span><span class="dim__t">${G2_DISPLAY.WIDTH} px</span></div>
-            </div>
-            <p class="sr-only" id="g2-text" aria-live="polite"></p>
-            <ol class="steps" id="flow-steps" aria-label="Where you are in the flow">
-              ${FLOW_STEPS.map((s, i) => `<li><span class="steps__n">A.${i + 1}</span>${s}<span class="steps__bar" aria-hidden="true"></span></li>`).join('')}
-            </ol>
-            <figcaption class="figcap">
-              <span class="figcap__n">Fig. 1</span>
-              <span class="figcap__body">
-                <span class="figcap__live" id="hud-outcome" aria-live="polite"></span>
-                <span class="telemetry" id="telemetry"></span>
-              </span>
-            </figcaption>
-          </figure>
-
-          <section class="controls" aria-labelledby="controls-title">
-            ${head('2', 'Controls', 'controls-title', '<p class="head__meta" id="input-src"></p>')}
-            <p class="sub-label" id="pad-title"><span class="sub-label__n">2.1</span>Ring and temple gestures</p>
-            <div class="pad" role="group" aria-labelledby="pad-title">
-              ${padButton('btn-tap', 'tap', 'a', 'Tap', '', { subId: 'tap-sub', cls: 'pad__btn--primary' })}
-              ${padButton('btn-double-tap', 'double', 'b', 'Double tap', '', { subId: 'double-sub' })}
-              ${padButton('btn-swipe-down', 'next', 'c↓', 'Swipe down', '', { subId: 'down-sub' })}
-              ${padButton('btn-swipe-up', 'prev', 'c↑', 'Swipe up', '', { subId: 'up-sub' })}
-              ${padButton('btn-voice-hold', 'hold', 'd', 'Hold to talk', 'Click to start', { subId: 'mic-sub', pressed: false })}
-            </div>
-            <p class="figcap figcap--sm"><span class="figcap__n">Fig. 2</span><span class="figcap__body">Gesture notation from the manual: the orange dot is the contact point on the ring's touch strip. The line under each gesture says what it does in the frame on the display.</span></p>
-            <p class="form-msg" id="mic-status"></p>
-          </section>
-
-          <section class="panel" aria-labelledby="panel-title">
-            <h3 class="sr-only" id="panel-title">Controls, continued</h3>
-            <div class="panel__col">
-              <p class="sub-label" id="menu-title"><span class="sub-label__n">2.2</span>Glasses menu</p>
-              <div class="pad pad--menu" role="group" aria-labelledby="menu-title">
-                ${MENU_ITEMS.map((m) => padButton(`btn-menu-${m.item}`, '', String(m.item), m.label, '', { subId: `menu-sub-${m.item}`, cls: 'pad__btn--menu' })).join('')}
-              </div>
-              <p class="hint">The five items of the menu on the glasses, in the same order. Everything else is a gesture in 2.1.</p>
+              <p class="sr-only" id="g2-text" aria-live="polite"></p>
             </div>
 
-            <div class="panel__col">
-              <label class="sub-label" for="typed-input"><span class="sub-label__n">2.3</span>Type a command or a question</label>
-              <div class="field">
-                <span class="field__prompt" aria-hidden="true">&gt;</span>
-                <input type="text" id="typed-input" class="input input--cmd" maxlength="200" autocomplete="off" spellcheck="false" placeholder="long eth 100" aria-describedby="typed-hint" />
-                <button type="button" class="btn btn--primary" id="btn-typed">Send</button>
+            <div class="glasses__body">
+              <ol class="steps" id="flow-steps" aria-label="Where you are in the flow">
+                ${FLOW_STEPS.map((s, i) => `<li><span class="steps__n">${i + 1}</span>${s}</li>`).join('')}
+              </ol>
+              <div class="outcome">
+                <p class="outcome__text" id="hud-outcome" aria-live="polite"></p>
+                <a class="go" id="frame-link" hidden></a>
               </div>
-              <p class="form-msg" id="typed-msg" aria-live="polite"></p>
-              <p class="hint" id="typed-hint">Takes what you would say: a trade or reply command, a question, or a price alert. It is marked as typed on the glasses. Orders and replies still wait for your tap.</p>
-              <div class="suggestions" role="group" aria-label="Examples">
-                <span class="label" aria-hidden="true">Try</span>
-                ${['Long ETH 100', 'Close half', 'Bet 100 Yes', 'Reply Watching resistance first', 'How is my ETH?', 'Tell me when ETH hits 1700']
-                  .map((t) => `<button type="button" class="suggestion" data-typed="${esc(t)}">${esc(t)}</button>`)
-                  .join('')}
+
+              <div class="glasses__block glasses__block--pad">
+                <p class="sub sub--row" id="pad-title"><span>Ring and temple gestures</span><span class="sub__meta" id="input-src"></span></p>
+                <div class="pad" role="group" aria-labelledby="pad-title">
+                  ${padButton('btn-tap', 'tap', '', 'Tap', '', { subId: 'tap-sub', cls: 'pad__btn--primary' })}
+                  ${padButton('btn-double-tap', 'double', '', 'Double tap', '', { subId: 'double-sub' })}
+                  ${padButton('btn-swipe-down', 'next', '', 'Swipe down', '', { subId: 'down-sub' })}
+                  ${padButton('btn-swipe-up', 'prev', '', 'Swipe up', '', { subId: 'up-sub' })}
+                  ${padButton('btn-voice-hold', 'hold', '', 'Hold to talk', 'Click to start', { subId: 'mic-sub', pressed: false })}
+                </div>
+                <p class="form-msg" id="mic-status"></p>
+              </div>
+
+              <button type="button" class="glasses__toggle" id="btn-more-controls" aria-expanded="false" aria-controls="more-controls">
+                <span>Menu, typed command and busy mode</span>${icon('chevron')}
+              </button>
+              <div class="glasses__more" id="more-controls">
+                <div class="glasses__block">
+                  <label class="sub" for="typed-input"><span>Type a command or a question</span></label>
+                  <div class="field">
+                    <span class="field__prompt" aria-hidden="true">&gt;</span>
+                    <input type="text" id="typed-input" class="input input--cmd" maxlength="200" autocomplete="off" spellcheck="false" placeholder="long eth 100" aria-describedby="typed-hint" />
+                    <button type="button" class="btn btn--primary" id="btn-typed">Send</button>
+                  </div>
+                  <p class="form-msg" id="typed-msg" aria-live="polite"></p>
+                  <div class="suggestions" role="group" aria-label="Examples">
+                    ${['Long ETH 100', 'Close half', 'Bet 100 Yes', 'Reply Watching resistance first', 'How is my ETH?', 'Tell me when ETH hits 1700']
+                      .map((t) => `<button type="button" class="suggestion" data-typed="${esc(t)}">${esc(t)}</button>`)
+                      .join('')}
+                  </div>
+                  <p class="hint" id="typed-hint">Takes what you would say: a trade or reply command, a question, or a price alert. It is marked as typed on the glasses. Orders and replies still wait for your tap.</p>
+                </div>
+
+                <div class="glasses__block">
+                  <p class="sub" id="menu-title"><span>Glasses menu</span></p>
+                  <div class="menu" role="group" aria-labelledby="menu-title">
+                    ${MENU_ITEMS.map((m) => padButton(`btn-menu-${m.item}`, '', String(m.item), m.label, '', { subId: `menu-sub-${m.item}`, cls: 'pad__btn--menu' })).join('')}
+                  </div>
+                  <p class="hint">The five items of the menu on the glasses, in the same order.</p>
+                </div>
+
+                <div class="glasses__block">
+                  <p class="sub" id="busy-title"><span>Busy mode</span></p>
+                  <div id="busy" aria-live="polite"></div>
+                  <div class="actions" role="group" aria-labelledby="busy-title">
+                    <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-30">Busy for 30 min</button>
+                    <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-on">Until I turn it off</button>
+                    <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-off">End busy mode</button>
+                  </div>
+                  <p class="hint">Only near-liquidation and stop alerts interrupt. Signals and other alerts are held and listed when it ends.</p>
+                </div>
+
+                <div class="glasses__block glasses__block--quiet">
+                  <p class="sub"><span>Display payload</span></p>
+                  <p class="telemetry" id="telemetry"></p>
+                </div>
               </div>
             </div>
+          </aside>
 
-            <div class="panel__col">
-              <p class="sub-label" id="busy-title"><span class="sub-label__n">2.4</span>Busy mode</p>
-              <div id="busy" aria-live="polite"></div>
-              <div class="actions" role="group" aria-labelledby="busy-title">
-                <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-30">Busy for 30 min</button>
-                <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-on">Busy until I turn it off</button>
-                <button type="button" class="btn btn--ghost btn--sm" id="btn-busy-off">End busy mode</button>
-              </div>
-              <p class="hint">Only near-liquidation and stop alerts interrupt. Signals and other alerts are held and listed when it ends.</p>
-            </div>
-          </section>
-        </div>
-      </section>
+          <main class="views" id="main" tabindex="-1">
+            ${view(
+              'overview',
+              `<header class="vhead vhead--overview">
+                <p class="eyebrow"><span class="eyebrow__n">00</span><span class="eyebrow__sep" aria-hidden="true">·</span>Console<span class="eyebrow__sep" aria-hidden="true">·</span><span id="ov-mode">${native ? 'Even G2' : 'Browser copy of the G2'}</span></p>
+                <h1 class="vhead__title vhead__title--lg" id="overview-title"></h1>
+                <p class="vhead__lede" id="ov-lede"></p>
+              </header>
+              <div id="overview"></div>`
+            )}
 
-      <section class="services" aria-labelledby="systems-title">
-        <h2 class="sr-only" id="systems-title">Connected services</h2>
-        <div id="health"></div>
-      </section>
+            ${view(
+              'signals',
+              `${viewHead('signals', 'Signals', {
+                meta: '<p class="vhead__meta" id="feed-count"></p>',
+                lede: 'Messages with something to act on, newest first. Choose one to put it on the display.',
+              })}
+              <div class="feed" id="feed"></div>
 
-      <div class="workspace">
-        <section class="sec" aria-labelledby="signals-title">
-          ${head('3', 'Signals', 'signals-title', '<p class="head__meta" id="feed-count"></p>')}
-          <div class="feed" id="feed"></div>
+              <details class="disclosure inject">
+                <summary>Add a test message</summary>
+                <div class="inject__body">
+                  <p class="hint">Runs through the real server pipeline with live prices. It is marked Manual and never gets a Telegram reply.</p>
+                  <div>
+                    <label class="field-label" for="inj-text">Message</label>
+                    <textarea id="inj-text" class="input" rows="2" maxlength="1000" placeholder="ETH breaking out, going long now"></textarea>
+                  </div>
+                  <div class="suggestions" role="group" aria-label="Example messages">
+                    ${[
+                      'ETH breaking out of the range, going long now',
+                      'SOL looks weak here, shorting the bounce',
+                      'BTC rejected at the highs, hedging short urgently',
+                      'Can you settle 15 USDT for the audit invoice?',
+                    ]
+                      .map((t) => `<button type="button" class="suggestion" data-inj="${esc(t)}" title="${esc(t)}">${esc(t.length > 30 ? `${t.slice(0, 28)}…` : t)}</button>`)
+                      .join('')}
+                  </div>
+                  <div class="inject__row">
+                    <div>
+                      <label class="field-label" for="inj-sender">Sender <span class="field-label__opt">optional</span></label>
+                      <input type="text" id="inj-sender" class="input" maxlength="40" placeholder="@handle" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="inj-chat">Chat name <span class="field-label__opt">optional</span></label>
+                      <input type="text" id="inj-chat" class="input" maxlength="40" placeholder="Alpha Desk" />
+                    </div>
+                    <button type="button" class="btn btn--primary" id="btn-inject">Add message</button>
+                  </div>
+                  <p class="form-msg" id="inj-msg" aria-live="polite"></p>
+                </div>
+              </details>`
+            )}
 
-          <details class="disclosure inject">
-            <summary><span class="disclosure__n">3.1</span>Add a test message</summary>
-            <div class="inject__body">
-              <p class="hint">Runs through the real server pipeline with live prices. It is marked Manual and never gets a Telegram reply.</p>
-              <div>
-                <label class="field-label" for="inj-text">Message</label>
-                <textarea id="inj-text" class="input" rows="2" maxlength="1000" placeholder="ETH breaking out, going long now"></textarea>
-              </div>
-              <div class="suggestions" role="group" aria-label="Example messages">
-                <span class="label" aria-hidden="true">Try</span>
-                ${[
-                  'ETH breaking out of the range, going long now',
-                  'SOL looks weak here, shorting the bounce',
-                  'BTC rejected at the highs, hedging short urgently',
-                  'Can you settle 15 USDT for the audit invoice?',
-                ]
-                  .map((t) => `<button type="button" class="suggestion" data-inj="${esc(t)}" title="${esc(t)}">${esc(t.length > 30 ? `${t.slice(0, 28)}…` : t)}</button>`)
-                  .join('')}
-              </div>
-              <div class="inject__row">
+            ${view(
+              'position-alerts',
+              `${viewHead('position-alerts', 'Position alerts', {
+                meta: '<p class="vhead__meta" id="guardian-count"></p>',
+                lede: 'The server watches your Hyperliquid testnet positions and sends alerts here and to the glasses.',
+              })}
+              <div id="guardian"></div>`
+            )}
+
+            ${view(
+              'price-alerts',
+              `${viewHead('price-alerts', 'Price alerts', {
+                meta: '<p class="vhead__meta" id="price-meta"></p>',
+                lede: 'The server watches the price and interrupts the glasses when a level is crossed. By voice: “tell me when ETH hits 1700”.',
+              })}
+              <div id="price-alerts"></div>
+
+              ${sub('Set an alert', 'alert-form-title')}
+              <div class="alert-form" role="group" aria-labelledby="alert-form-title">
                 <div>
-                  <label class="field-label" for="inj-sender">Sender <span class="field-label__opt">optional</span></label>
-                  <input type="text" id="inj-sender" class="input" maxlength="40" placeholder="@handle" />
+                  <label class="field-label" for="alert-coin">Coin</label>
+                  <select id="alert-coin" class="input">${ALERT_COINS.map((c) => `<option value="${c}">${c}</option>`).join('')}</select>
                 </div>
                 <div>
-                  <label class="field-label" for="inj-chat">Chat name <span class="field-label__opt">optional</span></label>
-                  <input type="text" id="inj-chat" class="input" maxlength="40" placeholder="Alpha Desk" />
+                  <label class="field-label" for="alert-cond">When it</label>
+                  <select id="alert-cond" class="input">
+                    <option value="above">goes above</option>
+                    <option value="below">drops below</option>
+                    <option value="hits">hits</option>
+                  </select>
                 </div>
-                <button type="button" class="btn btn--primary" id="btn-inject">Add message</button>
+                <div>
+                  <label class="field-label" for="alert-price">Price, USD</label>
+                  <input type="text" id="alert-price" class="input mono" inputmode="decimal" autocomplete="off" maxlength="14" placeholder="1700" aria-describedby="alert-msg" />
+                </div>
+                <button type="button" class="btn btn--primary" id="btn-alert-create">Set alert</button>
               </div>
-              <p class="form-msg" id="inj-msg" aria-live="polite"></p>
-            </div>
-          </details>
-        </section>
+              <p class="form-msg" id="alert-msg" aria-live="polite"></p>`
+            )}
 
-        <div class="side">
-          <section class="sec" aria-labelledby="pair-title">
-            ${head('4', 'Pairing', 'pair-title', '<p class="head__meta" id="pair-mode"></p>')}
-            <div class="pair-state" id="pair-status"></div>
-            <div class="pair-form" id="pair-form">
-              <label class="field-label" for="pair-input">Pairing code</label>
-              <div class="field">
-                <input type="text" id="pair-input" class="input input--code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123-456" aria-describedby="pair-msg" />
-                <button type="button" class="btn btn--primary" id="btn-pair">Pair</button>
+            ${view(
+              'safety',
+              `${viewHead('safety', 'Safety checks', {
+                meta: '<p class="vhead__meta" id="safety-src"></p>',
+                lede: 'Nine checks run before anything leaves the glasses. One failure blocks the action.',
+              })}
+              <div id="safety" aria-live="polite"></div>`
+            )}
+
+            ${view(
+              'receipts',
+              `${viewHead('receipts', 'Receipts', {
+                meta: '<p class="vhead__meta" id="receipt-count"></p>',
+                lede: 'Every receipt comes from the server. Nothing here is simulated.',
+              })}
+              <div id="receipts"></div>`
+            )}
+
+            ${view(
+              'wallet',
+              `${viewHead('wallet', 'Wallet', {
+                meta: '<p class="vhead__meta" id="wallet-meta"></p>',
+                lede: 'Read only. The same view opens on the glasses from the menu, or by saying “wallet”.',
+              })}
+              <div id="wallet"></div>
+              <div class="actions">
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-wallet-refresh">Refresh</button>
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-wallet-show">Show on glasses</button>
+                <p class="form-msg" id="wallet-msg" aria-live="polite"></p>
+              </div>`
+            )}
+
+            ${view(
+              'ask',
+              `${viewHead('ask', 'Ask Glint', { lede: 'The assistant can only read data. It can never place an order.' })}
+              <div class="suggestions suggestions--lead" role="group" aria-label="Example questions">
+                <span class="label" aria-hidden="true">Ask</span>
+                ${ASK_EXAMPLES.map((q) => `<button type="button" class="suggestion" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}
               </div>
-            </div>
-            <button type="button" class="btn btn--ghost btn--sm" id="btn-unpair" hidden>Unpair this device</button>
-            <p class="form-msg" id="pair-msg" aria-live="polite">Send /pair to the Glint bot in Telegram, or open the Glint Mini App, to get a code.</p>
-          </section>
+              <p class="form-msg" id="ask-msg" aria-live="polite"></p>
+              <div id="ask-answer" class="ask__answer" aria-live="polite"></div>
 
-          <section class="sec" aria-labelledby="safety-title">
-            ${head('5', 'Safety checks', 'safety-title', '<p class="head__meta" id="safety-src"></p>')}
-            <div id="safety" aria-live="polite"></div>
-          </section>
+              ${sub('Thread summary', 'thread-title')}
+              <div id="thread" aria-live="polite"></div>
+              <div class="actions">
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-thread">Summarize this chat</button>
+                <p class="form-msg" id="thread-msg" aria-live="polite"></p>
+              </div>`
+            )}
+
+            ${view(
+              'digest',
+              `${viewHead('digest', 'Digest', {
+                meta: '<p class="vhead__meta" id="digest-count"></p>',
+                lede: 'Chatter that was kept off the glasses. Choose Digest in the glasses menu to see it there.',
+              })}
+              <div id="digest"></div>`
+            )}
+
+            ${view(
+              'pairing',
+              `${viewHead('pairing', 'Pairing', {
+                meta: '<p class="vhead__meta" id="pair-mode"></p>',
+                lede: 'Nothing can be sent until this device is paired with your Telegram account.',
+              })}
+              <div class="pair-state" id="pair-status"></div>
+              <div class="pair-form" id="pair-form">
+                <label class="field-label" for="pair-input">Pairing code</label>
+                <div class="field field--code">
+                  <input type="text" id="pair-input" class="input input--code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123-456" aria-describedby="pair-msg" />
+                  <button type="button" class="btn btn--primary" id="btn-pair">Pair</button>
+                </div>
+              </div>
+              <div class="actions">
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-unpair" data-unpair hidden>Unpair this device</button>
+                <p class="form-msg" id="pair-msg" aria-live="polite">Send /pair to the Glint bot in Telegram, or open the Glint Mini App, to get a code.</p>
+              </div>`
+            )}
+
+            ${view(
+              'services',
+              `${viewHead('services', 'Services', {
+                meta: '<p class="vhead__meta" id="services-meta"></p>',
+                lede: 'What the server is connected to, as it reports it, and the limits it enforces.',
+              })}
+              <div id="health"></div>`
+            )}
+
+            ${view(
+              'more',
+              `${viewHead('more', 'More')}
+              ${moreRowsHtml()}
+              <div class="more__foot">
+                <div class="side__person" id="more-person"></div>
+                <a class="row row--solo" href="/landing/"><span class="row__icon">${icon('manual')}</span><span class="row__body"><span class="row__title">Operating manual</span><span class="row__sub">How the glasses, the ring and the checks work</span></span>${icon('chevron', 'row__chev')}</a>
+              </div>`
+            )}
+          </main>
         </div>
+
+        <footer class="foot">
+          <span>Orders go to Hyperliquid testnet. Polymarket actions are paper trades. No real money moves.</span>
+          <a href="/landing/#safety">Read the safety section</a>
+        </footer>
       </div>
-
-      <section class="sec sec--wide" aria-labelledby="wallet-title">
-        ${head('6', 'Wallet', 'wallet-title', '<p class="head__meta" id="wallet-meta"></p>')}
-        <p class="note-line">Read only. The same view opens on the glasses from the menu, or by saying "wallet".</p>
-        <div id="wallet"></div>
-        <div class="actions">
-          <button type="button" class="btn btn--ghost btn--sm" id="btn-wallet-refresh">Refresh</button>
-          <button type="button" class="btn btn--ghost btn--sm" id="btn-wallet-show">Show on glasses</button>
-          <p class="form-msg" id="wallet-msg" aria-live="polite"></p>
-        </div>
-      </section>
-
-      <div class="activity">
-        <section class="sec" aria-labelledby="ask-title">
-          ${head('7', 'Ask Glint', 'ask-title')}
-          <p class="note-line">The assistant can only read data. It can never place an order.</p>
-          <div class="suggestions suggestions--lead" role="group" aria-label="Example questions">
-            <span class="label" aria-hidden="true">Ask</span>
-            ${ASK_EXAMPLES.map((q) => `<button type="button" class="suggestion" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}
-          </div>
-          <p class="form-msg" id="ask-msg" aria-live="polite"></p>
-          <div id="ask-answer" class="ask__answer" aria-live="polite"></div>
-
-          <div class="subsec">
-            <p class="sub-label" id="thread-title"><span class="sub-label__n">7.1</span>Thread summary</p>
-            <div id="thread" aria-live="polite"></div>
-            <div class="actions">
-              <button type="button" class="btn btn--ghost btn--sm" id="btn-thread">Summarize this chat</button>
-              <p class="form-msg" id="thread-msg" aria-live="polite"></p>
-            </div>
-          </div>
-        </section>
-
-        <section class="sec" aria-labelledby="price-title">
-          ${head('8', 'Price alerts', 'price-title', '<p class="head__meta"><span class="count" id="price-count"></span><span id="price-meta"></span></p>')}
-          <p class="note-line">The server watches the price and interrupts the glasses when a level is crossed. By voice: “tell me when ETH hits 1700”.</p>
-          <div id="price-alerts"></div>
-
-          <div class="subsec">
-            <p class="sub-label" id="alert-form-title"><span class="sub-label__n">8.1</span>Set an alert</p>
-            <div class="alert-form" role="group" aria-labelledby="alert-form-title">
-              <div>
-                <label class="field-label" for="alert-coin">Coin</label>
-                <select id="alert-coin" class="input">${ALERT_COINS.map((c) => `<option value="${c}">${c}</option>`).join('')}</select>
-              </div>
-              <div>
-                <label class="field-label" for="alert-cond">When it</label>
-                <select id="alert-cond" class="input">
-                  <option value="above">goes above</option>
-                  <option value="below">drops below</option>
-                  <option value="hits">hits</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-label" for="alert-price">Price, USD</label>
-                <input type="text" id="alert-price" class="input mono" inputmode="decimal" autocomplete="off" maxlength="14" placeholder="1700" aria-describedby="alert-msg" />
-              </div>
-              <button type="button" class="btn btn--primary" id="btn-alert-create">Set alert</button>
-            </div>
-            <p class="form-msg" id="alert-msg" aria-live="polite"></p>
-          </div>
-        </section>
-      </div>
-
-      <section class="sec sec--wide" aria-labelledby="receipts-title">
-        ${head('9', 'Receipts', 'receipts-title', '<p class="head__meta"><span class="count" id="receipt-count"></span></p>')}
-        <p class="note-line">Every receipt comes from the server. Nothing here is simulated.</p>
-        <div id="receipts"></div>
-      </section>
-
-      <div class="activity">
-        <section class="sec" aria-labelledby="guardian-title">
-          ${head('10', 'Position alerts', 'guardian-title', '<p class="head__meta"><span class="count" id="guardian-open"></span><span id="guardian-count"></span></p>')}
-          <p class="note-line">The server watches your Hyperliquid testnet positions and sends alerts here and to the glasses.</p>
-          <div id="guardian"></div>
-        </section>
-        <section class="sec" aria-labelledby="digest-title">
-          ${head('11', 'Digest', 'digest-title', '<p class="head__meta"><span class="count" id="digest-count"></span></p>')}
-          <p class="note-line">Chatter that was kept off the glasses. Choose Digest in the glasses menu (2.2) to see it there.</p>
-          <div id="digest"></div>
-        </section>
-      </div>
-    </main>
-
-    <footer class="footer page">
-      <div class="footer__inner">
-        <svg class="reg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" /><path d="M8 0.5 V15.5 M0.5 8 H15.5" /></svg>
-        <span>Glint glasses console. Orders go to Hyperliquid testnet; Polymarket actions are paper trades. No real money moves.</span>
-        <a href="/landing/#safety">Read 3.0 Safety</a>
-      </div>
-    </footer>
+    </div>
+    ${tabbarHtml()}
+    <div class="tip" id="nav-tip" role="tooltip"></div>
   `;
   bindStaticEvents();
+  mountSidebar();
+}
+
+/** Shows one view and marks it in the navigation. On a user's navigation the page returns to the top. */
+function showView(next: ViewId, userNavigation: boolean): void {
+  currentView = next;
+  document.querySelectorAll<HTMLElement>('.view').forEach((el) => {
+    el.hidden = el.dataset.view !== next;
+  });
+  document.body.dataset.view = next;
+  const label = next === 'more' ? 'More' : (navMeta(next).item?.label ?? 'Overview');
+  document.title = `${label} · Glint console`;
+  updateNav();
+  if (lastSnap) renderFrameLink(lastSnap);
+  if (userNavigation) {
+    window.scrollTo({ top: 0 });
+    // Move focus with the view, so a keyboard or screen reader user lands on its content.
+    $('main')?.focus({ preventScroll: true });
+  }
 }
 
 function drawSparkline(points: number[]): void {
@@ -865,14 +933,14 @@ function outcomeHtml(snap: HudSnapshot): string {
   if (t?.kind === 'RECEIPT') {
     const r = t.receipt;
     const bad = r.status === 'PROTECTION_FAILED' || r.status === 'PROTECTION_FAILED_CLOSED';
-    return `<span class="tag ${bad ? 'tag--bad' : 'tag--ok'}">${esc(statusLabel(r.status))}</span>${receiptTitle(r)}. The receipt is below.`;
+    return `<span class="tag ${bad ? 'tag--bad' : 'tag--ok'}">${esc(statusLabel(r.status))}</span>${receiptTitle(r)}.`;
   }
   // A notice sends nothing to an exchange or to Telegram: the server's or the HUD's own sentence.
   if (t?.kind === 'NOTICE' && snap.phase === 'RECEIPT_TOAST') {
     if (t.tone !== 'ERROR') return esc(t.message);
     const code = /: ([A-Z0-9_]+)$/.exec(t.title)?.[1] ?? '';
     return `<span class="tag tag--bad">Not done</span>${
-      SESSION_CODES.has(code) ? 'This device is not paired. <a href="#pair-title">Pair it in 4 Pairing</a>' : esc(t.message)
+      SESSION_CODES.has(code) ? 'This device is not paired.' : esc(t.message)
     }`;
   }
   switch (snap.phase) {
@@ -889,8 +957,8 @@ function outcomeHtml(snap: HudSnapshot): string {
     case 'SAFETY_GATE': {
       const veto = gateVeto(snap);
       return veto
-        ? `<span class="tag tag--bad">Blocked</span>${esc(vetoText(veto))}. Nothing will be sent. Double tap to go back. <a href="#safety-title">See the checks</a>`
-        : 'Tap to send. You get three seconds to undo. <a href="#safety-title">See the checks</a>';
+        ? `<span class="tag tag--bad">Blocked</span>${esc(vetoText(veto))}. Nothing will be sent. Double tap to go back.`
+        : 'Tap to send. You get three seconds to undo.';
     }
     case 'UNDO_COUNTDOWN':
       return `Sending in <span class="mono">${snap.countdownRemaining}</span> s. Double tap to undo.`;
@@ -901,11 +969,11 @@ function outcomeHtml(snap: HudSnapshot): string {
     case 'DIGEST':
       return 'Messages kept off the display. Tap to go back.';
     case 'WALLET':
-      return `The wallet frame, read again every <span class="mono">${WALLET_REFRESH_MS / 1000}</span> s while it is open. Tap to go back. <a href="#wallet-title">See 6 Wallet</a>`;
+      return `The wallet frame, read again every <span class="mono">${WALLET_REFRESH_MS / 1000}</span> s while it is open. Tap to go back.`;
     case 'ASKING':
       return 'Glint is reading live data to answer. It cannot place an order. Double tap to cancel.';
     case 'ASK_ANSWER':
-      return 'The answer, in up to three lines. Tap to go back. <a href="#ask-title">See 7 Ask Glint</a>';
+      return 'The answer, in up to three lines. Tap to go back.';
     case 'THREAD_LOADING':
       return 'Reading the recent messages of this chat. Nothing is sent to Telegram. Double tap to cancel.';
     case 'THREAD':
@@ -955,6 +1023,7 @@ function renderHudTwin(snap: HudSnapshot): void {
     else li.removeAttribute('aria-current');
   });
   setHtml('hud-outcome', outcomeHtml(snap));
+  renderFrameLink(snap);
   const inputSrc = $('input-src');
   if (inputSrc) inputSrc.textContent = `Last input: ${inputLabel(snap.lastInputSourceLabel)}`;
 
@@ -969,13 +1038,14 @@ function renderHudTwin(snap: HudSnapshot): void {
     micStatus.className = `form-msg ${bridge.micError ? 'err' : ''}`;
   }
 
-  renderPills(snap);
+  renderStatus(snap);
   renderFeed(snap);
   renderSafety(snap);
   renderBusy(snap);
   renderAsk(snap);
   renderThread(snap);
   adoptHudWallet(snap);
+  refreshChrome();
 }
 
 /** Labels of the gesture pad and the glasses menu for the frame on the display. */
@@ -1018,24 +1088,267 @@ function status(dot: 'ok' | 'warn' | 'bad' | 'idle' | 'neutral', label: string):
   return `<span class="status status--${dot}"><span class="mk mk--${dot}" aria-hidden="true"></span>${label}</span>`;
 }
 
-function renderPills(snap: HudSnapshot | null): void {
-  const device = bridge.isNativeEvenWebView
-    ? snap?.connected
-      ? status('ok', `Glasses connected <span class="mono">${esc(snap.batteryLevel)}%</span>`)
-      : status('bad', 'Glasses not connected')
-    : status('neutral', 'Browser copy');
-  const rt =
-    realtime === 'LIVE'
-      ? status('ok', 'Live updates')
-      : realtime === 'OFFLINE'
-        ? status('bad', 'Updates offline')
-        : realtime === 'POLLING'
-          ? status('warn', 'Updates every few seconds')
-          : status('idle', realtime === 'RECONNECTING' ? 'Reconnecting' : 'Connecting');
-  const pair = pairing.paired
-    ? status('ok', `Paired <span class="nav__handle">${esc(pairing.telegramHandle.split(' ')[0])}</span>`)
-    : status('warn', 'Not paired');
-  setHtml('pills', `<span class="nav__device${bridge.isNativeEvenWebView ? '' : ' nav__device--browser'}">${device}</span>${rt}${pair}${health?.demoMode ? '<span class="tag tag--demo nav__demo">Demo data</span>' : ''}`);
+type Tone = 'ok' | 'warn' | 'bad' | 'idle';
+
+/** The realtime link to the server, in one word. */
+function linkState(): { tone: Tone; label: string } {
+  switch (realtime) {
+    case 'LIVE':
+      return { tone: 'ok', label: 'Live' };
+    case 'POLLING':
+      return { tone: 'warn', label: 'Polling' };
+    case 'OFFLINE':
+      return { tone: 'bad', label: 'Offline' };
+    case 'RECONNECTING':
+      return { tone: 'idle', label: 'Reconnecting' };
+    default:
+      return { tone: 'idle', label: 'Connecting' };
+  }
+}
+
+/** Whether the server is feeding demo signals. Not known while the server cannot be reached. */
+function dataMode(): { cls: string; label: string; short: string } {
+  if (!health) return healthError ? { cls: 'chip--bad', label: 'No server', short: 'Down' } : { cls: '', label: 'Checking', short: '...' };
+  return health.demoMode ? { cls: 'chip--demo', label: 'Demo data', short: 'Demo' } : { cls: '', label: 'Live data', short: 'Live' };
+}
+
+/** Sidebar footer and phone top bar: the link, the data mode, and who this device is paired with. */
+function renderStatus(snap: HudSnapshot | null): void {
+  const device = $('device');
+  if (device) {
+    const html = bridge.isNativeEvenWebView
+      ? snap?.connected
+        ? `Glasses connected <span class="mono">${esc(snap.batteryLevel)}%</span>`
+        : 'Glasses not connected'
+      : 'Browser copy';
+    if (device.innerHTML !== html) device.innerHTML = html;
+  }
+
+  const link = linkState();
+  const mode = dataMode();
+  const chips = `<span class="chip chip--link chip--${link.tone}" data-tip="Realtime link: ${link.label} · ${mode.label}"><span class="mk mk--${link.tone}" aria-hidden="true"></span><span class="chip__t">${link.label}</span></span><span class="chip chip--mode ${mode.cls}"><span class="chip__long">${mode.label}</span><span class="chip__short" aria-hidden="true">${mode.short}</span></span>`;
+  setHtml('side-status', chips);
+  setHtml('top-status', chips);
+
+  const handle = pairing.telegramHandle.split(' ')[0];
+  const person = pairing.paired
+    ? `<span class="person__icon" data-tip="Paired with ${esc(handle)}">${icon('person')}</span>
+       <span class="person__body"><span class="person__name">${esc(handle)}</span><span class="person__sub">${pairing.demo ? 'Paired, demo' : 'Paired with Telegram'}</span></span>
+       <button type="button" class="person__act" data-unpair data-tip="Unpair this device" aria-label="Unpair this device">${icon('unpair')}<span class="person__act-t">Unpair</span></button>`
+    : `<span class="person__icon person__icon--off" data-tip="Not paired">${icon('person')}</span>
+       <span class="person__body"><span class="person__name">Not paired</span><span class="person__sub">Nothing can be sent</span></span>
+       <a class="person__act" href="${viewHref('pairing')}" data-tip="Pair this device" aria-label="Pair this device">${icon('pairing')}<span class="person__act-t">Pair</span></a>`;
+  setHtml('side-person', person);
+  setHtml('more-person', person);
+}
+
+/* ------------------------- navigation state and overview ------------------- */
+
+/** The view that explains the frame on the display, if there is one. */
+function frameLink(snap: HudSnapshot): { view: ViewId; label: string } | null {
+  switch (snap.phase) {
+    case 'SAFETY_GATE':
+    case 'UNDO_COUNTDOWN':
+    case 'EXECUTING':
+      return { view: 'safety', label: 'See the checks' };
+    case 'RECEIPT_TOAST': {
+      const t = snap.toast;
+      if (t?.kind === 'RECEIPT' || t?.kind === 'CLOSED' || (t?.kind === 'FAILED' && t.outcome.kind === 'UNKNOWN')) return { view: 'receipts', label: 'Open receipts' };
+      if (t?.kind === 'NOTICE' && t.tone === 'ERROR' && SESSION_CODES.has(/: ([A-Z0-9_]+)$/.exec(t.title)?.[1] ?? '')) return { view: 'pairing', label: 'Pair this device' };
+      return null;
+    }
+    case 'GUARDIAN_ALERT':
+      return { view: 'position-alerts', label: 'Open position alerts' };
+    case 'PRICE_ALERT':
+      return { view: 'price-alerts', label: 'Open price alerts' };
+    case 'WALLET':
+      return { view: 'wallet', label: 'Open the wallet' };
+    case 'ASKING':
+    case 'ASK_ANSWER':
+      return { view: 'ask', label: 'See the full answer' };
+    case 'THREAD_LOADING':
+    case 'THREAD':
+      return { view: 'ask', label: 'See the summary' };
+    case 'DIGEST':
+      return { view: 'digest', label: 'Open the digest' };
+    case 'GLANCE_READ':
+      return snap.signalCount > 0 && !pairing.paired ? { view: 'pairing', label: 'Pair this device' } : null;
+    default:
+      return null;
+  }
+}
+
+/** The quiet link beside the sentence under the display. It points; it never changes the view by itself. */
+function renderFrameLink(snap: HudSnapshot): void {
+  const a = $('frame-link') as HTMLAnchorElement | null;
+  if (!a) return;
+  const link = frameLink(snap);
+  const show = Boolean(link) && link!.view !== currentView;
+  a.hidden = !show;
+  if (!link || !show) return;
+  const html = `<span>${esc(link.label)}</span>${icon('arrow')}`;
+  if (a.getAttribute('href') !== viewHref(link.view)) a.setAttribute('href', viewHref(link.view));
+  if (a.innerHTML !== html) a.innerHTML = html;
+}
+
+/** Live counts for the sidebar, the tab bar and the More list. */
+function updateNav(): void {
+  const snap = lastSnap;
+  const counts: NavCounts = {
+    signals: { count: hud.getSignals().length },
+    'position-alerts': { urgent: guardianAlerts.filter((a) => !a.resolved).length },
+    'price-alerts': { count: priceAlerts.filter((a) => a.status === 'ACTIVE').length },
+    receipts: { count: receipts.length },
+    digest: { count: digest?.totalCount ?? 0 },
+  };
+  // The frame on the display marks the view that explains it.
+  if (snap?.phase === 'SAFETY_GATE') counts.safety = gateVeto(snap) ? { flag: 'blocked', flagTone: 'danger' } : { flag: 'open', flagTone: 'signal' };
+  else if (snap?.phase === 'UNDO_COUNTDOWN') counts.safety = { flag: 'undo', flagTone: 'signal' };
+  else if (snap?.phase === 'EXECUTING') counts.safety = { flag: 'sending', flagTone: 'signal' };
+  if (snap?.phase === 'PRICE_ALERT') counts['price-alerts'] = { ...counts['price-alerts'], flag: 'fired', flagTone: 'signal' };
+  setNavState(currentView, counts);
+}
+
+/** One sentence for the top of the overview: the thing that most needs the wearer, or that nothing does. */
+function overviewHeadline(snap: HudSnapshot | null): { title: string; lede: string } {
+  const open = guardianAlerts.filter((a) => !a.resolved).length;
+  const n = hud.getSignals().length;
+  if (!health && healthError) return { title: 'The server is <em>not reachable</em>.', lede: 'Nothing can be sent until it answers again.' };
+  if (snap?.phase === 'SAFETY_GATE') {
+    const veto = gateVeto(snap);
+    return veto
+      ? { title: 'A draft is <em>blocked</em> at the safety check.', lede: `${esc(vetoText(veto))}. Nothing will be sent.` }
+      : { title: 'A draft is waiting at the <em>safety check</em>.', lede: 'A tap on the glasses sends it, with three seconds to undo. A double tap cancels.' };
+  }
+  if (snap?.phase === 'UNDO_COUNTDOWN') return { title: 'An action is in its <em>undo window</em>.', lede: 'A double tap on the glasses stops it. After that it goes to the server.' };
+  if (snap?.phase === 'EXECUTING') return { title: 'Waiting for the <em>server</em>.', lede: 'The action was sent. The receipt arrives when the venue answers.' };
+  if (open > 0) return { title: `${plural(open, 'position alert')} <em>open</em>.`, lede: 'A position is close to liquidation or crossed your profit or loss line.' };
+  if (snap?.busy.enabled) return { title: 'Busy mode is <em>on</em>.', lede: 'Only near-liquidation and stop alerts interrupt. Everything else is held.' };
+  if (!pairing.paired) {
+    return { title: 'This device is <em>not paired</em>.', lede: 'You can read signals and the wallet. Pair it with Telegram before you send anything.' };
+  }
+  if (n > 0) return { title: `${plural(n, 'signal')} on the <em>glasses</em>.`, lede: 'Nothing needs you right now.' };
+  return { title: 'Waiting for a <em>signal</em>.', lede: 'Post a message with a ticker and a direction in a Telegram group Glint follows, or add a test message.' };
+}
+
+/** Overview: a calm summary of every view, each cell linking to the full one. */
+function renderOverview(): void {
+  const snap = lastSnap;
+  const head = overviewHeadline(snap);
+  setHtml('overview-title', head.title);
+  setHtml('ov-lede', `${head.lede}${health?.demoMode ? ' The signals are demo data.' : ''}`);
+
+  const cell = (to: ViewId | null, title: string, body: string, cls = '') =>
+    `<section class="cell${cls ? ` ${cls}` : ''}">
+      <h2 class="cell__head">${to ? `<a href="${viewHref(to)}"><span>${title}</span>${icon('arrow')}</a>` : `<span>${title}</span>`}</h2>
+      ${body}
+    </section>`;
+  const line = (to: ViewId, name: string, value: string) => `<li><a class="line" href="${viewHref(to)}"><span class="line__k">${name}</span><span class="line__v">${value}</span></a></li>`;
+  const quiet = (text: string) => `<span class="muted">${text}</span>`;
+
+  // On the display now.
+  const step = snap ? phaseStep(snap) : -1;
+  const link = snap ? frameLink(snap) : null;
+  const display = snap
+    ? `<p class="cell__figure">${esc(phaseName(snap))}</p>
+       <p class="cell__mono">${esc(snap.headerText)}</p>
+       <p class="cell__note">${step >= 0 ? `Step ${step + 1} of ${FLOW_STEPS.length} in the main flow` : 'Outside the main flow'}${snap.busy.enabled ? ' · busy mode on' : ''}${
+         link ? ` · <a href="${viewHref(link.view)}">${esc(link.label)}</a>` : ''
+       }</p>`
+    : `<p class="cell__figure">${quiet('Starting')}</p>`;
+
+  // Alerts and checks.
+  const open = guardianAlerts.filter((a) => !a.resolved).length;
+  const active = priceAlerts.filter((a) => a.status === 'ACTIVE').length;
+  const guardianOn = Boolean((health?.integrations as Record<string, Record<string, unknown>> | undefined)?.guardian?.enabled);
+  const gate =
+    snap?.phase === 'SAFETY_GATE'
+      ? gateVeto(snap)
+        ? status('bad', 'Blocked')
+        : status('warn', 'Open, waiting for your tap')
+      : snap?.phase === 'UNDO_COUNTDOWN'
+        ? status('warn', 'Undo window')
+        : snap?.safetyEvaluation
+          ? snap.safetyEvaluation.passed
+            ? status('ok', 'Last run passed')
+            : status('bad', 'Last run blocked')
+          : quiet('Not run yet');
+  const alerts = `<ul class="lines">
+      ${line('safety', 'Safety check', gate)}
+      ${line('position-alerts', 'Position alerts', open ? status('bad', `${open} open`) : quiet(health && !guardianOn ? 'Off' : 'None open'))}
+      ${line('price-alerts', 'Price alerts', active ? `<span class="mono">${active}</span> active` : quiet('None active'))}
+      ${line('digest', 'Digest', digest?.totalCount ? `<span class="mono">${digest.totalCount}</span> held back` : quiet('Nothing held back'))}
+    </ul>`;
+
+  // Newest signals.
+  const signals = hud.getSignals();
+  const feed = signals.length
+    ? `<ol class="minifeed">${signals
+        .slice(0, 3)
+        .map((h) => {
+          const hl = h.hyperliquid;
+          const px =
+            hl.tradable === false
+              ? quiet('not on testnet')
+              : hl.liveSource && hl.markPx > 0
+                ? `${usd(hl.markPx)} <span class="${hl.change24hPct >= 0 ? 'pos' : 'neg'}">${signedPct(hl.change24hPct)}</span>`
+                : quiet('no price');
+          const on = snap?.activeSignalKey === signalKeyOf(h);
+          return `<li${on ? ' aria-current="true"' : ''}>
+            <span class="minifeed__who">${tagFor(h)}<span class="minifeed__sender">${esc(h.signal.senderHandle)}</span></span>
+            <span class="minifeed__text">${esc(h.signal.distilledText)}</span>
+            <span class="minifeed__px mono"><span class="signal__coin">${esc(hl.coin)}</span> ${px}</span>
+          </li>`;
+        })
+        .join('')}</ol>${signals.length > 3 ? `<p class="cell__note">${signals.length - 3} more in Signals.</p>` : ''}`
+    : `<p class="cell__note">No signals yet.</p>`;
+
+  // Wallet headline.
+  const w = walletView;
+  const wallet = !w
+    ? `<p class="cell__figure">${quiet(walletFailure ? 'Not read' : 'Reading')}</p>${walletFailure ? `<p class="cell__note"><span class="err">The wallet could not be read.</span> ${esc(walletFailure.message)}</p>` : ''}`
+    : w.status === 'LIVE'
+      ? `<p class="cell__figure mono">${w.accountValueUsd === null ? 'n/a' : dollars(w.accountValueUsd)}</p>
+         <p class="cell__note">${plural(w.positions.length, 'open position')}${
+           w.totalUnrealizedPnlUsd === null ? '' : ` · unrealized <span class="mono ${w.totalUnrealizedPnlUsd > 0 ? 'pos' : w.totalUnrealizedPnlUsd < 0 ? 'neg' : ''}">${signedUsd(w.totalUnrealizedPnlUsd)}</span>`
+         }${w.worstLiqLevel === 'DANGER' ? ` · <span class="err">a position is in the danger zone</span>` : ''}</p>`
+      : w.status === 'UNAVAILABLE'
+        ? `<p class="cell__figure">${quiet('Unavailable')}</p><p class="cell__note"><span class="err">Hyperliquid did not answer.</span> No balances are shown.</p>`
+        : `<p class="cell__figure">${quiet('No account set')}</p><p class="cell__note">Hyperliquid testnet. Add an account address on the server to see balances.</p>`;
+
+  // Latest receipt.
+  const r = receipts[0];
+  const receipt = r
+    ? `<p class="cell__figure cell__figure--sm">${receiptTitle(r)}</p>
+       <p class="cell__note"><span class="tag ${r.status === 'PROTECTION_FAILED' || r.status === 'PROTECTION_FAILED_CLOSED' ? 'tag--bad' : 'tag--ok'}">${esc(statusLabel(r.status))}</span><span class="mono">${esc(new Date(r.timestamp).toLocaleTimeString())}</span>${
+         receipts.length > 1 ? ` · ${receipts.length - 1} earlier` : ''
+       }</p>`
+    : `<p class="cell__figure">${quiet('Nothing sent yet')}</p><p class="cell__note">A receipt appears once the server has sent an order, a paper trade, a wallet link or a reply.</p>`;
+
+  // Services.
+  const items = serviceItems();
+  const services = items
+    ? `<ul class="svc">${items.map((it) => `<li><span class="svc__name">${esc(it.name)}</span>${status(it.dot, esc(it.state))}</li>`).join('')}</ul>`
+    : `<p class="cell__note">${healthError ? `<span class="err">Not known.</span> ${esc(healthError)}` : 'Asking the server.'}</p>`;
+
+  setHtml(
+    'overview',
+    `<div class="cells">
+      ${cell(null, 'On the display', display, 'cell--half')}
+      ${cell('safety', 'Alerts and checks', alerts, 'cell--half cell--lines')}
+      ${cell('signals', 'Newest signals', feed, 'cell--full')}
+      ${cell('wallet', 'Wallet', wallet, 'cell--half')}
+      ${cell('receipts', 'Latest receipt', receipt, 'cell--half')}
+      ${cell('services', 'Services', services, 'cell--full')}
+    </div>`
+  );
+}
+
+/** Everything that summarizes the other views: the overview cells and the navigation badges. */
+function refreshChrome(): void {
+  if (!$('overview')) return;
+  renderOverview();
+  updateNav();
 }
 
 function renderFeed(snap: HudSnapshot): void {
@@ -1252,7 +1565,7 @@ function describeDraftPlain(d: SmartDraft): string {
 function checksTable(rows: Array<{ id: string; name: string; detail: string; result: 'pass' | 'fail' | 'none' }>): string {
   const word = { pass: 'Pass', fail: 'Fail', none: 'Not run' };
   return `<div class="table-wrap"><table class="checks">
-    <caption><span class="cap__n">Table 5</span>In the order they run. One failure blocks the action.</caption>
+    <caption>In the order they run</caption>
     <thead><tr><th scope="col">No.</th><th scope="col">Check</th><th scope="col" class="num">Result</th></tr></thead>
     <tbody>${rows
       .map(
@@ -1296,7 +1609,7 @@ function renderSafety(snap: HudSnapshot): void {
      ${
        second
          ? `<div class="subsec">
-              <p class="sub-label"><span class="sub-label__n">5.1</span>Second opinion on this entry</p>
+              ${sub('Second opinion on this entry')}
               <p class="draft-line"><span class="label">${second.opinion.direction === 'LONG' ? 'Long' : 'Short'} ${esc(second.opinion.coin)}</span>${verdictHtml(second.opinion)}<span class="opinion__why">${esc(second.from)}</span></p>
               <table class="spec factors">
                 <caption class="sr-only">Second opinion factors</caption>
@@ -1387,7 +1700,7 @@ function engineLine(): string {
   const a = (health.assistant ?? null) as { provider?: string; model?: string | null; configured?: boolean } | null;
   if (!a || typeof a.provider !== 'string') return '<span class="muted">The server did not report an engine.</span>';
   if (a.provider === 'CLAUDE' || a.provider === 'GROQ' || a.provider === 'ZEROG') {
-    return `${a.provider === 'CLAUDE' ? 'Claude' : 'Groq'}${a.model ? `, model <code>${esc(a.model)}</code>` : ''}`;
+    return `${a.provider === 'CLAUDE' ? 'Claude' : a.provider === 'ZEROG' ? '0G Compute' : 'Groq'}${a.model ? `, model <code>${esc(a.model)}</code>` : ''}`;
   }
   // The health report does not say why no model is used (no key, or rules forced by the operator).
   return `Rule-based answers, no language model. <span class="muted">For model answers add <code>ANTHROPIC_API_KEY</code> or <code>GROQ_API_KEY</code> to .env.</span>`;
@@ -1430,7 +1743,7 @@ function renderAsk(snap: HudSnapshot | null): void {
       row('Data read', a.toolsUsed.length ? a.toolsUsed.map((t) => `<code>${esc(t)}</code>`).join(', ') : '<span class="muted">No tool was used</span>') +
       (a.note ? row('Note', esc(a.note)) : '');
   } else {
-    rows = row('Last question', '<span class="muted">None yet. Use an example above, type one in 2.3, or hold to talk.</span>');
+    rows = row('Last question', '<span class="muted">None yet. Use an example above, type one under the display, or hold to talk.</span>');
   }
   setHtml(
     'ask-answer',
@@ -1502,7 +1815,7 @@ function positionsTable(w: WalletView): string {
   if (w.positions.length === 0) return `<p class="empty">No open positions on this account.</p>`;
   const cell = (label: string, html: string, cls = '') => `<td data-label="${label}"${cls ? ` class="${cls}"` : ''}>${html}</td>`;
   return `<div class="table-wrap"><table class="ledger ledger--positions">
-    <caption><span class="cap__n">Table 6</span>Open positions, closest to liquidation first</caption>
+    <caption>Open positions, closest to liquidation first</caption>
     <thead><tr>
       <th scope="col">Coin</th><th scope="col">Side</th><th scope="col" class="num">Size</th><th scope="col" class="num">Entry</th><th scope="col" class="num">Mark</th>
       <th scope="col" class="num">PnL</th><th scope="col" class="num">Liq. price</th><th scope="col" class="num">Distance</th><th scope="col">Meter</th>
@@ -1523,7 +1836,7 @@ function positionsTable(w: WalletView): string {
       )
       .join('')}</tbody>
   </table></div>
-  <p class="figcap figcap--sm"><span class="figcap__n">Fig. 3</span><span class="figcap__body">Liquidation meter. A full bar is ${LIQ_METER.fullAtPct}% or more from the liquidation price; an empty one is at it. The brackets are the same meter as the glasses print it.</span></p>`;
+  <p class="caption">Liquidation meter. A full bar is ${LIQ_METER.fullAtPct}% or more from the liquidation price; an empty one is at it. The brackets are the same meter as the glasses print it.</p>`;
 }
 
 /** 6: account figures, positions with the liquidation meter, TON balance. Honest when something is not set. */
@@ -1538,11 +1851,12 @@ function renderWallet(): void {
         ? `<p class="empty"><span class="err">The wallet could not be read.</span> ${esc(walletFailure.message)} <code>${esc(walletFailure.error)}</code> No balances are shown.</p>`
         : `<p class="empty">Reading the wallet from the server.</p>`
     );
+    refreshChrome();
     return;
   }
   if (meta) {
     const state = w.status === 'LIVE' ? status('ok', 'Live') : w.status === 'UNAVAILABLE' ? status('bad', 'Unavailable') : status('idle', 'Not set up');
-    meta.innerHTML = `${state}<span class="head__sep" aria-hidden="true"> · </span>Hyperliquid testnet<span class="head__sep" aria-hidden="true"> · </span>read ${esc(new Date(w.fetchedAt).toLocaleTimeString())}`;
+    meta.innerHTML = `${state}<span>Hyperliquid testnet</span><span>read ${esc(new Date(w.fetchedAt).toLocaleTimeString())}</span>`;
   }
   const env = (name: string) => `<code>${name}</code>`;
   const account =
@@ -1586,6 +1900,7 @@ function renderWallet(): void {
       <div class="wallet__positions">${positionsTable(w)}</div>
     </div>`
   );
+  refreshChrome();
 }
 
 /** While the wallet frame is open the glasses read the wallet every 10 s: show the newer of the two reads. */
@@ -1608,13 +1923,12 @@ const ALERT_STATUS: Record<PriceAlert['status'], { text: string; cls: string }> 
 
 function renderAlerts(): void {
   const active = priceAlerts.filter((a) => a.status === 'ACTIVE').length;
-  const count = $('price-count');
-  if (count) count.textContent = active ? `${active}` : '';
   const meta = $('price-meta');
   const pa = (health?.priceAlerts ?? null) as { pollMs?: number; lastError?: string | null } | null;
   if (meta) meta.textContent = pa?.pollMs ? `${active} active · checked every ${Math.round(pa.pollMs / 1000)} s` : `${active} active`;
   // The watcher's own fault report: alerts cannot fire while the price check is failing.
   const checkFault = pa?.lastError ? `<p class="fault"><span class="err">The last price check failed.</span> ${esc(pa.lastError)}</p>` : '';
+  refreshChrome();
   if (priceAlertsFailure && priceAlerts.length === 0) {
     setHtml('price-alerts', `<p class="empty"><span class="err">The alert list could not be read.</span> ${esc(priceAlertsFailure)}</p>`);
     return;
@@ -1627,8 +1941,8 @@ function renderAlerts(): void {
   setHtml(
     'price-alerts',
     `${checkFault}<div class="table-wrap"><table class="ledger ledger--price">
-      <caption><span class="cap__n">Table 8</span>Active alerts and the latest that ended, newest first</caption>
-      <thead><tr><th scope="col">Set</th><th scope="col">Coin</th><th scope="col">Condition</th><th scope="col">Status</th><th scope="col">Fired at</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+      <caption>Active alerts and the latest that ended, newest first</caption>
+      <thead><tr><th scope="col">Coin</th><th scope="col">Condition</th><th scope="col">Status</th><th scope="col">Fired at</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
       <tbody>${priceAlerts
         .map((a) => {
           const st = ALERT_STATUS[a.status] ?? { text: a.status, cls: '' };
@@ -1639,11 +1953,10 @@ function renderAlerts(): void {
                 ? `<span class="muted">Not yet</span><span class="ledger__sub">expires <span class="mono">${esc(clockLabel(a.expiresAt, now))}</span></span>`
                 : '<span class="muted">Did not fire</span>';
           return `<tr>
-            <td class="ledger__time"><time class="mono" datetime="${esc(new Date(a.createdAt).toISOString())}">${esc(clockLabel(a.createdAt, now))}</time></td>
             <th scope="row" class="ledger__coin mono">${esc(a.coin)}</th>
-            <td class="ledger__what">${a.direction === 'ABOVE' ? 'Above' : 'Below'} <span class="mono">${usd(a.targetPx)}</span>${
-              a.createdPx !== null ? `<span class="ledger__sub">was <span class="mono">${usd(a.createdPx)}</span> when set</span>` : ''
-            }</td>
+            <td class="ledger__what">${a.direction === 'ABOVE' ? 'Above' : 'Below'} <span class="mono">${usd(a.targetPx)}</span><span class="ledger__sub">set <time class="mono" datetime="${esc(new Date(a.createdAt).toISOString())}">${esc(clockLabel(a.createdAt, now))}</time>${
+              a.createdPx !== null ? ` at <span class="mono">${usd(a.createdPx)}</span>` : ''
+            }</span></td>
             <td class="ledger__status"><span class="tag ${st.cls}">${st.text}</span></td>
             <td class="ledger__fired">${fired}</td>
             <td class="ledger__act">${a.status === 'ACTIVE' ? `<button type="button" class="btn btn--ghost btn--sm" data-cancel-alert="${esc(a.id)}" aria-label="Cancel the ${esc(a.coin)} alert at ${esc(usd(a.targetPx))}">Cancel</button>` : ''}</td>
@@ -1701,7 +2014,8 @@ function telegramLine(r: ExecutionReceipt): string {
 
 function renderReceipts(): void {
   const count = $('receipt-count');
-  if (count) count.textContent = receipts.length ? `${receipts.length}` : '';
+  if (count) count.textContent = receipts.length ? `${plural(receipts.length, 'receipt')} this session` : '';
+  refreshChrome();
   if (receipts.length === 0) {
     setHtml('receipts', `<p class="empty">Nothing sent yet. A receipt appears here once the server has sent an order, a paper trade, a wallet link or a reply.</p>`);
     return;
@@ -1709,7 +2023,7 @@ function renderReceipts(): void {
   setHtml(
     'receipts',
     `<div class="table-wrap"><table class="ledger ledger--receipts">
-      <caption><span class="cap__n">Table 9</span>${receipts.length === 1 ? 'The latest receipt' : `Latest ${Math.min(receipts.length, 6)} receipts, newest first`}</caption>
+      <caption>${receipts.length === 1 ? 'The latest receipt' : `Latest ${Math.min(receipts.length, 6)} receipts, newest first`}</caption>
       <thead><tr><th scope="col">Time</th><th scope="col">Action</th><th scope="col">Status</th><th scope="col">Venue and reply</th></tr></thead>
       <tbody>${receipts
         .slice(0, 6)
@@ -1744,10 +2058,9 @@ function renderReceipts(): void {
 function renderGuardian(): void {
   const open = guardianAlerts.filter((a) => !a.resolved);
   const count = $('guardian-count');
-  const openCount = $('guardian-open');
-  if (openCount) openCount.textContent = open.length ? `${open.length}` : '';
+  refreshChrome();
   const g = (health?.integrations as Record<string, Record<string, unknown>> | undefined)?.guardian;
-  if (count) count.textContent = g ? (g.enabled ? `On · ${open.length} open` : 'Off, no testnet account') : '';
+  if (count) count.innerHTML = g ? (g.enabled ? `${status('ok', 'On')}<span>${open.length} open</span>` : status('idle', 'Off, no testnet account')) : '';
   setHtml(
     'guardian',
     guardianAlerts.length
@@ -1771,7 +2084,8 @@ function renderGuardian(): void {
 
 function renderDigest(): void {
   const count = $('digest-count');
-  if (count) count.textContent = digest?.totalCount ? `${digest.totalCount}` : '';
+  if (count) count.textContent = digest?.totalCount ? `${plural(digest.totalCount, 'message')} held back` : '';
+  refreshChrome();
   setHtml(
     'digest',
     digest && digest.totalCount > 0
@@ -1791,24 +2105,16 @@ function renderDigest(): void {
   );
 }
 
-function renderHealth(): void {
-  if (!health) {
-    setHtml(
-      'health',
-      `<div class="warning">
-        <svg class="warning__sign" viewBox="0 0 52 46" aria-hidden="true"><path d="M26 3 L49.5 43 H2.5 Z" class="warning__tri" /><path d="M26 16 V30" class="warning__bang" /><circle cx="26" cy="36.5" r="2.6" class="warning__dot" /></svg>
-        <div class="warning__body">
-          <p class="warning__word">Warning</p>
-          <p class="warning__title">Can’t reach the Glint server${API_BASE ? ` at <span class="mono">${esc(API_BASE)}</span>` : ''}. Nothing can be sent.</p>
-          <p class="warning__detail mono">${esc(healthError ?? 'No response')}</p>
-        </div>
-        <button type="button" class="btn btn--primary btn--sm warning__action" id="btn-health">Try again</button>
-      </div>`
-    );
-    renderPills(lastSnap);
-    renderAsk(lastSnap);
-    return;
-  }
+interface ServiceItem {
+  name: string;
+  dot: 'ok' | 'warn' | 'bad' | 'idle';
+  state: string;
+  detail: string;
+}
+
+/** The connected services as the server reports them (GET /api/health), or null when it cannot be reached. */
+function serviceItems(): ServiceItem[] | null {
+  if (!health) return null;
   const i = (health.integrations ?? {}) as Record<string, Record<string, unknown>>;
   const tg = i.telegram ?? {};
   const hl = i.hyperliquid ?? {};
@@ -1819,13 +2125,8 @@ function renderHealth(): void {
   const assistant = ((health.assistant ?? i.assistant) ?? {}) as { provider?: string; model?: string | null };
   const tonWallet = ((health.tonWallet ?? i.tonWallet) ?? {}) as { configured?: boolean };
   const usesModel = assistant.provider === 'CLAUDE' || assistant.provider === 'GROQ' || assistant.provider === 'ZEROG';
-  const limits = (health.limits ?? {}) as { effective?: Record<string, number>; orderProtection?: Record<string, number> };
-  const eff = limits.effective ?? {};
-  const prot = limits.orderProtection ?? {};
   const env = (name: string) => `<code>${name}</code>`;
-
-  type Dot = 'ok' | 'warn' | 'bad' | 'idle';
-  const items: Array<{ name: string; dot: Dot; state: string; detail: string }> = [
+  return [
     {
       name: 'Telegram',
       dot: !tg.configured ? 'idle' : tg.lastError ? 'bad' : tg.live ? (tg.canReadAllGroupMessages === false ? 'warn' : 'ok') : 'warn',
@@ -1861,7 +2162,7 @@ function renderHealth(): void {
       dot: usesModel ? 'ok' : 'idle',
       state: assistant.provider === 'CLAUDE' ? 'Claude' : assistant.provider === 'ZEROG' ? '0G Compute' : assistant.provider === 'GROQ' ? 'Groq' : 'Rules',
       detail: usesModel
-        ? `Answers questions with ${assistant.provider === 'CLAUDE' ? 'Claude' : 'Groq'}${assistant.model ? `, model <span class="mono">${esc(assistant.model)}</span>` : ''}. Read only: it cannot place an order.`
+        ? `Answers questions with ${assistant.provider === 'CLAUDE' ? 'Claude' : assistant.provider === 'ZEROG' ? '0G Compute' : 'Groq'}${assistant.model ? `, model <span class="mono">${esc(assistant.model)}</span>` : ''}. Read only: it cannot place an order.`
         : `Rule-based answers, no language model. For model answers set ${env('ANTHROPIC_API_KEY')} or ${env('GROQ_API_KEY')} on the server.`,
     },
     {
@@ -1875,8 +2176,8 @@ function renderHealth(): void {
       dot: tonWallet.configured ? 'ok' : 'idle',
       state: tonWallet.configured ? 'Set' : 'Not set',
       detail: tonWallet.configured
-        ? 'Your own wallet address is set. Its balance is read for 6 Wallet, nothing more.'
-        : `No wallet address. Set ${env('GLINT_TON_WALLET_ADDRESS')} on the server to see the balance in 6 Wallet.`,
+        ? 'Your own wallet address is set. Its balance is read for the Wallet view, nothing more.'
+        : `No wallet address. Set ${env('GLINT_TON_WALLET_ADDRESS')} on the server to see the balance in the Wallet view.`,
     },
     {
       name: 'Position alerts',
@@ -1887,37 +2188,73 @@ function renderHealth(): void {
         : 'Off until a Hyperliquid testnet account is set up.',
     },
   ];
-  const limitsLine = `Up to <span class="mono">${usd(eff.maxNotionalUsd, 0)}</span> per order · <span class="mono">${esc(eff.maxLeverage)}×</span> leverage · <span class="mono">${esc(
-    (Number(eff.maxSlippageBps) / 100).toFixed(2)
-  )}%</span> slippage · take-profit <span class="mono">+${esc(prot.takeProfitPct)}%</span>, stop-loss <span class="mono">−${esc(prot.stopLossPct)}%</span>`;
-  const wasOpen = ($('health-details') as HTMLDetailsElement | null)?.open ?? false;
+}
+
+/** Services view, and the banner over every view when the server cannot be reached. */
+function renderHealth(): void {
+  const items = serviceItems();
+  const meta = $('services-meta');
+  if (!health || !items) {
+    if (meta) meta.innerHTML = status('bad', 'Not reachable');
+    setHtml(
+      'banner',
+      `<div class="warning" role="alert">
+        <svg class="warning__sign" viewBox="0 0 52 46" aria-hidden="true"><path d="M26 3 L49.5 43 H2.5 Z" class="warning__tri" /><path d="M26 16 V30" class="warning__bang" /><circle cx="26" cy="36.5" r="2.6" class="warning__dot" /></svg>
+        <div class="warning__body">
+          <p class="warning__title">Can’t reach the Glint server${API_BASE ? ` at <span class="mono">${esc(API_BASE)}</span>` : ''}. Nothing can be sent.</p>
+          <p class="warning__detail mono">${esc(healthError ?? 'No response')}</p>
+        </div>
+        <button type="button" class="btn btn--ghost btn--sm warning__action" data-health-refresh>Try again</button>
+      </div>`
+    );
+    setHtml(
+      'health',
+      `<p class="empty"><span class="err">The server did not answer, so no service state is known.</span> <span class="mono">${esc(healthError ?? 'No response')}</span></p>
+       <div class="actions"><button type="button" class="btn btn--ghost btn--sm" data-health-refresh>Try again</button></div>`
+    );
+    renderStatus(lastSnap);
+    renderAsk(lastSnap);
+    refreshChrome();
+    return;
+  }
+  setHtml('banner', '');
+  if (meta) meta.textContent = 'Refreshed every 20 s';
+  const limits = (health.limits ?? {}) as { effective?: Record<string, number>; orderProtection?: Record<string, number> };
+  const eff = limits.effective ?? {};
+  const prot = limits.orderProtection ?? {};
+  const limitRow = (name: string, value: string) => `<tr><th scope="row">${name}</th><td>${value}</td></tr>`;
   setHtml(
     'health',
-    `<div class="table-wrap"><table class="services__table">
-      <caption><span class="cap__n">Services</span>As the server reports them, refreshed every 20 s</caption>
-      <thead><tr>${items.map((it) => `<th scope="col">${esc(it.name)}</th>`).join('')}</tr></thead>
-      <tbody><tr>${items
-        .map((it) => `<td data-label="${esc(it.name)}" title="${esc(it.detail.replace(/<[^>]+>/g, ''))}">${status(it.dot, esc(it.state))}</td>`)
-        .join('')}</tr></tbody>
+    `<div class="table-wrap"><table class="ledger ledger--services">
+      <caption>As the server reports them</caption>
+      <thead><tr><th scope="col">Service</th><th scope="col">State</th><th scope="col">Details</th></tr></thead>
+      <tbody>${items
+        .map(
+          (it) => `<tr>
+            <th scope="row" class="ledger__what">${esc(it.name)}</th>
+            <td class="ledger__status" data-label="State">${status(it.dot, esc(it.state))}</td>
+            <td class="ledger__detail" data-label="Details">${it.detail}</td>
+          </tr>`
+        )
+        .join('')}</tbody>
     </table></div>
-    <div class="services__foot">
-      <details class="disclosure" id="health-details"${wasOpen ? ' open' : ''}>
-        <summary>Details and limits</summary>
-        <table class="spec">
-          <caption class="sr-only">Service details and order limits</caption>
-          <tbody>
-            ${items.map((it) => `<tr><th scope="row">${esc(it.name)}</th><td>${it.detail}</td></tr>`).join('')}
-            <tr><th scope="row">Limits</th><td>${limitsLine}</td></tr>
-          </tbody>
-        </table>
-      </details>
-      <button type="button" class="btn btn--ghost btn--sm services__refresh" id="btn-health">Refresh</button>
-    </div>`
+    ${sub('Limits')}
+    <table class="spec spec--compact">
+      <caption class="sr-only">Order limits the server enforces</caption>
+      <tbody>
+        ${limitRow('Order size', `Up to <span class="mono">${usd(eff.maxNotionalUsd, 0)}</span> per order`)}
+        ${limitRow('Leverage', `<span class="mono">${esc(eff.maxLeverage)}×</span> at most`)}
+        ${limitRow('Slippage', `<span class="mono">${esc((Number(eff.maxSlippageBps) / 100).toFixed(2))}%</span> at most`)}
+        ${limitRow('Protection', `Take-profit <span class="mono">+${esc(prot.takeProfitPct)}%</span>, stop-loss <span class="mono">−${esc(prot.stopLossPct)}%</span>`)}
+      </tbody>
+    </table>
+    <div class="actions"><button type="button" class="btn btn--ghost btn--sm" data-health-refresh>Refresh</button></div>`
   );
-  renderPills(lastSnap);
+  renderStatus(lastSnap);
   renderGuardian();
   renderAsk(lastSnap);
   renderAlerts();
+  refreshChrome();
 }
 
 function renderPairing(): void {
@@ -1936,14 +2273,15 @@ function renderPairing(): void {
          <p class="pair-state__text">${
            pairingMode === 'DEMO_BYPASS'
              ? 'Demo mode, no Telegram bot. Enter the code printed in the server log.'
-             : 'Nothing can be sent until this device is paired with your Telegram account.'
+             : 'Enter the six digits the Glint bot gave you.'
          }</p>`
   );
   const form = $('pair-form');
   if (form) form.hidden = pairing.paired;
   const unpair = $('btn-unpair');
   if (unpair) unpair.hidden = !pairing.paired;
-  renderPills(lastSnap);
+  renderStatus(lastSnap);
+  refreshChrome();
 }
 
 /* ---------------------------------- data ---------------------------------- */
@@ -2138,7 +2476,7 @@ function bindStaticEvents(): void {
       return;
     }
     void hud.openWallet();
-    flashHtml('wallet-msg', 'The wallet frame is on the display. <a href="#display-title">See 1 Display</a>');
+    flash('wallet-msg', 'The wallet frame is on the display.');
   });
 
   // 7.1 Thread summary
@@ -2191,14 +2529,30 @@ function bindStaticEvents(): void {
       flash('pair-msg', `Pairing failed: ${r.error}${r.message ? ` - ${r.message}` : ''}`, 'err');
     }
   });
-  $('btn-unpair')?.addEventListener('click', async () => {
+  // Unpair sits in the Pairing view and in the sidebar's identity card: one handler for both.
+  const unpair = async () => {
     const r = await api.unpair();
     if (r.ok && r.data) {
       await applyPairing((r.data as { pairing?: PairingSession }).pairing);
       flash('pair-msg', 'Unpaired.');
     } else {
       flash('pair-msg', `Unpair failed: ${r.error}`, 'err');
+      router?.go('pairing');
     }
+  };
+
+  // The skip link moves focus to the view; it must not be read as a route.
+  $('skip-link')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    $('main')?.focus();
+  });
+
+  // Narrow layouts fold the menu, the typed command and busy mode behind one control.
+  $('btn-more-controls')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const open = btn.getAttribute('aria-expanded') !== 'true';
+    btn.setAttribute('aria-expanded', String(open));
+    $('more-controls')?.classList.toggle('is-open', open);
   });
 
   $('btn-inject')?.addEventListener('click', async () => {
@@ -2222,8 +2576,12 @@ function bindStaticEvents(): void {
 
   document.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
-    if (target.closest('#btn-health')) {
+    if (target.closest('[data-health-refresh]')) {
       void loadHealth(true);
+      return;
+    }
+    if (target.closest('[data-unpair]')) {
+      void unpair();
       return;
     }
     const typed = target.closest<HTMLElement>('[data-typed]');
@@ -2251,7 +2609,7 @@ function bindStaticEvents(): void {
     }
     // Links and the second opinion disclosure inside a card do not move the display.
     if (target.closest('a') || target.closest('.opinion')) return;
-    const card = target.closest<HTMLElement>('[data-signal-key]');
+    const card = target.closest<HTMLElement>('.signal[data-signal-key]');
     if (card?.dataset.signalKey) void hud.focusSignal(card.dataset.signalKey);
   });
   document.addEventListener('keydown', (e) => {
@@ -2290,6 +2648,8 @@ async function cancelAlert(id: string): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   renderShell();
+  router = startRouter(showView);
+  renderStatus(null);
   renderReceipts();
   renderPairing();
   renderGuardian();
@@ -2310,7 +2670,8 @@ async function bootstrap(): Promise<void> {
     onStatus: (s) => {
       realtime = s;
       void hud.setLinkStatus(s);
-      renderPills(lastSnap);
+      renderStatus(lastSnap);
+      refreshChrome();
     },
     poll: loadSignals,
   });
