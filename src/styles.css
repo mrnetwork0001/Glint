@@ -1942,6 +1942,17 @@ select.input {
   color: var(--text-strong);
 }
 
+/* The verdict on the call, under its row: the tag and one sentence. */
+.minifeed__why {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
 
 .svc {
   display: grid;

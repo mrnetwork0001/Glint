@@ -41,6 +41,7 @@ import {
   type RealtimeStatus,
 } from './hud/glint_api.ts';
 import { G2_DISPLAY, generateSparklineRawData, sanitizeForG2Font } from './hud/pretext_layout.ts';
+import { buildCallVerdict, CALL_VERDICT_DISCLAIMER, callVerdictForSignal } from './domain/call_verdict.ts';
 import { secondOpinionForSignal } from './domain/second_opinion.ts';
 import { LIQ_METER } from './domain/wallet_view.ts';
 import { isHlTestnetExplorerUrl } from './miniapp/api_types.ts';
@@ -51,6 +52,8 @@ import type { ExecutionReceipt, HydratedSignal, PairingSession, SafetyCheckItem,
 import type {
   AskAnswer,
   AssistSource,
+  CallOutcomeEvent,
+  CallVerdict,
   OpinionFactor,
   PriceAlert,
   PriceAlertEvent,
@@ -84,6 +87,8 @@ let healthError: string | null = null;
 let realtime: RealtimeStatus = 'CONNECTING';
 let receipts: ExecutionReceipt[] = [];
 let guardianAlerts: HudGuardianAlert[] = [];
+/** Graded calls the wearer acted on, newest first (GET /api/outcomes and the `call_outcome` event). */
+let callOutcomes: CallOutcomeEvent[] = [];
 let lastSnap: HudSnapshot | null = null;
 let digest: DigestView | null = null;
 
@@ -708,6 +713,7 @@ const PHASE_NAMES: Record<GlintHudPhase, string> = {
   THREAD_LOADING: 'Reading the chat',
   THREAD: 'Thread summary',
   PRICE_ALERT: 'Price alert',
+  CALL_OUTCOME: 'Call result',
   BUSY: 'Busy mode',
   CATCH_UP: 'While you were busy',
 };
@@ -730,6 +736,7 @@ const PHASE_STEP: Record<GlintHudPhase, number> = {
   THREAD_LOADING: -1,
   THREAD: -1,
   PRICE_ALERT: -1,
+  CALL_OUTCOME: -1,
   BUSY: -1,
   CATCH_UP: -1,
 };
@@ -790,6 +797,7 @@ const NO_ACTION_FRAMES: ReadonlySet<GlintHudPhase> = new Set([
   'VOICE_TRANSCRIBING',
   'GUARDIAN_ALERT',
   'PRICE_ALERT',
+  'CALL_OUTCOME',
   'ASKING',
   'THREAD_LOADING',
 ]);
@@ -879,6 +887,10 @@ function padHints(snap: HudSnapshot): PadHints {
       tap('Dismiss the alert');
       h.double = 'Dismiss the alert';
       break;
+    case 'CALL_OUTCOME':
+      tap('Back');
+      h.double = 'Back';
+      break;
     case 'DIGEST':
       tap(back);
       swipe(back, back);
@@ -946,7 +958,7 @@ function outcomeHtml(snap: HudSnapshot): string {
   switch (snap.phase) {
     case 'GLANCE_READ':
       return snap.signalCount
-        ? `The newest message, with the live price, your position, the odds and a second opinion.${pairing.paired ? '' : ' Pair this device before you can send anything.'}`
+        ? `The newest message. The first line is the verdict on the call, then the live price, your position and the odds.${pairing.paired ? '' : ' Pair this device before you can send anything.'}`
         : 'Waiting for a message you can act on. Hold to ask a question; the wallet is in the glasses menu.';
     case 'INTENT_WRITE':
       return 'Swipe to move between drafts. Tap to run the safety checks.';
@@ -980,6 +992,8 @@ function outcomeHtml(snap: HudSnapshot): string {
       return 'Swipe to pick a reply. A tap takes it to the safety checks; nothing is sent before that.';
     case 'PRICE_ALERT':
       return 'A price alert you set has fired. Tap or double tap to dismiss it.';
+    case 'CALL_OUTCOME':
+      return 'A call you acted on has been graded on real prices: how it moved, and the caller’s record after it. Tap to go back.';
     case 'BUSY':
       return 'Busy mode. Only urgent position alerts interrupt; everything else is held. Double tap to end it.';
     case 'CATCH_UP':
@@ -1161,6 +1175,8 @@ function frameLink(snap: HudSnapshot): { view: ViewId; label: string } | null {
       return { view: 'position-alerts', label: 'Open position alerts' };
     case 'PRICE_ALERT':
       return { view: 'price-alerts', label: 'Open price alerts' };
+    case 'CALL_OUTCOME':
+      return { view: 'receipts', label: 'Open results' };
     case 'WALLET':
       return { view: 'wallet', label: 'Open the wallet' };
     case 'ASKING':
@@ -1298,6 +1314,7 @@ function renderOverview(): void {
             <span class="minifeed__who">${tagFor(h)}<span class="minifeed__sender">${esc(h.signal.senderHandle)}</span></span>
             <span class="minifeed__text">${esc(h.signal.distilledText)}</span>
             <span class="minifeed__px mono"><span class="signal__coin">${esc(hl.coin)}</span> ${px}</span>
+            ${verdictNote(callVerdictForSignal(h))}
           </li>`;
         })
         .join('')}</ol>${signals.length > 3 ? `<p class="cell__note">${signals.length - 3} more in Signals.</p>` : ''}`
@@ -1396,6 +1413,7 @@ function renderFeed(snap: HudSnapshot): void {
                 <span class="signal__who">${tagFor(h)}<span class="signal__sender">${esc(h.signal.senderHandle)}</span><span class="signal__chat">${esc(h.signal.chatTitle)}</span>${selected ? '<span class="signal__on">On display</span>' : ''}</span>
                 <span class="signal__px mono">${px}</span>
               </div>
+              ${verdictLine(callVerdictForSignal(h))}
               <p class="signal__text">${esc(h.signal.distilledText)}</p>
               <p class="signal__meta"><span>${esc(track)}</span>${posText}<span>${odds}</span></p>
               ${opinionDisclosure(h, key)}
@@ -1404,6 +1422,38 @@ function renderFeed(snap: HudSnapshot): void {
       })
       .join('')
   );
+}
+
+/* ------------------------------ call verdict ------------------------------ */
+
+/** Tag colour of each verdict word: positive, negative, warning, or the plain outlined tag. */
+const VERDICT_TAG: Record<CallVerdict['word'], string> = {
+  FOLLOW: ' tag--ok',
+  'FOLLOW SMALL': '',
+  CAUTION: ' tag--warn',
+  SKIP: ' tag--bad',
+  'NO DATA': ' tag--off',
+};
+
+/** The verdict word as an outlined tag ('' when the message has no verdict). */
+function verdictTag(v: CallVerdict | null): string {
+  return v ? `<span class="tag${VERDICT_TAG[v.word] ?? ''}">${esc(v.word)}</span>` : '';
+}
+
+/** The reason without the word it starts with ("Skip: the caller is ..." -> "The caller is ..."): the tag already says it. */
+function reasonText(v: CallVerdict): string {
+  const rest = v.reason.replace(/^[A-Za-z ]+: /, '');
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
+/** Verdict first on a signal row: the word, then the one-sentence reason. */
+function verdictLine(v: CallVerdict | null): string {
+  return v ? `<p class="signal__meta">${verdictTag(v)}<span>${esc(reasonText(v))}</span></p>` : '';
+}
+
+/** The verdict under a row of the overview's newest signals: the word, then the reason. */
+function verdictNote(v: CallVerdict | null): string {
+  return v ? `<span class="minifeed__why">${verdictTag(v)}<span>${esc(reasonText(v))}</span></span>` : '';
 }
 
 /* ------------------------- second opinion and sizing ------------------------ */
@@ -1494,6 +1544,7 @@ function opinionDisclosure(h: HydratedSignal, key: string): string {
         <caption class="sr-only">Second opinion${dir ? ` on going ${dir} ${esc(o?.coin)}` : ''} and entry size</caption>
         <tbody>${o ? factorRows(o) : ''}${sizeRow}</tbody>
       </table>
+      ${o ? `<p class="hint">${esc(CALL_VERDICT_DISCLAIMER)}</p>` : ''}
     </details>`;
 }
 
@@ -1601,6 +1652,9 @@ function renderSafety(snap: HudSnapshot): void {
       }`
     : `<p class="verdict verdict--fail"><span class="mk mk--bad" aria-hidden="true"></span>Blocked: ${esc(failed ? CHECK_FAILURES[failed.id] ?? failed.name : 'a check failed')}<span class="verdict__count">${passed} of ${ev.checks.length} passed</span></p>`;
   const second = gateSecondOpinion(snap);
+  // The verdict on this entry: the same rule the glasses apply, for the draft's own direction.
+  const gateSignal = second ? hud.getSignals().find((s) => signalKeyOf(s) === snap.activeSignalKey) : undefined;
+  const gateVerdict = second ? buildCallVerdict({ opinion: second.opinion, sizing: gateSignal?.sizing, direction: second.opinion.direction }) : null;
   setHtml(
     'safety',
     `${d ? `<p class="draft-line"><span class="label">${esc(draftOrigin(snap, d))}</span><span>${describeDraftPlain(d)}${suggestedReplyText(snap, d)}</span></p>` : ''}
@@ -1609,13 +1663,14 @@ function renderSafety(snap: HudSnapshot): void {
      ${
        second
          ? `<div class="subsec">
-              ${sub('Second opinion on this entry')}
+              ${sub('Verdict and second opinion on this entry')}
+              ${gateVerdict ? `<p class="draft-line"><span class="label">Verdict</span>${verdictTag(gateVerdict)}<span>${esc(reasonText(gateVerdict))}</span></p>` : ''}
               <p class="draft-line"><span class="label">${second.opinion.direction === 'LONG' ? 'Long' : 'Short'} ${esc(second.opinion.coin)}</span>${verdictHtml(second.opinion)}<span class="opinion__why">${esc(second.from)}</span></p>
               <table class="spec factors">
                 <caption class="sr-only">Second opinion factors</caption>
                 <tbody>${factorRows(second.opinion)}</tbody>
               </table>
-              <p class="hint">Advice only. It is not one of the checks and never blocks or allows an action.</p>
+              <p class="hint">${esc(CALL_VERDICT_DISCLAIMER)} It is not one of the checks and never blocks or allows an action.</p>
             </div>`
          : ''
      }`
@@ -2017,7 +2072,10 @@ function renderReceipts(): void {
   if (count) count.textContent = receipts.length ? `${plural(receipts.length, 'receipt')} this session` : '';
   refreshChrome();
   if (receipts.length === 0) {
-    setHtml('receipts', `<p class="empty">Nothing sent yet. A receipt appears here once the server has sent an order, a paper trade, a wallet link or a reply.</p>`);
+    setHtml(
+      'receipts',
+      `<p class="empty">Nothing sent yet. A receipt appears here once the server has sent an order, a paper trade, a wallet link or a reply.</p>${resultsHtml()}`
+    );
     return;
   }
   setHtml(
@@ -2051,8 +2109,60 @@ function renderReceipts(): void {
           </tr>`;
         })
         .join('')}</tbody>
-    </table></div>`
+    </table></div>${resultsHtml()}`
   );
+}
+
+/**
+ * "How did it go?": the calls the wearer acted on, once the server has graded them on real
+ * Hyperliquid candles. Nothing is shown until there is one.
+ */
+function resultsHtml(): string {
+  if (callOutcomes.length === 0) return '';
+  return `<div class="subsec">
+    ${sub('Results')}
+    <div class="table-wrap"><table class="ledger">
+      <caption>Calls you acted on, graded by the server on real prices. Newest first</caption>
+      <thead><tr><th scope="col">Time</th><th scope="col">Call</th><th scope="col">Move</th><th scope="col">Result</th><th scope="col">Caller record after</th></tr></thead>
+      <tbody>${callOutcomes
+        .slice(0, 6)
+        .map(
+          (o) => `<tr>
+            <td class="ledger__time"><time class="mono" datetime="${esc(new Date(o.at).toISOString())}">${esc(new Date(o.at).toLocaleTimeString())}</time></td>
+            <th scope="row" class="ledger__what">${esc(o.coin)} ${o.direction === 'LONG' ? 'long' : 'short'}<span class="ledger__sub">${esc(o.sender)}</span></th>
+            <td class="ledger__status"><span class="mono ${o.movePct > 0 ? 'pos' : o.movePct < 0 ? 'neg' : ''}">${signedPct(o.movePct)}</span> <span class="muted">after <span class="mono">${esc(o.horizonHours)}h</span></span></td>
+            <td class="ledger__status"><span class="tag ${o.outcome === 'GREEN' ? 'tag--ok' : 'tag--bad'}">${o.outcome === 'GREEN' ? 'Green' : 'Red'}</span></td>
+            <td class="ledger__detail">${esc(o.callerLabel)}</td>
+          </tr>`
+        )
+        .join('')}</tbody>
+    </table></div>
+  </div>`;
+}
+
+/** One list of results, newest first, one row per execution. */
+function applyOutcomes(list: unknown): void {
+  if (!Array.isArray(list)) return;
+  const valid = (list as CallOutcomeEvent[]).filter(
+    (o) => o && typeof o.executionId === 'string' && typeof o.coin === 'string' && typeof o.movePct === 'number' && typeof o.at === 'number'
+  );
+  const seen = new Set<string>();
+  callOutcomes = [...valid, ...callOutcomes]
+    .filter((o) => (seen.has(o.executionId) ? false : (seen.add(o.executionId), true)))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 20);
+  renderReceipts();
+}
+
+/** GET /api/outcomes. A server from before the endpoint existed answers 404: then there are simply no results. */
+async function loadOutcomes(): Promise<void> {
+  const r = await api.outcomes();
+  if (!r.ok || !r.data) return;
+  const list = (r.data as { outcomes?: CallOutcomeEvent[] }).outcomes ?? [];
+  applyOutcomes(list);
+  // A result from the last few minutes may have been graded while this page was closed.
+  const fresh = Date.now() - 10 * 60_000;
+  for (const o of [...callOutcomes].reverse()) if (o.at >= fresh) await hud.pushCallOutcome(o);
 }
 
 function renderGuardian(): void {
@@ -2417,6 +2527,13 @@ function onStreamEvent(event: string, data: unknown): void {
       if (e?.alert?.id) applyAlerts(priceAlerts.map((a) => (a.id === e.alert.id ? e.alert : a)));
       break;
     }
+    case 'call_outcome': {
+      // A call the wearer acted on has been graded: the glasses show how it went (or hold it while busy).
+      const o = data as CallOutcomeEvent;
+      applyOutcomes([o]);
+      void hud.pushCallOutcome(o);
+      break;
+    }
     case 'alerts':
       // The whole list, sent after every create, cancel, trigger and expiry.
       applyAlerts((data as { alerts?: unknown } | null)?.alerts);
@@ -2662,6 +2779,7 @@ async function bootstrap(): Promise<void> {
   if (api.hasSession()) await api.getPair();
   await Promise.all([loadHealth(), loadSignals().catch(() => false)]);
   await loadGuardian();
+  void loadOutcomes();
   void loadWallet();
   void loadAlerts();
   connectRealtime({
