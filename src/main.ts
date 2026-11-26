@@ -13,6 +13,7 @@ import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { InteractiveBrowserBridge } from './hud/bridge_adapter.ts';
 import {
   GlintHudController,
+  HUD_MENU_ITEMS,
   WALLET_REFRESH_MS,
   clockLabel,
   explorerRef,
@@ -317,13 +318,8 @@ function head(n: string, title: string, id: string, meta = ''): string {
 /** The five frames of the main flow, named as on the landing page (Detail A, A.1 to A.5). */
 const FLOW_STEPS = ['Glance', 'Drafts', 'Check', 'Undo', 'Result'];
 
-/** Items 5 to 8 of the glasses menu (the OS menu of the Even app); 1 to 4 repeat the gestures. */
-const MENU_ITEMS = [
-  { item: 5, label: 'Digest' },
-  { item: 6, label: 'Wallet' },
-  { item: 7, label: 'Thread summary' },
-  { item: 8, label: 'Busy mode' },
-] as const;
+/** The glasses menu (the OS menu of the Even app): the same 5 items, ids and order as on the glasses. */
+const MENU_ITEMS = HUD_MENU_ITEMS.map((m) => ({ item: m.itemID, label: m.itemName }));
 
 const ASK_EXAMPLES = ['How is my ETH?', 'What did I miss?', 'Is this caller any good?'];
 const ALERT_COINS = ['ETH', 'SOL', 'BTC', 'TON'] as const;
@@ -409,7 +405,7 @@ function renderShell(): void {
               <div class="pad pad--menu" role="group" aria-labelledby="menu-title">
                 ${MENU_ITEMS.map((m) => padButton(`btn-menu-${m.item}`, '', String(m.item), m.label, '', { subId: `menu-sub-${m.item}`, cls: 'pad__btn--menu' })).join('')}
               </div>
-              <p class="hint">Items 5 to 8 of the menu on the glasses. Items 1 to 4 repeat the gestures in 2.1.</p>
+              <p class="hint">The five items of the menu on the glasses, in the same order. Everything else is a gesture in 2.1.</p>
             </div>
 
             <div class="panel__col">
@@ -512,7 +508,7 @@ function renderShell(): void {
 
       <section class="sec sec--wide" aria-labelledby="wallet-title">
         ${head('6', 'Wallet', 'wallet-title', '<p class="head__meta" id="wallet-meta"></p>')}
-        <p class="note-line">Read only. The same view opens on the glasses with a double tap on a signal.</p>
+        <p class="note-line">Read only. The same view opens on the glasses from the menu, or by saying "wallet".</p>
         <div id="wallet"></div>
         <div class="actions">
           <button type="button" class="btn btn--ghost btn--sm" id="btn-wallet-refresh">Refresh</button>
@@ -765,7 +761,9 @@ function padHints(snap: HudSnapshot): PadHints {
   };
   switch (snap.phase) {
     case 'GLANCE_READ':
-      h.double = 'Open the wallet';
+      // The first page of the app: the glasses keep double tap for their own exit dialog.
+      h.double = 'Not used here. Glasses use it to exit';
+      h.idle.double = true;
       if (snap.signalCount > 0) tap('Open the drafts');
       else h.tap = 'No signal to open yet';
       if (snap.signalCount > 1) swipe('Next signal', 'Previous signal');
@@ -881,7 +879,7 @@ function outcomeHtml(snap: HudSnapshot): string {
     case 'GLANCE_READ':
       return snap.signalCount
         ? `The newest message, with the live price, your position, the odds and a second opinion.${pairing.paired ? '' : ' Pair this device before you can send anything.'}`
-        : 'Waiting for a message you can act on. Double tap opens the wallet; hold to ask a question.';
+        : 'Waiting for a message you can act on. Hold to ask a question; the wallet is in the glasses menu.';
     case 'INTENT_WRITE':
       return 'Swipe to move between drafts. Tap to run the safety checks.';
     case 'VOICE_CAPTURE':
@@ -1005,10 +1003,11 @@ function renderPad(snap: HudSnapshot): void {
   $('btn-voice-hold')?.setAttribute('aria-pressed', String(snap.micActive));
 
   const menu: Record<number, string> = {
+    1: snap.micActive ? 'Listening now' : 'Start listening',
+    2: 'Balances and positions',
+    3: snap.activeSignalKey ? 'Summary and replies' : 'Needs a signal first',
+    4: snap.busy.enabled ? 'On. Choose to end it' : 'Off. Choose to start',
     5: snap.digestCount ? `${snap.digestCount} held back` : 'Messages held back',
-    6: 'Balances and positions',
-    7: snap.activeSignalKey ? 'Summary and replies' : 'Needs a signal first',
-    8: snap.busy.enabled ? 'On. Choose to end it' : 'Off. Choose to start',
   };
   for (const m of MENU_ITEMS) set(`btn-menu-${m.item}`, `menu-sub-${m.item}`, blocked ? 'Not available now' : menu[m.item], blocked);
 }
@@ -1373,12 +1372,12 @@ function renderBusy(snap: HudSnapshot): void {
 
 /** "Claude", "Groq", or the honest name of the fallback. */
 function engineInProse(source: AssistSource): string {
-  return source === 'CLAUDE' ? 'Claude' : source === 'GROQ' ? 'Groq' : 'the rule-based fallback, not a language model';
+  return source === 'CLAUDE' ? 'Claude' : source === 'ZEROG' ? 'a model on 0G Compute' : source === 'GROQ' ? 'Groq' : 'the rule-based fallback, not a language model';
 }
 
 /** Short tag for who answered. */
 function sourceTag(source: AssistSource): string {
-  const text = source === 'CLAUDE' ? 'Claude' : source === 'GROQ' ? 'Groq' : 'Rules';
+  const text = source === 'CLAUDE' ? 'Claude' : source === 'ZEROG' ? '0G' : source === 'GROQ' ? 'Groq' : 'Rules';
   return `<span class="tag">${text}</span>`;
 }
 
@@ -1387,7 +1386,7 @@ function engineLine(): string {
   if (!health) return `<span class="muted">${healthError ? 'Not known: the server is not reachable.' : 'Asking the server.'}</span>`;
   const a = (health.assistant ?? null) as { provider?: string; model?: string | null; configured?: boolean } | null;
   if (!a || typeof a.provider !== 'string') return '<span class="muted">The server did not report an engine.</span>';
-  if (a.provider === 'CLAUDE' || a.provider === 'GROQ') {
+  if (a.provider === 'CLAUDE' || a.provider === 'GROQ' || a.provider === 'ZEROG') {
     return `${a.provider === 'CLAUDE' ? 'Claude' : 'Groq'}${a.model ? `, model <code>${esc(a.model)}</code>` : ''}`;
   }
   // The health report does not say why no model is used (no key, or rules forced by the operator).
@@ -1819,7 +1818,7 @@ function renderHealth(): void {
   const guardian = i.guardian ?? {};
   const assistant = ((health.assistant ?? i.assistant) ?? {}) as { provider?: string; model?: string | null };
   const tonWallet = ((health.tonWallet ?? i.tonWallet) ?? {}) as { configured?: boolean };
-  const usesModel = assistant.provider === 'CLAUDE' || assistant.provider === 'GROQ';
+  const usesModel = assistant.provider === 'CLAUDE' || assistant.provider === 'GROQ' || assistant.provider === 'ZEROG';
   const limits = (health.limits ?? {}) as { effective?: Record<string, number>; orderProtection?: Record<string, number> };
   const eff = limits.effective ?? {};
   const prot = limits.orderProtection ?? {};
@@ -1860,7 +1859,7 @@ function renderHealth(): void {
     {
       name: 'Assistant',
       dot: usesModel ? 'ok' : 'idle',
-      state: assistant.provider === 'CLAUDE' ? 'Claude' : assistant.provider === 'GROQ' ? 'Groq' : 'Rules',
+      state: assistant.provider === 'CLAUDE' ? 'Claude' : assistant.provider === 'ZEROG' ? '0G Compute' : assistant.provider === 'GROQ' ? 'Groq' : 'Rules',
       detail: usesModel
         ? `Answers questions with ${assistant.provider === 'CLAUDE' ? 'Claude' : 'Groq'}${assistant.model ? `, model <span class="mono">${esc(assistant.model)}</span>` : ''}. Read only: it cannot place an order.`
         : `Rule-based answers, no language model. For model answers set ${env('ANTHROPIC_API_KEY')} or ${env('GROQ_API_KEY')} on the server.`,
