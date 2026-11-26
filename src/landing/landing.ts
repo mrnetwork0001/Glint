@@ -1,7 +1,8 @@
 /**
  * Glint landing page: renders G2 display frames (576 x 288, 16-level green)
- * into the black glass plates on the page, and cycles the hero display
- * through the real HUD flow. No dependencies.
+ * into the black glass plates on the page, cycles the hero display through
+ * the real HUD flow, and drives the five-step "How it works" panel.
+ * No dependencies.
  *
  * Frame text mirrors what src/hud/glint_hud.ts composes for the hdr / main /
  * ftr text containers and the 120 x 36 `spk` sparkline image container.
@@ -48,7 +49,11 @@ function undoFrame(remainingMs: number): FullFrame {
   };
 }
 
-const FRAMES: Record<string, Frame> = {
+const FLOW_STEPS = ['glance', 'drafts', 'gate', 'undo', 'receipt'] as const;
+type FlowStep = (typeof FLOW_STEPS)[number];
+
+/** The five frames of one message, in order. The hero plays them; "How it works" steps through them. */
+const FLOW: Record<FlowStep, FullFrame> = {
   glance: {
     kind: 'full',
     hdr: '@MacroDesk | Daos Hub Macro Desk 1/4',
@@ -91,7 +96,6 @@ const FRAMES: Record<string, Frame> = {
     duration: 4200,
   },
   undo: undoFrame(UNDO_MS),
-  'undo-mid': undoFrame(1800),
   receipt: {
     kind: 'full',
     hdr: 'FILLED LONG ETH | oid 123456789',
@@ -105,18 +109,42 @@ const FRAMES: Record<string, Frame> = {
     caption: 'Order placed on testnet and a threaded reply posted, with the order id as proof.',
     duration: 4600,
   },
+};
 
+/** Strips: a crop of two or three lines of a frame, for the cells further down the page. */
+const STRIPS: Record<string, StripFrame> = {
+  // What it is for
+  'strip-thread': {
+    kind: 'strip',
+    // The two first rule-based replies for a LONG call (server/assistant/thread_assist.ts).
+    lines: [
+      { t: 'THREAD Alpha Desk, 14 msgs | RULES', l: 2 },
+      '> Thanks, watching ETH for the long.',
+      { t: '  What is your stop on this one?', l: 3 },
+    ],
+  },
+  // Wallet glance: 8.2% from liquidation is 3 of 10 cells and inside the 10% danger zone ("!!").
+  'strip-wallet': {
+    kind: 'strip',
+    lines: [
+      { t: 'WALLET | HL testnet $1,234.56 | uPnL +$34', l: 2 },
+      '!! ETH LONG 0.5 +$26 LIQ [###-------] 8.2%',
+      { t: 'SOL SHORT 4 +$8 LIQ [##########] 28.4%', l: 3 },
+    ],
+  },
+  'strip-caught-up': {
+    kind: 'strip',
+    lines: [
+      { t: 'WHILE YOU WERE BUSY', l: 2 },
+      '2 signals, 1 price alert',
+      { t: 'SOL SHORT @SolanaFlow: SOL losing support', l: 3 },
+    ],
+  },
+
+  // Features
   'strip-track': {
     kind: 'strip',
     lines: [{ t: '@MacroDesk | Daos Hub Macro Desk 1/4', l: 2 }, 'Call LONG | caller 7/10 green 30d'],
-  },
-  'strip-guardian': {
-    kind: 'strip',
-    lines: [{ t: 'GUARDIAN CRITICAL | ETH NEAR LIQUIDATION', l: 2 }, 'ETH LONG 4.2% from liq $3,120 - TAP CLOSE'],
-  },
-  'strip-voice': {
-    kind: 'strip',
-    lines: [{ t: 'LISTENING | max 10 seconds', l: 2 }, 'Trade: "Long ETH 250", "Close half"'],
   },
   // Second opinion: 3 of 8 green is under the 45% line, which speaks against following the call.
   'strip-opinion': {
@@ -128,14 +156,19 @@ const FRAMES: Record<string, Frame> = {
     kind: 'strip',
     lines: [{ t: 'SIZE $250 = 1x | proven caller 70% (7/10)', l: 2 }, 'SIZE $60 = 0.25x | weak caller 38% (3/8)'],
   },
-  // Wallet glance: 8.2% from liquidation is 3 of 10 cells and inside the 10% danger zone ("!!").
-  'strip-wallet': {
+  // The foot of the same wallet frame: last position (28.4% away fills the meter, full at 25%),
+  // the TON line and the footer legend (src/domain/wallet_view.ts, walletFrame in src/hud/glint_hud.ts).
+  'strip-meter': {
     kind: 'strip',
     lines: [
-      { t: 'WALLET | HL testnet $1,234.56 | uPnL +$34', l: 2 },
-      '!! ETH LONG 0.5 +$26 LIQ [###-------] 8.2%',
-      { t: 'SOL SHORT 4 +$8 LIQ [##########] 28.4%', l: 3 },
+      'SOL SHORT 4 +$8 LIQ [##########] 28.4%',
+      { t: 'TON 12.50 ($41.25)', l: 3 },
+      { t: 'TAP back  !! = near liquidation', l: 2 },
     ],
+  },
+  'strip-guardian': {
+    kind: 'strip',
+    lines: [{ t: 'GUARDIAN CRITICAL | ETH NEAR LIQUIDATION', l: 2 }, 'ETH LONG 4.2% from liq $3,120 - TAP CLOSE'],
   },
   'strip-alert': {
     kind: 'strip',
@@ -143,14 +176,6 @@ const FRAMES: Record<string, Frame> = {
       { t: 'PRICE ALERT | ETH', l: 2 },
       'ETH crossed above $3,500 | now $3,502',
       { t: 'You asked: "Tell me when ETH hits 3500"', l: 3 },
-    ],
-  },
-  'strip-busy': {
-    kind: 'strip',
-    lines: [
-      { t: 'WHILE YOU WERE BUSY', l: 2 },
-      '2 signals, 1 price alert',
-      { t: 'SOL SHORT @SolanaFlow: SOL losing support', l: 3 },
     ],
   },
   // Ask Glint, in the form the rule-based fallback prints it (server/assistant/ask_glint.ts).
@@ -162,40 +187,21 @@ const FRAMES: Record<string, Frame> = {
       { t: 'ETH LONG 0.18 | uPnL +$312 | liq 48.0% away', l: 3 },
     ],
   },
-  // Thread summary: the two first rule-based replies for a LONG call (server/assistant/thread_assist.ts).
-  'strip-thread': {
+  // Thread summary, rule-based form: counts of the messages it was given (rulesThreadSummary).
+  'strip-summary': {
+    kind: 'strip',
+    lines: [{ t: 'THREAD Alpha Desk, 14 msgs | RULES', l: 2 }, '14 msgs, 5 senders | ETH x6 | 3 bull 1 bear'],
+  },
+  // Busy mode while it is on (busyFrame in src/hud/glint_hud.ts).
+  'strip-busy': {
     kind: 'strip',
     lines: [
-      { t: 'THREAD Alpha Desk, 14 msgs | RULES', l: 2 },
-      '> Thanks, watching ETH for the long.',
-      { t: '  What is your stop on this one?', l: 3 },
+      { t: 'BUSY MODE | urgent alerts only', l: 2 },
+      'Held: 2 signals, 1 price alert',
+      { t: 'On until you turn it off.', l: 3 },
     ],
   },
-  'strip-digest': {
-    kind: 'strip',
-    lines: [{ t: 'DIGEST | 12 low-signal messages', l: 2 }, 'Daos Hub: 12 msgs | ETH x4'],
-  },
-  'strip-ton': {
-    kind: 'strip',
-    lines: [{ t: '@TVMPartner | TVM Ventures 1/4', l: 2 }, 'Pay 180 USDT to UQBx...k3Tz'],
-  },
-  'strip-poly': {
-    kind: 'strip',
-    lines: [{ t: 'PAPER ONLY | POLYMARKET (no real bet)', l: 2 }, 'YES $100 @ 68c (live odds)'],
-  },
-  'strip-pass': {
-    kind: 'strip',
-    lines: [{ t: 'CONFIRM | SERVER CHECKED', l: 3 }, 'SERVER: RISK PASS: 9/9 CHECKS'],
-  },
-  'strip-block': {
-    kind: 'strip',
-    // The strip is a crop: the full safety line reads "SERVER: RISK BLOCK: MAX_LEVERAGE_CAP (4.0x exceeds 3.0x cap)".
-    lines: [{ t: 'SAFETY VETO | MAX_LEVERAGE_CAP', l: 4 }, { t: '(4.0x exceeds 3.0x cap)', l: 3 }],
-  },
 };
-
-const HERO_SEQUENCE = ['glance', 'drafts', 'gate', 'undo', 'receipt'] as const;
-type HeroStep = (typeof HERO_SEQUENCE)[number];
 
 /* ------------------------------------------------------------------------ */
 /* Rendering                                                                */
@@ -336,9 +342,8 @@ function initHero(): void {
   let playing = !reduceMotion.matches;
   let inView = true;
 
-  const step = (): HeroStep => HERO_SEQUENCE[index];
-  const frameFor = (s: HeroStep, ms: number): FullFrame =>
-    s === 'undo' ? undoFrame(UNDO_MS - ms) : (FRAMES[s] as FullFrame);
+  const step = (): FlowStep => FLOW_STEPS[index];
+  const frameFor = (s: FlowStep, ms: number): FullFrame => (s === 'undo' ? undoFrame(UNDO_MS - ms) : FLOW[s]);
 
   function setProgress(ratio: number): void {
     buttons.forEach((b, i) => {
@@ -350,7 +355,7 @@ function initHero(): void {
   }
 
   function show(i: number, animate = true): void {
-    index = (i + HERO_SEQUENCE.length) % HERO_SEQUENCE.length;
+    index = (i + FLOW_STEPS.length) % FLOW_STEPS.length;
     elapsed = 0;
     const s = step();
     const frame = frameFor(s, 0);
@@ -419,12 +424,58 @@ function initHero(): void {
 }
 
 /* ------------------------------------------------------------------------ */
-/* Static renders + nav                                                     */
+/* How it works: five steps, one display                                    */
 /* ------------------------------------------------------------------------ */
 
-function initStaticRenders(): void {
-  document.querySelectorAll<HTMLElement>('[data-g2]:not(.g2--hero)').forEach((host) => {
-    const frame = FRAMES[host.dataset.frame ?? ''];
+function initHow(): void {
+  const root = document.querySelector<HTMLElement>('[data-how]');
+  const host = root?.querySelector<HTMLElement>('[data-how-display]');
+  if (!root || !host) return;
+
+  const steps = Array.from(root.querySelectorAll<HTMLElement>('[data-how-step]'));
+  const tabs = steps.map((s) => s.querySelector<HTMLButtonElement>('button')!);
+  // The undo step is shown mid-countdown; the hero plays the countdown itself.
+  const frameFor = (s: FlowStep): FullFrame => (s === 'undo' ? undoFrame(1800) : FLOW[s]);
+
+  function select(i: number, animate: boolean): void {
+    steps.forEach((step, si) => {
+      const on = si === i;
+      step.toggleAttribute('data-active', on);
+      tabs[si].setAttribute('aria-expanded', String(on));
+      const body = step.querySelector<HTMLElement>('.how__body');
+      if (body) body.hidden = !on;
+    });
+    const key = steps[i].dataset.howStep as FlowStep;
+    host!.dataset.frame = key;
+    renderFrame(host!, frameFor(key));
+    host!.classList.remove('is-in');
+    if (animate) {
+      void host!.offsetWidth;
+      host!.classList.add('is-in');
+    }
+  }
+
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => select(i, true));
+    tab.addEventListener('keydown', (e) => {
+      const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1;
+      if (to < 0 || to >= tabs.length) return;
+      e.preventDefault();
+      select(to, true);
+      tabs[to].focus();
+    });
+  });
+
+  select(0, false);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Strips + nav                                                             */
+/* ------------------------------------------------------------------------ */
+
+function initStrips(): void {
+  document.querySelectorAll<HTMLElement>('.g2--strip[data-frame]').forEach((host) => {
+    const frame = STRIPS[host.dataset.frame ?? ''];
     if (frame) renderFrame(host, frame);
   });
 }
@@ -437,6 +488,7 @@ function initNav(): void {
   window.addEventListener('scroll', update, { passive: true });
 }
 
-initStaticRenders();
+initStrips();
 initHero();
+initHow();
 initNav();
