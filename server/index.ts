@@ -19,6 +19,7 @@ const { createMarketData } = await import('./market_data.ts');
 const { createSettingsStore } = await import('./settings_store.ts');
 const { createTrackRecordStore, DEFAULT_TRACK_RECORD_PATH } = await import('./track_record_store.ts');
 const { createPriceAlertStore } = await import('./price_alert_store.ts');
+const { createActedCallsStore } = await import('./acted_calls_store.ts');
 const { createAssistant } = await import('./assistant/index.ts');
 const { createTonBalance } = await import('./venues/ton_balance.ts');
 const { PairingManager } = await import('./telegram/pairing.ts');
@@ -61,10 +62,14 @@ const server = createGlintServer({
   tonBalance: createTonBalance({ address: env.GLINT_TON_WALLET_ADDRESS, apiKey: env.TONCENTER_API_KEY }),
   // Voice price alerts, persisted to data/price_alerts.json.
   priceAlerts: createPriceAlertStore(),
+  // Calls the wearer acted on, waiting for their 4-hour grade; persisted to data/acted_calls.json.
+  actedCalls: createActedCallsStore({ filePath: env.GLINT_ACTED_CALLS_PATH?.trim() || undefined }),
   createTelegram: (h) => {
     const r = TelegramBot.fromEnv(
       {
         pairing: h.pairing,
+        // /record and /leaderboard: read-only graded records of the chat the command came from.
+        recordProvider: h.recordProvider,
         onMessage: h.onMessage,
         onFollowChange: h.onFollowChange,
         onError: (e) => console.warn('[telegram]', e.message),

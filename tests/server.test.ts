@@ -832,6 +832,114 @@ describe('real TelegramBot wired into the server', () => {
       await new Promise<void>((r) => server.close(() => r()));
     }
   });
+  it('/leaderboard and /record answer in the group from that chat only, grading its open calls first', async () => {
+    const calls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const tgFetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = url.split('/').pop()!;
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      calls.push({ method, body });
+      const result = method === 'sendMessage' ? { message_id: 556, chat: { id: Number(body.chat_id), type: 'supergroup' }, date: 1 } : true;
+      return new Response(JSON.stringify({ ok: true, result }), { status: 200 });
+    });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glint-lb-'));
+    tmpDirs.push(dir);
+    const trPath = path.join(dir, 'tr.json');
+    const base = Date.now() - 2 * 86_400_000;
+    let msgId = 0;
+    const graded = (chatId: string, sender: string, green: number, red: number) =>
+      Array.from({ length: green + red }, (_, i) => ({
+        sender, chatId, coin: 'ETH', direction: 'LONG', timestamp: base + i * 60_000, entryPx: 100, messageId: ++msgId, horizonHours: 4,
+        horizonPx: i < green ? 102 : 99, status: 'RESOLVED', outcome: i < green ? 'GREEN' : 'RED', interval: '15m', source: 'LIVE_TELEGRAM',
+        recordedAt: base, resolvedAt: base, lastError: null, resolveAttempts: 0,
+      }));
+    // One call of chat -1001 is still open and past its horizon: the command grades it first.
+    const open = { ...graded('-1001', '@SolanaFlow', 1, 0)[0], entryPx: null, horizonPx: null, status: 'OPEN', outcome: 'PENDING', interval: null, resolvedAt: null };
+    fs.writeFileSync(
+      trPath,
+      JSON.stringify({
+        version: 1,
+        calls: [...graded('-1001', '@MacroDesk', 3, 1), ...graded('-1001', '@SolanaFlow', 1, 1), open, ...graded('-1001', '@x', 1, 0), ...graded('-2002', '@OtherChatStar', 5, 0), ...graded('-2002', '@MacroDesk', 0, 4)],
+      }),
+    );
+    const step = 15 * 60_000;
+    const candleFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const { req } = JSON.parse(String(init?.body)) as { req: { coin: string; startTime: number; endTime: number } };
+      const out: unknown[] = [];
+      // 100 at the call, 103 from one hour later on: the open long grades green (+3%).
+      for (let t = Math.floor(req.startTime / step) * step; t <= req.endTime; t += step) {
+        const c = t < base + 3_600_000 ? '100' : '103';
+        out.push({ t, T: t + step - 1, o: c, c, h: c, l: c });
+      }
+      return new Response(JSON.stringify(out));
+    });
+    const state: MockState = { ethMark: ETH_MARK, positions: [] };
+    const hl = fakeHl(state);
+    const pairing = new PairingManager({ randomInt: () => 123456 });
+    let bot: TelegramBot | null = null;
+    const glint = createGlintServer({
+      env: { TELEGRAM_BOT_TOKEN: BOT_TOKEN, HL_TESTNET_ACCOUNT_ADDRESS: ACCOUNT, HL_TESTNET_AGENT_PRIVATE_KEY: AGENT_KEY, GLINT_TELEGRAM_OWNER_IDS: '77' },
+      hl: hl.port,
+      marketData: createMarketData({ fetchImpl: hlInfoFetch(state) as never, ctxTtlMs: 0, stateTtlMs: 0 }),
+      polymarket: async () => polyOk(),
+      stt: (req) => transcribePcm(req),
+      trackRecord: createTrackRecordStore({ filePath: trPath, fetchImpl: candleFetch as never }),
+      pairing,
+      settings: createSettingsStore({ ceilings: resolveCeilings({}), persist: false }),
+      createTelegram: (h) => {
+        const r = TelegramBot.fromEnv(
+          { pairing: h.pairing, recordProvider: h.recordProvider, onMessage: h.onMessage, onFollowChange: h.onFollowChange, requireFollow: false, fetchImpl: tgFetch as never },
+          { TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_FOLLOW_CHAT_IDS: '-1001,-2002' },
+        );
+        if (!r.ok) return { error: r.error };
+        bot = r.bot;
+        return r.bot;
+      },
+      log: () => undefined,
+    });
+    const say = (updateId: number, chatId: number, text: string) =>
+      bot!.handleUpdate({
+        update_id: updateId,
+        message: { message_id: 900 + updateId, from: { id: 5, is_bot: false, first_name: 'Any', username: 'AnyMember' }, chat: { id: chatId, type: 'supergroup', title: 'Desk' }, date: Math.floor(Date.now() / 1000), text },
+      });
+    const sends = () => calls.filter((c) => c.method === 'sendMessage');
+    try {
+      // Anyone in the group may ask (user 5 is neither the owner nor paired).
+      await say(1, -1001, '/leaderboard');
+      expect(sends()).toHaveLength(1);
+      expect(sends()[0].body.chat_id).toBe('-1001');
+      expect(sends()[0].body.reply_parameters).toMatchObject({ message_id: 901 });
+      expect(sends()[0].body.text).toBe(
+        [
+          'Caller records, last 30 days (graded 4h after each call)',
+          '1. @MacroDesk  3/4 green  75%  avg +1.3%',
+          '2. @SolanaFlow  2/3 green  67%  avg +1.3%',
+          'Not enough graded calls yet: @x (1)',
+        ].join('\n'),
+      );
+      expect(candleFetch).toHaveBeenCalledTimes(1);
+
+      // The other chat sees only its own calls: a different @MacroDesk record, and nobody from -1001.
+      await say(2, -2002, '/leaderboard');
+      expect(sends()[1].body.chat_id).toBe('-2002');
+      expect(sends()[1].body.text).toBe(
+        ['Caller records, last 30 days (graded 4h after each call)', '1. @OtherChatStar  5/5 green  100%  avg +2.0%', '2. @MacroDesk  0/4 green  0%  avg -1.0%'].join('\n'),
+      );
+      expect(String(sends()[0].body.text)).not.toContain('@OtherChatStar');
+      expect(String(sends()[1].body.text)).not.toMatch(/@SolanaFlow|@x /);
+
+      // A chat that is not followed gets no data at all.
+      await say(3, -3003, '/record @MacroDesk');
+      expect(String(sends()[2].body.text)).toMatch(/not following this chat/);
+
+      // Read-only: no order, no pairing, no signal on the glasses, no follow change.
+      expect(hl.port.placeOrder).not.toHaveBeenCalled();
+      expect(pairing.getActiveSession()).toBeNull();
+      expect(glint.getSignals().filter((x) => x.source === 'LIVE_TELEGRAM')).toEqual([]);
+      expect(bot!.getFollowedChatIds()).toEqual(['-1001', '-2002']);
+    } finally {
+      await glint.stop();
+    }
+  });
 });
 
 describe('review fixes: device session, draft fingerprint, leverage, hardening', () => {

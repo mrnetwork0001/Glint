@@ -12,11 +12,12 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ALERT_DM_LIMIT, createGlintServer, type GlintServer, type HlPort, type TelegramPort } from '../server/app.ts';
+import { ALERT_DM_LIMIT, callOutcomeDmText, callOutcomeHudLine, createGlintServer, type GlintServer, type HlPort, type TelegramPort } from '../server/app.ts';
+import { ACTED_CALL_MAX_AGE_MS, createActedCallsStore, type ActedCall } from '../server/acted_calls_store.ts';
 import { createAssistant, type Assistant, type AssistantDataPort } from '../server/assistant/index.ts';
 import { createMarketData } from '../server/market_data.ts';
 import { createSettingsStore } from '../server/settings_store.ts';
-import { createTrackRecordStore, type StoredCall } from '../server/track_record_store.ts';
+import { createTrackRecordStore, type StoredCall, type TrackRecordStore } from '../server/track_record_store.ts';
 import type { BotStatus, IncomingTelegramMessage, SendResult } from '../server/telegram/bot.ts';
 import { buildDataCheckString, computeInitDataHash } from '../server/telegram/init_data.ts';
 import { PairingManager } from '../server/telegram/pairing.ts';
@@ -29,7 +30,7 @@ import { encodeFriendlyAddress } from '../src/domain/ton_links.ts';
 import { DEFAULT_MINIAPP_SETTINGS, resolveCeilings } from '../src/miniapp/settings.ts';
 import type { MiniAppSettings } from '../src/miniapp/api_types.ts';
 import type { ExecutionReceipt, HydratedSignal, SmartDraft } from '../src/types/glint.ts';
-import type { AlertDmResultEvent, AlertTelegramDm, AskAnswer, PriceAlert, PriceAlertEvent, RecordSizing, SecondOpinion, ThreadAssist, WalletView } from '../src/types/glint_plus.ts';
+import type { AlertDmResultEvent, AlertTelegramDm, AskAnswer, CallOutcomeEvent, PriceAlert, PriceAlertEvent, RecordSizing, SecondOpinion, ThreadAssist, WalletView } from '../src/types/glint_plus.ts';
 
 const BOT_TOKEN = '123456:TEST_TOKEN_abcdefghijklmnopqrstuvwxyz';
 const ACCOUNT = '0x1111111111111111111111111111111111111111';
@@ -217,6 +218,15 @@ interface HarnessOptions {
   wrapAssistant?: (real: Assistant) => Assistant;
   /** Env for the real assistant (default {} = RULES). */
   assistantEnv?: Record<string, string | undefined>;
+  /**
+   * Mainnet candle closes for the track record (close of the 15m candle opening at `t`). When set,
+   * the track record store also runs on the harness clock, so calls can reach their horizon.
+   */
+  candleClose?: (coin: string, t: number) => number;
+  /** Reuse a data directory (track record + acted calls files), as after a restart. */
+  dataDir?: string;
+  /** Persist acted calls to <dataDir>/acted_calls.json instead of keeping them in memory. */
+  persistActedCalls?: boolean;
 }
 
 interface Harness {
@@ -237,6 +247,8 @@ interface Harness {
   /** Shift the server clock (ms). */
   clock: { offset: number };
   token: string | null;
+  track: TrackRecordStore;
+  dir: string;
 }
 
 const tmpDirs: string[] = [];
@@ -256,8 +268,8 @@ async function startHarness(opts: HarnessOptions = {}): Promise<Harness> {
   const hl = fakeHl(state);
   const tg = opts.telegram ? fakeTelegram() : null;
   const pairing = new PairingManager({ randomInt: () => 482913, issueCooldownMs: 0 });
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glint-plus-'));
-  tmpDirs.push(dir);
+  const dir = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'glint-plus-'));
+  if (!opts.dataDir) tmpDirs.push(dir);
   const trPath = path.join(dir, 'tr.json');
   if (opts.records) {
     const calls = Object.entries(opts.records).flatMap(([sender, [green, red]]) => gradedCalls(sender, green, red));
@@ -271,13 +283,27 @@ async function startHarness(opts: HarnessOptions = {}): Promise<Harness> {
   const llmFetch = vi.fn(async () => new Response('{}', { status: 500 }));
   const logs: string[] = [];
   let assistantData: AssistantDataPort | null = null;
+  const candleClose = opts.candleClose;
+  const candleFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (!candleClose) return new Response('[]');
+    const { req } = JSON.parse(String(init?.body)) as { req: { coin: string; startTime: number; endTime: number } };
+    const step = 15 * 60_000;
+    const out: Array<Record<string, unknown>> = [];
+    for (let t = Math.floor(req.startTime / step) * step; t <= req.endTime; t += step) {
+      const c = String(candleClose(req.coin, t));
+      out.push({ t, T: t + step - 1, s: req.coin, i: '15m', o: c, c, h: c, l: c });
+    }
+    return new Response(JSON.stringify(out));
+  });
+  const track = createTrackRecordStore({ filePath: trPath, fetchImpl: candleFetch as never, ...(candleClose ? { now } : {}) });
   const glint = createGlintServer({
     env,
     hl: hl.port,
     marketData: createMarketData({ fetchImpl: infoFetch as never, ctxTtlMs: 0, stateTtlMs: 0, sparkTtlMs: 0 }),
     polymarket: async (q) => (q === 'TON' || /nothing/i.test(q) ? { ok: false, error: 'NO_MARKET', message: 'no market', query: q } : polyOk()),
     stt: (req) => transcribePcm(req),
-    trackRecord: createTrackRecordStore({ filePath: trPath, fetchImpl: vi.fn(async () => new Response('[]')) as never }),
+    trackRecord: track,
+    actedCalls: opts.persistActedCalls ? createActedCallsStore({ filePath: path.join(dir, 'acted_calls.json') }) : undefined,
     pairing,
     settings: createSettingsStore({ ceilings: resolveCeilings({}), persist: false }),
     createTelegram: tg ? () => tg.port : undefined,
@@ -309,6 +335,8 @@ async function startHarness(opts: HarnessOptions = {}): Promise<Harness> {
     logs,
     clock,
     token: null,
+    track,
+    dir,
     close: async () => {
       await glint.stop();
       server.closeAllConnections?.();
@@ -1577,6 +1605,335 @@ describe('settings store and health', () => {
       await glint.stop();
       server.closeAllConnections?.();
       await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});
+
+/* ------------------------------ how did it go? --------------------------- */
+
+describe('call outcomes ("how did it go?")', () => {
+  const HOUR_MS = 3_600_000;
+  const STEP = 15 * 60_000;
+  type Health = { outcomeCount: number; actedCallsPending: number };
+  const health = async (h: Harness) => (await api<Health>(h, 'GET', '/api/health')).data;
+  const outcomes = async (h: Harness) => api<{ ok: boolean; outcomes: CallOutcomeEvent[] }>(h, 'GET', '/api/outcomes', undefined, NO_SESSION);
+
+  /** Candle closes: 1000 until the candle that contains `callAt` + 4h, then `exit`. */
+  function closes(callAt: () => number, exit: number) {
+    return (_coin: string, t: number) => (t >= Math.floor((callAt() + 4 * HOUR_MS) / STEP) * STEP ? exit : 1000);
+  }
+
+  /** Ingests a live call (posted now), waits until the track record has it, and returns the signal. */
+  async function liveCall(h: Harness, over: Partial<IncomingTelegramMessage> = {}): Promise<HydratedSignal> {
+    const s = await liveSignal(h, { date: Math.floor((Date.now() + h.clock.offset) / 1000), ...over });
+    if (s.signal.detectedDirection !== 'NEUTRAL') {
+      await vi.waitFor(async () => expect(await h.track.getCall(s.signal.chatId, s.signal.messageId)).not.toBeNull());
+    }
+    return s;
+  }
+
+  async function act(h: Harness, s: HydratedSignal, body: Record<string, unknown>): Promise<ExecutionReceipt> {
+    const pv = await api<{ draftFingerprint: string }>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, ...body });
+    expect(pv.status).toBe(200);
+    const ex = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, ...body, draftFingerprint: pv.data.draftFingerprint });
+    expect(ex.status).toBe(200);
+    return ex.data.receipt;
+  }
+
+  /** Moves the clock past the horizon (and the close of its candle) and grades. */
+  async function passHorizonAndGrade(h: Harness): Promise<void> {
+    h.clock.offset += 4 * HOUR_MS + 20 * 60_000;
+    expect((await h.track.resolvePending()).resolved).toBeGreaterThan(0);
+  }
+
+  it('emits one call_outcome after the call is graded, with a Telegram message to the paired owner', async () => {
+    let callAt = 0;
+    const h = await startHarness({ telegram: true, records: { '@MacroDesk': [3, 5] }, candleClose: closes(() => callAt, 1021) });
+    await pairViaTelegram(h);
+    const s = await liveCall(h);
+    callAt = s.signal.timestamp;
+    const receipt = await act(h, s, { draftId: entryDraft(s).id });
+    expect(receipt).toMatchObject({ status: 'FILLED', sideLabel: 'LONG' });
+    expect(await health(h)).toMatchObject({ outcomeCount: 0, actedCallsPending: 1 });
+
+    // Not graded yet: nothing is said, nothing is invented.
+    const stream = await openStream(h);
+    const sentBefore = h.tg!.sent.length;
+    expect(await h.glint.runCallOutcomesOnce()).toEqual([]);
+    expect((await outcomes(h)).data.outcomes).toEqual([]);
+
+    await passHorizonAndGrade(h);
+    const emitted = await h.glint.runCallOutcomesOnce();
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toEqual({
+      executionId: receipt.executionId,
+      signalId: s.signalId,
+      sender: '@MacroDesk',
+      coin: 'ETH',
+      direction: 'LONG',
+      movePct: 2.1,
+      outcome: 'GREEN',
+      horizonHours: 4,
+      callerLabel: '@MacroDesk 4/9 green 30d',
+      hudLine: 'Your ETH long from @MacroDesk moved +2.1% in 4h',
+      at: expect.any(Number),
+    });
+    expect(emitted[0].hudLine).toMatch(/^[\x20-\x7E]{1,50}$/);
+    expect(await stream.waitFor('call_outcome', 1)).toBe(true);
+    expect(stream.events<CallOutcomeEvent>('call_outcome')).toEqual(emitted);
+    // The outcome message is not an alert: no alert_dm event.
+    expect(stream.events('alert_dm')).toHaveLength(0);
+    await stream.close();
+
+    const dms = h.tg!.sent.slice(sentBefore);
+    expect(dms).toEqual([
+      {
+        chatId: 77,
+        text: 'Glint: your ETH long from @MacroDesk moved +2.1% in 4 hours (green). @MacroDesk is now 4 of 9 green. This is the market move after the call, not your PnL.',
+        replyTo: undefined,
+      },
+    ]);
+
+    // Once per execution.
+    expect(await h.glint.runCallOutcomesOnce()).toEqual([]);
+    expect(h.tg!.sent.length).toBe(sentBefore + 1);
+    expect(await health(h)).toMatchObject({ outcomeCount: 1, actedCallsPending: 0 });
+    const list = await outcomes(h);
+    expect(list.status).toBe(200);
+    expect(list.data).toEqual({ ok: true, outcomes: emitted });
+    // The message used one slot of the alert-message cap.
+    expect((await api<{ alertDm: { attemptedLast10Min: number; sentLast10Min: number } }>(h, 'GET', '/api/health')).data.alertDm).toMatchObject({ attemptedLast10Min: 1, sentLast10Min: 1 });
+  });
+
+  it('a red call, a paper trade and an entry against the call are worded as "the call", newest first', async () => {
+    let callAt = 0;
+    const h = await startHarness({ telegram: true, candleClose: closes(() => callAt, 985) });
+    await pairViaTelegram(h);
+    const s = await liveCall(h);
+    callAt = s.signal.timestamp;
+    const paper = await act(h, s, { draftId: 2 });
+    expect(paper.status).toBe('PAPER_LOGGED');
+    h.clock.offset += 1000;
+    const fade = await act(h, s, { draftId: 'voice', voiceTranscript: 'Short ETH 80' });
+    expect(fade).toMatchObject({ status: 'FILLED', sideLabel: 'SHORT' });
+    expect((await health(h)).actedCallsPending).toBe(2);
+
+    await passHorizonAndGrade(h);
+    const sentBefore = h.tg!.sent.length;
+    const emitted = await h.glint.runCallOutcomesOnce();
+    expect(emitted.map((e) => e.executionId)).toEqual([paper.executionId, fade.executionId]);
+    for (const e of emitted) {
+      // The grade is the call's (long, -1.5%), whatever side the wearer took.
+      expect(e).toMatchObject({ direction: 'LONG', movePct: -1.5, outcome: 'RED', callerLabel: '@MacroDesk 0/1 green 30d', hudLine: 'ETH long call from @MacroDesk moved -1.5% in 4h' });
+    }
+    expect(h.tg!.sent.slice(sentBefore).map((m) => m.text)).toEqual(
+      Array(2).fill('Glint: the ETH long call from @MacroDesk that you acted on moved -1.5% in 4 hours (red). @MacroDesk is now 0 of 1 green. This is the market move after the call, not your PnL.'),
+    );
+    expect((await outcomes(h)).data.outcomes.map((e) => e.executionId)).toEqual([fade.executionId, paper.executionId]);
+  });
+
+  it('not for demo, manual or neutral signals, a reply-only action, or an entry on another coin', async () => {
+    // Demo seeds (no Telegram bot, demo pairing).
+    const demo = await startHarness();
+    await pairDemo(demo);
+    const seed = demo.glint.getSignals().find((x) => x.signal.detectedDirection !== 'NEUTRAL' && x.smartDrafts.some((d) => d.actionType === 'HL_ORDER_AND_TG_REPLY'))!;
+    expect((await act(demo, seed, { draftId: entryDraft(seed).id })).demoSignal).toBe(true);
+    expect((await health(demo)).actedCallsPending).toBe(0);
+
+    const h = await startHarness({ telegram: true });
+    await pairViaTelegram(h);
+    // Manual inject.
+    const inj = await api<{ hydrated: HydratedSignal }>(h, 'POST', '/api/signals/inject', { rawText: 'ETH long here', senderHandle: '@me' });
+    expect(inj.status).toBe(200);
+    expect((await act(h, inj.data.hydrated, { draftId: entryDraft(inj.data.hydrated).id })).status).toBe('FILLED');
+    // A live message with a ticker but no direction.
+    await api(h, 'POST', '/api/miniapp/settings', { settings: settingsWith({ noiseFilter: { enabled: false } }) }, miniAppAuth());
+    const neutral = await liveCall(h, { messageId: 60, text: 'ETH funding just flipped' });
+    expect(neutral.signal.detectedDirection).toBe('NEUTRAL');
+    expect((await act(h, neutral, { draftId: 'voice', voiceTranscript: 'Long ETH 80' })).status).toBe('FILLED');
+    // A real directional call, but the wearer only replied, or traded another coin.
+    const call = await liveCall(h, { messageId: 61 });
+    expect((await act(h, call, { draftId: 'voice', voiceTranscript: 'reply watching this one' })).status).toBe('REPLY_SENT');
+    expect((await act(h, call, { draftId: 'voice', voiceTranscript: 'Long SOL 80' })).coin).toBe('SOL');
+    expect(await health(h)).toMatchObject({ outcomeCount: 0, actedCallsPending: 0 });
+    expect(await h.glint.runCallOutcomesOnce()).toEqual([]);
+  });
+
+  it('the Telegram message respects the alert-message setting, operator switch and rate cap; the event is still emitted', async () => {
+    let callAt = 0;
+    const run = async (opts: HarnessOptions, prepare?: (h: Harness) => Promise<void>) => {
+      const h = await startHarness({ telegram: true, candleClose: closes(() => callAt, 1021), ...opts });
+      await pairViaTelegram(h);
+      const s = await liveCall(h);
+      callAt = s.signal.timestamp;
+      await act(h, s, { draftId: entryDraft(s).id });
+      await passHorizonAndGrade(h);
+      await prepare?.(h);
+      const before = h.tg!.sent.length;
+      const emitted = await h.glint.runCallOutcomesOnce();
+      return { h, emitted, dms: h.tg!.sent.slice(before) };
+    };
+
+    const off = await run({}, async (h) => {
+      await api(h, 'POST', '/api/miniapp/settings', { settings: settingsWith({ alerts: { telegramDm: false } }) }, miniAppAuth());
+    });
+    expect(off.emitted).toHaveLength(1);
+    expect(off.dms).toEqual([]);
+    expect(off.h.logs.some((l) => /no Telegram message \(SETTING_OFF\)/.test(l))).toBe(true);
+    // Still once: switching the setting back on does not send it later.
+    await api(off.h, 'POST', '/api/miniapp/settings', { settings: settingsWith({ alerts: { telegramDm: true } }) }, miniAppAuth());
+    expect(await off.h.glint.runCallOutcomesOnce()).toEqual([]);
+    expect(off.h.tg!.sent.filter((m) => m.chatId === 77 && /moved/.test(m.text))).toEqual([]);
+
+    const operatorOff = await run({ env: { GLINT_ALERT_TELEGRAM_DM: '0' } });
+    expect(operatorOff.emitted).toHaveLength(1);
+    expect(operatorOff.dms).toEqual([]);
+
+    // The cap is shared with the alerts: six fired price alerts in the window leave no room.
+    const capped = await run({}, async (h) => {
+      for (let i = 0; i < ALERT_DM_LIMIT.max; i += 1) {
+        expect((await api(h, 'POST', '/api/alerts', { text: `tell me when ETH hits ${1700 + i}` })).status).toBe(200);
+      }
+      h.state.ethMark = 1800;
+      const fired = await h.glint.runPriceAlertsOnce();
+      expect(fired.filter((e) => e.telegramDm?.delivered === true)).toHaveLength(ALERT_DM_LIMIT.max);
+    });
+    expect(capped.emitted).toHaveLength(1);
+    expect(capped.dms).toEqual([]);
+    expect(capped.h.logs.some((l) => /no Telegram message \(RATE_LIMITED\)/.test(l))).toBe(true);
+  });
+
+  it('survives a restart: the waiting list is persisted and the outcome is still reported once', async () => {
+    let callAt = 0;
+    const a = await startHarness({ telegram: true, persistActedCalls: true, candleClose: closes(() => callAt, 1021) });
+    await pairViaTelegram(a);
+    const s = await liveCall(a);
+    callAt = s.signal.timestamp;
+    const receipt = await act(a, s, { draftId: entryDraft(s).id });
+    const file = path.join(a.dir, 'acted_calls.json');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { version: number; pending: ActedCall[]; outcomes: CallOutcomeEvent[] };
+    expect(saved).toMatchObject({ version: 1, outcomes: [] });
+    expect(saved.pending).toEqual([
+      { executionId: receipt.executionId, signalId: s.signalId, chatId: '-1001', messageId: 42, sender: '@MacroDesk', coin: 'ETH', direction: 'LONG', sameSide: true, actedAt: receipt.timestamp },
+    ]);
+    await a.close();
+    harnesses.splice(harnesses.indexOf(a), 1);
+
+    // "Restart": a new server over the same data files, later.
+    const b = await startHarness({ telegram: true, persistActedCalls: true, dataDir: a.dir, candleClose: closes(() => callAt, 1021) });
+    expect((await health(b)).actedCallsPending).toBe(1);
+    await pairViaTelegram(b);
+    await passHorizonAndGrade(b);
+    const emitted = await b.glint.runCallOutcomesOnce();
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({ executionId: receipt.executionId, movePct: 2.1, outcome: 'GREEN' });
+    expect(b.tg!.sent.filter((m) => m.chatId === 77 && /moved \+2\.1% in 4 hours/.test(m.text))).toHaveLength(1);
+    await b.close();
+    harnesses.splice(harnesses.indexOf(b), 1);
+
+    // And after another restart it is an outcome, not a waiting entry: never reported twice.
+    const c = await startHarness({ telegram: true, persistActedCalls: true, dataDir: a.dir });
+    expect(await health(c)).toMatchObject({ outcomeCount: 1, actedCallsPending: 0 });
+    expect((await outcomes(c)).data.outcomes).toEqual(emitted);
+    expect(await c.glint.runCallOutcomesOnce()).toEqual([]);
+  });
+
+  it('drops a waiting entry after 48 hours without a grade, or when the call can never be graded', async () => {
+    // No candles are served: the call stays ungraded.
+    const h = await startHarness({ telegram: true });
+    await pairViaTelegram(h);
+    const s = await liveCall(h);
+    await act(h, s, { draftId: entryDraft(s).id });
+    h.clock.offset += ACTED_CALL_MAX_AGE_MS - 60_000;
+    expect(await h.glint.runCallOutcomesOnce()).toEqual([]);
+    expect((await health(h)).actedCallsPending).toBe(1);
+    h.clock.offset += 2 * 60_000;
+    expect(await h.glint.runCallOutcomesOnce()).toEqual([]);
+    expect(await health(h)).toMatchObject({ outcomeCount: 0, actedCallsPending: 0 });
+    expect(h.logs.some((l) => /dropped 1 acted call/.test(l))).toBe(true);
+
+    // The track record gave up on the call (no candles on mainnet): nothing to report, entry removed.
+    const g = await startHarness({ telegram: true, persistActedCalls: true });
+    await pairViaTelegram(g);
+    const s2 = await liveCall(g);
+    await act(g, s2, { draftId: entryDraft(s2).id });
+    const trFile = path.join(g.dir, 'tr.json');
+    await vi.waitFor(() => expect(fs.existsSync(trFile)).toBe(true));
+    const stored = JSON.parse(fs.readFileSync(trFile, 'utf8')) as { calls: StoredCall[] };
+    expect(stored.calls).toHaveLength(1);
+    await g.close();
+    harnesses.splice(harnesses.indexOf(g), 1);
+    fs.writeFileSync(trFile, JSON.stringify({ version: 1, calls: stored.calls.map((c) => ({ ...c, status: 'UNRESOLVABLE', lastError: 'NO_CANDLES' })) }));
+    const g2 = await startHarness({ telegram: true, dataDir: g.dir, persistActedCalls: true });
+    expect((await health(g2)).actedCallsPending).toBe(1);
+    expect(await g2.glint.runCallOutcomesOnce()).toEqual([]);
+    expect(await health(g2)).toMatchObject({ outcomeCount: 0, actedCallsPending: 0 });
+    expect(JSON.parse(fs.readFileSync(path.join(g.dir, 'acted_calls.json'), 'utf8'))).toEqual({ version: 1, pending: [], outcomes: [] });
+  });
+
+  it('acted calls store: round trip, tolerant load, 48-hour prune, at most 20 outcomes', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glint-acted-'));
+    tmpDirs.push(dir);
+    const filePath = path.join(dir, 'nested', 'acted_calls.json');
+    const entry = (n: number, actedAt: number): ActedCall => ({ executionId: `exe_${n}`, signalId: `-1001:${n}`, chatId: '-1001', messageId: n, sender: '@x', coin: 'ETH', direction: 'LONG', sameSide: true, actedAt });
+    const outcome = (n: number, at: number): CallOutcomeEvent => ({
+      executionId: `exe_${n}`, signalId: `-1001:${n}`, sender: '@x', coin: 'ETH', direction: 'LONG', movePct: 2.1, outcome: 'GREEN', horizonHours: 4, callerLabel: '@x 1/1 green 30d', hudLine: 'Your ETH long from @x moved +2.1% in 4h', at,
+    });
+
+    const store = createActedCallsStore({ filePath });
+    expect(store.add(entry(1, 1000))).toBe(true);
+    expect(store.add(entry(1, 1000))).toBe(false); // once per execution
+    expect(store.add(entry(2, 2000))).toBe(true);
+    expect(store.add({ ...entry(3, 3000), direction: 'NEUTRAL' as never })).toBe(false);
+    expect(createActedCallsStore({ filePath }).pending()).toEqual([entry(1, 1000), entry(2, 2000)]);
+
+    expect(store.complete(outcome(1, 5000))).toBe(true);
+    expect(store.complete(outcome(1, 6000))).toBe(false);
+    const reloaded = createActedCallsStore({ filePath });
+    expect(reloaded.pending()).toEqual([entry(2, 2000)]);
+    expect(reloaded.outcomes()).toEqual([outcome(1, 5000)]);
+    expect(reloaded.add(entry(1, 1000))).toBe(false); // already reported
+
+    expect(reloaded.prune(2000 + ACTED_CALL_MAX_AGE_MS)).toBe(0);
+    expect(reloaded.prune(2000 + ACTED_CALL_MAX_AGE_MS + 1)).toBe(1);
+    expect(createActedCallsStore({ filePath }).pending()).toEqual([]);
+
+    for (let n = 10; n < 35; n += 1) {
+      store.add(entry(n, n));
+      store.complete(outcome(n, 10_000 + n));
+    }
+    expect(store.outcomes()).toHaveLength(20);
+    expect(store.outcomes()[0].executionId).toBe('exe_34');
+
+    // Broken or partly invalid files never crash the server.
+    fs.writeFileSync(filePath, '{ not json');
+    expect(createActedCallsStore({ filePath }).pending()).toEqual([]);
+    fs.writeFileSync(filePath, JSON.stringify({ version: 1, pending: [entry(7, 7), { executionId: 'bad' }, null, entry(7, 7)], outcomes: 'nope' }));
+    const tolerant = createActedCallsStore({ filePath });
+    expect(tolerant.pending()).toEqual([entry(7, 7)]);
+    expect(tolerant.outcomes()).toEqual([]);
+    // persist: false never touches the disk.
+    const memory = createActedCallsStore({ filePath: path.join(dir, 'never.json'), persist: false });
+    memory.add(entry(1, 1));
+    expect(fs.existsSync(path.join(dir, 'never.json'))).toBe(false);
+  });
+
+  it('texts say "moved", stay ASCII and fit the HUD line', () => {
+    const base = { coin: 'ETH', direction: 'SHORT' as const, sender: '@AVeryLongTelegramHandleIndeed', movePct: -12.345, horizonHours: 4, sameSide: true };
+    const line = callOutcomeHudLine(base);
+    expect(line).toBe('Your ETH short from @AVeryLong~ moved -12.3% in 4h');
+    expect(line.length).toBe(50);
+    expect(callOutcomeHudLine({ ...base, sender: '@x', movePct: 2.14, direction: 'LONG' })).toBe('Your ETH long from @x moved +2.1% in 4h');
+    expect(callOutcomeHudLine({ ...base, sender: '@x', movePct: 0, sameSide: false })).toBe('ETH short call from @x moved 0.0% in 4h');
+    const dm = callOutcomeDmText({ ...base, sender: '@x', movePct: 2.14, direction: 'LONG', outcome: 'GREEN' }, { green: 4, total: 9 });
+    expect(dm).toBe('Glint: your ETH long from @x moved +2.1% in 4 hours (green). @x is now 4 of 9 green. This is the market move after the call, not your PnL.');
+    expect(callOutcomeDmText({ ...base, sender: '@x', outcome: 'RED', horizonHours: 1 }, null)).toBe(
+      'Glint: your ETH short from @x moved -12.3% in 1 hour (red). This is the market move after the call, not your PnL.',
+    );
+    for (const text of [line, dm]) {
+      expect(text).toMatch(/^[\x20-\x7E]+$/);
+      expect(text).toMatch(/moved/);
+      expect(text).not.toMatch(/profit|gain|earned|made|lost|you are up|you are down/i);
     }
   });
 });

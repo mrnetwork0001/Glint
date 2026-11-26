@@ -17,7 +17,11 @@
  *     - POST /api/ask and POST /api/assist/thread: the assistant answers from AssistantDataPort,
  *       which this file implements from its own stores. The port has no way to place, close or
  *       cancel anything, and no route turns a model's output into an action;
- *     - /api/alerts: voice price alerts, checked against real testnet mids on a timer.
+ *     - /api/alerts: voice price alerts, checked against real testnet mids on a timer;
+ *     - /api/outcomes + the `call_outcome` event: once a call the wearer acted on has been graded
+ *       by the track record, the wearer is told how the call went (the market move, not a PnL);
+ *     - the bot's /record and /leaderboard read graded caller records of one chat through the
+ *       read-only recordProvider built here.
  *
  * Everything external is injected (see GlintDeps) so tests can mock the network.
  */
@@ -58,6 +62,7 @@ import {
   type GuardianPosition,
   type GuardianStateMap,
 } from '../src/domain/position_guardian.ts';
+import { formatSignedPct, normalizeSenderHandle, signedMovePct, type SenderSummary } from '../src/domain/track_record.ts';
 import { resolveCeilings } from '../src/miniapp/settings.ts';
 import type {
   MiniAppChat,
@@ -86,6 +91,7 @@ import type {
   AlertDmResultEvent,
   AlertDmSkipReason,
   AlertTelegramDm,
+  CallOutcomeEvent,
   PriceAlertDirection,
   PriceAlertEvent,
   RecordSizing,
@@ -95,11 +101,12 @@ import type {
 } from '../src/types/glint_plus.ts';
 import { createAssistant as createDefaultAssistant, type Assistant } from './assistant/index.ts';
 import type { AssistantChatMessage, AssistantDataPort, AssistantSignalRow } from './assistant/ports.ts';
+import { createActedCallsStore, type ActedCall, type ActedCallsStore } from './acted_calls_store.ts';
 import type { MarketData } from './market_data.ts';
 import { createPriceAlertStore, type PriceAlertStore } from './price_alert_store.ts';
 import type { SettingsStore } from './settings_store.ts';
 import type { TrackRecordStore } from './track_record_store.ts';
-import type { BotStatus, IncomingTelegramMessage, SendResult } from './telegram/bot.ts';
+import type { BotStatus, ChatRecordProvider, IncomingTelegramMessage, SendResult } from './telegram/bot.ts';
 import { getTelegramInitData, parseAllowedUserIds, requireTelegramInitData } from './telegram/init_data.ts';
 import { normalizePairingCode, type PairingManager } from './telegram/pairing.ts';
 import type { HlCloseResult, HlOrderResult, HyperliquidVenue } from './venues/hyperliquid.ts';
@@ -134,6 +141,11 @@ export interface TelegramHandlers {
   onMessage: (m: IncomingTelegramMessage) => Promise<void>;
   onFollowChange: (chatIds: string[]) => void;
   initialFollowedChatIds: string[];
+  /**
+   * Graded caller records of one chat for the bot's /record and /leaderboard (read-only; grades
+   * that chat's open calls first, within a short timeout). Null when the track record is disabled.
+   */
+  recordProvider: ChatRecordProvider | null;
 }
 
 export interface GlintDeps {
@@ -156,6 +168,8 @@ export interface GlintDeps {
   tonBalance?: TonBalance;
   /** Voice price alerts. Absent: an in-memory store (nothing is written to disk). */
   priceAlerts?: PriceAlertStore;
+  /** Calls the wearer acted on, waiting for their grade. Absent: an in-memory store (nothing is written to disk). */
+  actedCalls?: ActedCallsStore;
   now?: () => number;
   log?: (msg: string) => void;
 }
@@ -170,6 +184,12 @@ export interface GlintServer {
   runGuardianOnce(): Promise<GuardianAlert[]>;
   /** One price alert check (what the timer runs): fetches mids only when an alert is active. */
   runPriceAlertsOnce(): Promise<PriceAlertEvent[]>;
+  /**
+   * One "how did it go?" check (what the track-record timer runs after grading): emits a
+   * `call_outcome` for every acted-on call that has been graded since the last check. It only
+   * reads grades that already exist; it never fetches prices itself.
+   */
+  runCallOutcomesOnce(): Promise<CallOutcomeEvent[]>;
   getPairing(): PairingSession;
   getSignals(): HydratedSignal[];
 }
@@ -199,10 +219,63 @@ export const ALERT_DM_LIMIT = { max: 6, windowMs: 10 * 60_000 } as const;
 /** Alert ids remembered so one alert never produces two messages. */
 const ALERT_DM_REMEMBERED_IDS = 500;
 const ALERT_DM_CLOSE_HINT = 'Open Glint on your glasses to close.';
+/** /record and /leaderboard wait at most this long for open calls of the chat to be graded first. */
+export const RECORD_RESOLVE_TIMEOUT_MS = 2_500;
+/** Longest `hudLine` of a call outcome (G2 line budget). */
+const CALL_OUTCOME_HUD_MAX = 50;
 
 /** One line of printable ASCII. */
 function asciiLine(text: string): string {
   return text.replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/*
+ * "How did it go?" texts.
+ *
+ * HONESTY RULE: `movePct` is the price move of the MARKET over the grading horizon, measured from
+ * the time the call was posted and adjusted for the call's direction, exactly as the track record
+ * grades it (Hyperliquid mainnet candle closes). It is NOT the wearer's PnL: the wearer entered
+ * later, at another price, on testnet, with their own size, and may have closed long before the
+ * horizon. So every string below says that the call "moved", never that the wearer made or lost
+ * anything, and the Telegram message says so in plain words.
+ */
+
+export interface CallOutcomeTextInput {
+  coin: string;
+  direction: 'LONG' | 'SHORT';
+  sender: string;
+  movePct: number;
+  horizonHours: number;
+  /** True only when the wearer opened a Hyperliquid position on the same coin and side as the call. */
+  sameSide: boolean;
+}
+
+/** One ASCII HUD line, <= 50 chars, e.g. "Your ETH long from @x moved +2.1% in 4h". */
+export function callOutcomeHudLine(o: CallOutcomeTextInput): string {
+  const side = o.direction === 'LONG' ? 'long' : 'short';
+  const head = o.sameSide ? `Your ${o.coin} ${side} from ` : `${o.coin} ${side} call from `;
+  const tail = ` moved ${formatSignedPct(o.movePct)} in ${o.horizonHours}h`;
+  const handle = normalizeSenderHandle(o.sender);
+  const room = Math.max(2, CALL_OUTCOME_HUD_MAX - head.length - tail.length);
+  const shown = handle.length <= room ? handle : `${handle.slice(0, room - 1)}~`;
+  return asciiLine(`${head}${shown}${tail}`).slice(0, CALL_OUTCOME_HUD_MAX);
+}
+
+/**
+ * Telegram text for a graded call the wearer acted on, e.g.
+ * "Glint: your ETH long from @x moved +2.1% in 4 hours (green). @x is now 4 of 9 green. This is
+ * the market move after the call, not your PnL."
+ */
+export function callOutcomeDmText(o: CallOutcomeTextInput & { outcome: 'GREEN' | 'RED' }, record: Pick<SenderSummary, 'green' | 'total'> | null): string {
+  const side = o.direction === 'LONG' ? 'long' : 'short';
+  const raw = normalizeSenderHandle(o.sender);
+  const handle = raw.length <= 33 ? raw : `${raw.slice(0, 32)}~`;
+  const what = o.sameSide ? `your ${o.coin} ${side} from ${handle}` : `the ${o.coin} ${side} call from ${handle} that you acted on`;
+  const hours = `${o.horizonHours} ${o.horizonHours === 1 ? 'hour' : 'hours'}`;
+  const now = record && record.total > 0 ? ` ${handle} is now ${record.green} of ${record.total} green.` : '';
+  return asciiLine(
+    `Glint: ${what} moved ${formatSignedPct(o.movePct)} in ${hours} (${o.outcome === 'GREEN' ? 'green' : 'red'}).${now} This is the market move after the call, not your PnL.`,
+  );
 }
 
 /**
@@ -373,6 +446,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   const alertDmOperator = !/^(0|false|no|off)$/i.test((env.GLINT_ALERT_TELEGRAM_DM ?? '').trim());
   const tonBalance: TonBalance = deps.tonBalance ?? createTonBalance({ address: null });
   const priceAlerts: PriceAlertStore = deps.priceAlerts ?? createPriceAlertStore({ persist: false, now });
+  const actedCalls: ActedCallsStore = deps.actedCalls ?? createActedCallsStore({ persist: false });
+  let callOutcomesRunning = false;
 
   let pairingSession: PairingSession = { ...UNPAIRED_SESSION, hlTestnetAgentAddress: agentAddress, hlTestnetAccountAddress: accountAddress ?? '' };
   /**
@@ -819,8 +894,36 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return 'HUD';
   }
 
+  /**
+   * What the bot's /record and /leaderboard read. Strictly read-only towards Glint (it can grade
+   * open calls, nothing else) and strictly per chat: both store calls take the chat id.
+   */
+  const recordProvider: ChatRecordProvider | null = deps.trackRecord
+    ? (() => {
+        const tr = deps.trackRecord;
+        return {
+          async getChatRecords(chatId: string) {
+            // Grade this chat's open calls first when candles exist, but never keep the group
+            // waiting: after the timeout the reply uses what is graded so far.
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            const timeout = new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, RECORD_RESOLVE_TIMEOUT_MS);
+            });
+            const grading = tr
+              .resolvePending({ chatId, bestEffort: true })
+              .then(() => undefined)
+              .catch((err: Error) => log(`[track-record] resolve for chat failed: ${err.message}`));
+            await Promise.race([grading, timeout]);
+            if (timer) clearTimeout(timer);
+            return tr.getChatRecords(chatId);
+          },
+        };
+      })()
+    : null;
+
   if (deps.createTelegram && botToken) {
     const t = deps.createTelegram({
+      recordProvider,
       pairing: pairingMgr,
       onMessage: async (m) => {
         await ingestTelegramMessage(m);
@@ -1410,10 +1513,50 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       executions.unshift(receipt);
       if (executions.length > MAX_EXECUTIONS) executions.length = MAX_EXECUTIONS;
       broadcast('execution', receipt);
+      rememberActedCall(stored, draft, receipt);
       void refreshSignal(signalId);
       return { status: 200, json: { ok: true, receipt } };
     } finally {
       inflight.delete(signalId);
+    }
+  }
+
+  /* ------------------------------ acted calls --------------------------- */
+
+  /**
+   * Remembers an execution so the wearer can be told how the call went once it is graded. Only a
+   * real Telegram call (never a demo or manual signal) with a direction, and only when something
+   * was actually taken: a filled or resting Hyperliquid entry on the call's coin that is still
+   * there (not one the server closed again), or a Polymarket paper trade.
+   */
+  function rememberActedCall(stored: HydratedSignal, draft: SmartDraft, receipt: ExecutionReceipt): void {
+    try {
+      if (!deps.trackRecord) return;
+      if (stored.source !== 'LIVE_TELEGRAM' || stored.demo) return;
+      const direction = stored.signal.detectedDirection;
+      const coin = stored.signal.detectedTicker;
+      if ((direction !== 'LONG' && direction !== 'SHORT') || !coin) return;
+      const order = draft.orderSpec;
+      const hlEntry =
+        draft.actionType === 'HL_ORDER_AND_TG_REPLY' &&
+        receipt.hlExecutedLiveTestnet &&
+        receipt.status !== 'PROTECTION_FAILED_CLOSED' &&
+        order?.coin === coin;
+      const paperTrade = draft.actionType === 'POLY_PAPER_AND_TG_REPLY' && receipt.status === 'PAPER_LOGGED';
+      if (!hlEntry && !paperTrade) return;
+      actedCalls.add({
+        executionId: receipt.executionId,
+        signalId: receipt.signalId,
+        chatId: String(stored.signal.chatId),
+        messageId: stored.signal.messageId,
+        sender: stored.signal.senderHandle,
+        coin,
+        direction,
+        sameSide: hlEntry && order?.isBuy === (direction === 'LONG'),
+        actedAt: receipt.timestamp,
+      });
+    } catch (err) {
+      log(`[call-outcome] could not remember execution: ${(err as Error).message}`);
     }
   }
 
@@ -1478,18 +1621,11 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   }
 
   /**
-   * Sends one planned alert message and records the outcome on `holder` (the object already pushed
-   * to the glasses) and in an `alert_dm` event. Never throws: a Telegram failure is a reported
-   * outcome, not an error of the alert loop.
+   * Sends one planned message to the paired owner and returns what happened. Never throws: a
+   * Telegram failure is a reported outcome. Null when the plan holds no slot (nothing to send).
    */
-  async function deliverAlertDm(
-    source: AlertDmResultEvent['source'],
-    alertId: string,
-    holder: { telegramDm?: AlertTelegramDm },
-    plan: ReturnType<typeof planAlertDm>,
-    text: string,
-  ): Promise<void> {
-    if (plan.chatId === null || !plan.slot) return;
+  async function sendPlannedDm(label: string, id: string, plan: ReturnType<typeof planAlertDm>, text: string): Promise<AlertTelegramDm | null> {
+    if (plan.chatId === null || !plan.slot) return null;
     let delivered = false;
     let error: string | null = null;
     try {
@@ -1504,15 +1640,112 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         // Never the bot token, whatever the transport put in its message.
         error = asciiLine(botToken ? error.split(botToken).join('[token]') : error).slice(0, 200) || 'Telegram send failed';
         alertDmLastError = error;
-        log(`[alert-dm] ${source} ${alertId}: send failed: ${error}`);
+        log(`[alert-dm] ${label} ${id}: send failed: ${error}`);
       }
       plan.slot.delivered = delivered;
-      holder.telegramDm = { attempted: true, delivered, error, skippedReason: null };
+    } catch {
+      /* reporting must not break the loop either */
+    }
+    return { attempted: true, delivered, error, skippedReason: null };
+  }
+
+  /**
+   * Sends one planned alert message and records the outcome on `holder` (the object already pushed
+   * to the glasses) and in an `alert_dm` event. Never throws: a Telegram failure is a reported
+   * outcome, not an error of the alert loop.
+   */
+  async function deliverAlertDm(
+    source: AlertDmResultEvent['source'],
+    alertId: string,
+    holder: { telegramDm?: AlertTelegramDm },
+    plan: ReturnType<typeof planAlertDm>,
+    text: string,
+  ): Promise<void> {
+    const dm = await sendPlannedDm(source, alertId, plan, text);
+    if (!dm) return;
+    try {
+      holder.telegramDm = dm;
       const result: AlertDmResultEvent = { source, alertId, telegramDm: holder.telegramDm };
       broadcast('alert_dm', result);
     } catch {
       /* reporting must not break the loop either */
     }
+  }
+
+  /* ------------------------------ call outcomes ------------------------- */
+
+  /**
+   * "How did it go?": for every acted-on call the track record has graded since the last check,
+   * push one `call_outcome` event and, through the alert-message gate (same on/off settings, same
+   * owner check, same rate cap), one Telegram message to the paired owner. Exactly once per
+   * execution: the entry leaves the waiting list in the same write that stores its outcome.
+   *
+   * movePct is the market's move over the horizon from the call time (see the honesty rule above
+   * callOutcomeHudLine). It is not the wearer's PnL and no text here presents it as one.
+   */
+  async function runCallOutcomesOnce(): Promise<CallOutcomeEvent[]> {
+    if (callOutcomesRunning) return [];
+    callOutcomesRunning = true;
+    const emitted: CallOutcomeEvent[] = [];
+    const dmSends: Array<Promise<unknown>> = [];
+    try {
+      const dropped = actedCalls.prune(now());
+      if (dropped > 0) log(`[call-outcome] dropped ${dropped} acted call(s) that were not graded within 48 hours`);
+      const tr = deps.trackRecord;
+      if (!tr) return emitted;
+      for (const acted of actedCalls.pending()) {
+        const call = await tr.getCall(acted.chatId, acted.messageId);
+        if (!call) continue; // not recorded (yet): wait, the 48-hour limit cleans up
+        if (call.status === 'UNRESOLVABLE') {
+          // No candles for this call: there will never be a grade, so there is nothing to report.
+          actedCalls.remove(acted.executionId);
+          continue;
+        }
+        if (call.status !== 'RESOLVED' || (call.outcome !== 'GREEN' && call.outcome !== 'RED')) continue;
+        const move = signedMovePct(call.direction, call.entryPx, call.horizonPx);
+        if (move === null) continue;
+        const record = await tr.getSenderSummary(call.sender, { resolveFirst: false });
+        const texts = {
+          coin: call.coin,
+          direction: call.direction,
+          sender: record.sender,
+          movePct: Math.round(move * 100) / 100,
+          horizonHours: call.horizonHours,
+          // The stored grade decides the side wording too: it must describe the graded call.
+          sameSide: acted.sameSide && acted.direction === call.direction && acted.coin === call.coin,
+        };
+        const event: CallOutcomeEvent = {
+          executionId: acted.executionId,
+          signalId: acted.signalId,
+          sender: record.sender,
+          coin: call.coin,
+          direction: call.direction,
+          movePct: texts.movePct,
+          outcome: call.outcome,
+          horizonHours: call.horizonHours,
+          callerLabel: record.hudLabel,
+          hudLine: callOutcomeHudLine(texts),
+          at: now(),
+        };
+        if (!actedCalls.complete(event)) continue;
+        emitted.push(event);
+        broadcast('call_outcome', event);
+        // A result is not urgent; `true` only says "this one is meant to be messaged". Every other
+        // gate applies: operator switch, the wearer's setting, Telegram pairing, owner, rate cap.
+        const plan = planAlertDm(`call_outcome:${acted.executionId}`, true);
+        if (plan.chatId === null) {
+          log(`[call-outcome] ${acted.executionId}: no Telegram message (${plan.dm.skippedReason ?? 'not available'})`);
+        } else {
+          dmSends.push(sendPlannedDm('call_outcome', acted.executionId, plan, callOutcomeDmText({ ...texts, outcome: call.outcome }, record)));
+        }
+      }
+    } catch (err) {
+      log(`[call-outcome] check failed: ${(err as Error).message}`);
+    } finally {
+      await Promise.all(dmSends);
+      callOutcomesRunning = false;
+    }
+    return emitted;
   }
 
   async function runGuardianOnce(): Promise<GuardianAlert[]> {
@@ -1947,6 +2180,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       signalCount: signals.length,
       liveSignalCount: signals.filter((s) => s.source === 'LIVE_TELEGRAM').length,
       executionCount: executions.length,
+      // Graded calls the wearer acted on (GET /api/outcomes), and executions still waiting for a grade.
+      outcomeCount: actedCalls.outcomes().length,
+      actedCallsPending: actedCalls.pending().length,
     });
   });
 
@@ -2120,6 +2356,12 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   app.get('/api/executions', (_req, res) => {
     res.json({ ok: true, executions });
+  });
+
+  // "How did it go?": the last graded calls the wearer acted on, newest first. Each movePct is the
+  // market move after the call (as the track record grades it), not a PnL.
+  app.get('/api/outcomes', (_req, res) => {
+    res.json({ ok: true, outcomes: actedCalls.outcomes().slice(0, 20) });
   });
 
   // ---- positions / guardian ----
@@ -2444,7 +2686,12 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       timers.push(setInterval(checkAlerts, guardianPollMs));
       if (deps.trackRecord) {
         const tr = deps.trackRecord;
-        const resolve = () => tr.resolvePending().catch((err: Error) => log(`[track-record] resolve failed: ${err.message}`));
+        // Grade what can be graded, then tell the wearer about acted-on calls that just got a grade.
+        const resolve = () =>
+          tr
+            .resolvePending()
+            .catch((err: Error) => log(`[track-record] resolve failed: ${err.message}`))
+            .then(() => runCallOutcomesOnce());
         void resolve();
         timers.push(setInterval(resolve, 5 * 60_000));
       }
@@ -2464,6 +2711,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     ingestTelegramMessage,
     runGuardianOnce,
     runPriceAlertsOnce,
+    runCallOutcomesOnce,
     getPairing: () => {
       syncPairingFromManager();
       return pairingSession;
