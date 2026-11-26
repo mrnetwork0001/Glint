@@ -236,7 +236,9 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
     expect(bridge.text('hdr')).toContain('[DEMO] @MacroDesk');
     expect(bridge.text('main')).toContain('ETH: no live price');
-    // No second opinion on this card, so the caller line carries the record.
+    // Nothing live on the seeded card: the verdict says so first, and the caller line carries the record.
+    expect((bridge.text('main') ?? '').split('\n')[0]).toBe('NO DATA: nothing to check this call against');
+    expect((bridge.text('main') ?? '').split('\n')).toHaveLength(5);
     expect(bridge.text('main')).toContain('Call LONG | caller has no graded calls');
     // The feed never advertises a double tap: the glasses reserve it there for their exit dialog.
     expect(bridge.text('ftr')).toBe('TAP drafts  SWIPE next  HOLD voice | CONNECTING');
@@ -646,7 +648,9 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(hud.getSnapshot().activeSignalKey).toBe('-1001:42');
     // A live Telegram card needs no tag; [DEMO] and [MANUAL] mark the ones that are not.
     expect(bridge.text('hdr')).toBe('@MacroDesk | Alpha Desk 1/5');
-    expect(bridge.text('main')).toContain('Call LONG | caller 7/10 green 30d');
+    // The verdict is the first line and carries the caller's record, so there is no separate record line.
+    expect((bridge.text('main') ?? '').split('\n')[0]).toBe('FOLLOW: caller 7/10');
+    expect(bridge.text('main')).not.toContain('Call LONG |');
 
     bridge.tap();
     await wait();

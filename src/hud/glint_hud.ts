@@ -26,9 +26,9 @@ import {
   sanitizeForG2Font,
   wrapG2Lines,
 } from './pretext_layout.ts';
-import { BUSY_OFF, busyExpired, isUrgentAlert, startBusy, summarizeHeld } from '../domain/busy_mode.ts';
+import { BUSY_OFF, busyExpired, HELD_SUMMARY_MAX_LINES, isUrgentAlert, startBusy, summarizeHeld } from '../domain/busy_mode.ts';
 import { defaultReplayKey, evaluateSafetyGate } from '../domain/safety_gate.ts';
-import { secondOpinionForSignal } from '../domain/second_opinion.ts';
+import { callVerdictForSignal, verdictNamesCaller } from '../domain/call_verdict.ts';
 import { compileVoiceCommand } from '../domain/voice_compiler.ts';
 import { classifyVoiceIntent } from '../domain/voice_intent.ts';
 import type { GuardianAlert } from '../domain/position_guardian.ts';
@@ -45,6 +45,7 @@ import type {
   AskAnswer,
   AssistSource,
   BusyState,
+  CallOutcomeEvent,
   HeldSummary,
   PriceAlert,
   PriceAlertEvent,
@@ -88,6 +89,8 @@ export type GlintHudPhase =
   | 'THREAD'
   /** A price alert the wearer set has fired (interrupts like a guardian alert). */
   | 'PRICE_ALERT'
+  /** A call the wearer acted on has been graded: how it went, and the caller's record after it. */
+  | 'CALL_OUTCOME'
   /** Busy mode's quiet frame / the "while you were busy" summary shown when it ends. */
   | 'BUSY'
   | 'CATCH_UP';
@@ -234,6 +237,10 @@ export interface HudSnapshot {
   held: HeldSummary | null;
   /** The price alert on screen (PRICE_ALERT phase), else null. */
   priceAlert: PriceAlertEvent | null;
+  /** The graded call on screen (CALL_OUTCOME phase), else null. */
+  callOutcome: CallOutcomeEvent | null;
+  /** Graded calls held back by busy mode (they are part of `held.hudLines`). */
+  heldOutcomes: number;
   /** Plain sentence of the notice on screen (`toast.kind === 'NOTICE'`), else null. */
   notice: string | null;
 }
@@ -289,11 +296,16 @@ interface PendingAction {
   preview: 'PENDING' | PreviewOutcome | null;
 }
 
-type QueuedInterrupt = { kind: 'GUARDIAN'; alert: HudGuardianAlert } | { kind: 'PRICE'; event: PriceAlertEvent };
+type QueuedInterrupt =
+  | { kind: 'GUARDIAN'; alert: HudGuardianAlert }
+  | { kind: 'PRICE'; event: PriceAlertEvent }
+  | { kind: 'OUTCOME'; event: CallOutcomeEvent };
 type RawFrame = { header: string; lines: string[]; footer: string };
 
 const MAX_SIGNALS = 50;
 const MAIN_LINES = 5;
+/** Longest line of the held summary (the display's 50 characters). */
+const HELD_LINE_MAX = 50;
 /** localStorage key (via the bridge) of the busy mode state, so it survives a WebView reload. */
 export const BUSY_STORAGE_KEY = 'glint_busy';
 /** The wallet frame refreshes this often while it is open, and blinks danger lines once per tick. */
@@ -339,6 +351,7 @@ const NO_ACTION_PHASES: ReadonlySet<GlintHudPhase> = new Set([
   'VOICE_TRANSCRIBING',
   'GUARDIAN_ALERT',
   'PRICE_ALERT',
+  'CALL_OUTCOME',
   'ASKING',
   'THREAD_LOADING',
 ]);
@@ -384,26 +397,6 @@ function sourceTag(h: HydratedSignal): string {
   if (h.source === 'MANUAL_INJECT') return '[MANUAL]';
   if (h.demo || h.source === 'DEMO_SEED') return '[DEMO]';
   return '';
-}
-
-/** True when the second-opinion line carries the caller's hit rate ("caller 70%", "fading caller 38%"). */
-function opinionShowsCallerRate(hudLine: string): boolean {
-  return /caller \d+%/.test(hudLine);
-}
-
-/**
- * The server's second-opinion line ("2ND: MIXED | funding vs you | caller 70%") in plain words:
- * "2nd opinion on LONG: MIXED (funding vs you, caller 70%)". Falls back to shorter forms, and
- * last to the server's own line, when it would not fit the display.
- */
-function opinionLine(o: { hudLine: string; direction?: string | null }): string {
-  const m = /^2ND: ([A-Z_]+)((?: \| .+)*)$/.exec(o.hudLine);
-  if (!m) return o.hudLine;
-  const reasons = m[2] ? m[2].split(' | ').filter((r) => r.length > 0) : [];
-  const why = reasons.length ? ` (${reasons.join(', ')})` : '';
-  const on = o.direction ? ` on ${o.direction}` : '';
-  const verdict = m[1].replace(/_/g, ' ');
-  return fitFooter([`2nd opinion${on}: ${verdict}${why}`, `2nd opinion: ${verdict}${why}`, `2nd: ${verdict}${why}`, o.hudLine]);
 }
 
 function skippedReasonText(reason: string | null): string {
@@ -624,6 +617,11 @@ export class GlintHudController {
   private priceAlert: PriceAlertEvent | null = null;
   private priceAlertQueue: PriceAlertEvent[] = [];
   private seenPriceAlertIds = new Set<string>();
+  /** A graded call on screen / waiting behind an action or another alert / held by busy mode. */
+  private callOutcome: CallOutcomeEvent | null = null;
+  private callOutcomeQueue: CallOutcomeEvent[] = [];
+  private heldOutcomes: CallOutcomeEvent[] = [];
+  private seenOutcomeIds = new Set<string>();
 
   private wallet: WalletView | null = null;
   private walletError: AssistFailure | null = null;
@@ -867,6 +865,8 @@ export class GlintHudController {
       busy: this.busy,
       held: this.busy.enabled ? this.heldSummary() : this.catchUp,
       priceAlert: this.priceAlert,
+      callOutcome: this.callOutcome,
+      heldOutcomes: this.heldOutcomes.length,
       notice: this.toast?.kind === 'NOTICE' ? this.toast.message : null,
     };
   }
@@ -987,6 +987,29 @@ export class GlintHudController {
       return;
     }
     await this.presentInterrupt({ kind: 'PRICE', event }, true);
+  }
+
+  /**
+   * "How did it go?": a call the wearer acted on has been graded (`call_outcome` realtime event).
+   * Same rules as a price alert: it never interrupts a countdown, a send, a voice capture, a
+   * question on its way or another alert (it waits in the queue), and while busy it is held and
+   * counted for the catch-up summary. One frame per execution: a repeated event is ignored.
+   */
+  async pushCallOutcome(e: CallOutcomeEvent): Promise<void> {
+    const id = e?.executionId;
+    if (typeof id !== 'string' || !id || this.seenOutcomeIds.has(id)) return;
+    this.seenOutcomeIds.add(id);
+    if (this.busy.enabled) {
+      this.heldOutcomes.push(e);
+      await this.refreshHudContainers(false);
+      return;
+    }
+    if (this.interruptBlocked()) {
+      this.callOutcomeQueue.push(e);
+      await this.refreshHudContainers(false);
+      return;
+    }
+    await this.presentInterrupt({ kind: 'OUTCOME', event: e }, true);
   }
 
   /**
@@ -1265,6 +1288,7 @@ export class GlintHudController {
         await this.closeFromAlert();
         return;
       case 'PRICE_ALERT':
+      case 'CALL_OUTCOME':
         await this.dismissInterrupt();
         return;
       case 'RECEIPT_TOAST':
@@ -1300,7 +1324,7 @@ export class GlintHudController {
       return;
     }
     if (this.phase === 'EXECUTING') return; // already sent: cannot be undone from here
-    if (this.phase === 'GUARDIAN_ALERT' || this.phase === 'PRICE_ALERT') {
+    if (this.phase === 'GUARDIAN_ALERT' || this.phase === 'PRICE_ALERT' || this.phase === 'CALL_OUTCOME') {
       await this.dismissInterrupt();
       return;
     }
@@ -1683,8 +1707,22 @@ export class GlintHudController {
 
   /* -------------------------------- busy mode ------------------------------ */
 
+  /**
+   * What busy mode is holding. Graded calls are added here: the totals line counts them
+   * ("2 signals | 1 result") and the newest one is the first item, because it is about an order
+   * the wearer placed.
+   */
   private heldSummary(): HeldSummary {
-    return summarizeHeld({ signals: [...this.heldSignals.values()], alerts: this.heldAlerts, priceAlerts: this.heldPriceAlerts });
+    const held = summarizeHeld({ signals: [...this.heldSignals.values()], alerts: this.heldAlerts, priceAlerts: this.heldPriceAlerts });
+    const n = this.heldOutcomes.length;
+    if (n === 0) return held;
+    const others = held.signals + held.alerts + held.priceAlerts > 0;
+    const totals = [others ? held.hudLines[0] : '', plural(n, 'result')].filter((l) => l.length > 0).join(' | ');
+    const newest = [...this.heldOutcomes].sort((a, b) => b.at - a.at)[0];
+    return {
+      ...held,
+      hudLines: [totals.slice(0, HELD_LINE_MAX), newest.hudLine, ...(others ? held.hudLines.slice(1) : [])].slice(0, HELD_SUMMARY_MAX_LINES),
+    };
   }
 
   private async restoreBusy(): Promise<void> {
@@ -1759,7 +1797,7 @@ export class GlintHudController {
       this.busy = BUSY_OFF;
       this.busyRestored = false;
       this.clearBusyTimer();
-      this.catchUp = summary.signals + summary.alerts + summary.priceAlerts > 0 ? summary : null;
+      this.catchUp = summary.signals + summary.alerts + summary.priceAlerts + this.heldOutcomes.length > 0 ? summary : null;
     }
     if (takeDisplay) {
       if (this.micActive) await this.stopMic();
@@ -1773,7 +1811,8 @@ export class GlintHudController {
   /**
    * Leaves the catch-up frame: the held guardian alerts go into the normal alert queue (their
    * close action is still useful), the feed moves to the newest held signal. Held price alerts
-   * were read in the summary and are not raised again: their "now" price is stale.
+   * were read in the summary and are not raised again: their "now" price is stale. Held results
+   * were read there too.
    */
   private async dismissCatchUp(): Promise<void> {
     const newest = this.signals.find((s) => this.heldSignals.has(signalKeyOf(s)));
@@ -1781,6 +1820,7 @@ export class GlintHudController {
     this.alertQueue.push(...this.heldAlerts);
     this.heldAlerts = [];
     this.heldPriceAlerts = [];
+    this.heldOutcomes = [];
     this.heldSignals.clear();
     this.catchUp = null;
     await this.goHome();
@@ -1967,26 +2007,30 @@ export class GlintHudController {
   /* --------------------------- guardian + price alerts ---------------------- */
 
   private queuedCount(): number {
-    return this.alertQueue.length + this.priceAlertQueue.length;
+    return this.alertQueue.length + this.priceAlertQueue.length + this.callOutcomeQueue.length;
   }
 
   /** True while an alert must wait: another alert is up, or an action is in flight. */
   private interruptBlocked(): boolean {
-    return Boolean(this.guardianAlert || this.priceAlert) || ALERT_DEFER_PHASES.has(this.phase);
+    return Boolean(this.guardianAlert || this.priceAlert || this.callOutcome) || ALERT_DEFER_PHASES.has(this.phase);
   }
 
-  /** Next queued alert: guardian alerts first. While busy only urgent ones; the rest become held. */
+  /** Next queued alert: guardian alerts first, results last. While busy only urgent ones; the rest become held. */
   private takeNextInterrupt(): QueuedInterrupt | null {
     if (this.busy.enabled) {
       this.heldAlerts.push(...this.alertQueue.filter((a) => !isUrgentAlert(a)));
       this.alertQueue = this.alertQueue.filter((a) => isUrgentAlert(a));
       this.heldPriceAlerts.push(...this.priceAlertQueue);
       this.priceAlertQueue = [];
+      this.heldOutcomes.push(...this.callOutcomeQueue);
+      this.callOutcomeQueue = [];
     }
     const alert = this.alertQueue.shift();
     if (alert) return { kind: 'GUARDIAN', alert };
     const event = this.priceAlertQueue.shift();
-    return event ? { kind: 'PRICE', event } : null;
+    if (event) return { kind: 'PRICE', event };
+    const outcome = this.callOutcomeQueue.shift();
+    return outcome ? { kind: 'OUTCOME', event: outcome } : null;
   }
 
   /**
@@ -2002,7 +2046,8 @@ export class GlintHudController {
     }
     this.guardianAlert = next.kind === 'GUARDIAN' ? next.alert : null;
     this.priceAlert = next.kind === 'PRICE' ? next.event : null;
-    this.phase = next.kind === 'GUARDIAN' ? 'GUARDIAN_ALERT' : 'PRICE_ALERT';
+    this.callOutcome = next.kind === 'OUTCOME' ? next.event : null;
+    this.phase = next.kind === 'GUARDIAN' ? 'GUARDIAN_ALERT' : next.kind === 'PRICE' ? 'PRICE_ALERT' : 'CALL_OUTCOME';
     await this.refreshHudContainers(false);
   }
 
@@ -2016,6 +2061,7 @@ export class GlintHudController {
   private async dismissInterrupt(): Promise<void> {
     this.guardianAlert = null;
     this.priceAlert = null;
+    this.callOutcome = null;
     const next = this.takeNextInterrupt();
     if (next) {
       await this.presentInterrupt(next, false);
@@ -2093,6 +2139,9 @@ export class GlintHudController {
         break;
       case 'PRICE_ALERT':
         if (this.priceAlert) return this.priceAlertFrame(this.priceAlert);
+        break;
+      case 'CALL_OUTCOME':
+        if (this.callOutcome) return this.callOutcomeFrame(this.callOutcome);
         break;
       case 'RECEIPT_TOAST':
         if (this.toast) return this.toastFrame(this.toast);
@@ -2182,7 +2231,7 @@ export class GlintHudController {
 
   /**
    * The caller's record on the feed card: "Call LONG | caller 7/10 green 30d". Left out when the
-   * second-opinion line already shows the caller's hit rate, so the number is on the card once.
+   * verdict line already tells the wearer about the caller, so the record is on the card once.
    */
   private callerLine(h: HydratedSignal): string {
     const tr = h.trackRecord;
@@ -2236,20 +2285,16 @@ export class GlintHudController {
       extra = h.demo ? 'Demo card: seeded message, live market data' : '';
     }
 
-    // Message, price and position, odds, second opinion: 4 lines when the opinion carries the
-    // caller's rate. The caller line is added only when it does not (no opinion, no data, or the
-    // rate did not fit), so the record is never lost. The note line (why shown / demo card) needs a
-    // free line and gives way to the opinion; a payment line always stays.
-    const opinion = h.secondOpinion ?? null;
-    const hasOpinion = opinion !== null && opinion.verdict !== 'NO_DATA';
-    const caller = hasOpinion && opinionShowsCallerRate(opinion.hudLine) ? '' : this.callerLine(h);
-    const opinionText = opinion ? opinionLine(opinion) : '';
-    const note = h.invoice || !hasOpinion ? extra : '';
-    let lines = [`"${signal.distilledText}"`, caller, hlLine, polyLine, hasOpinion ? opinionText : '', note].filter((l) => l.length > 0);
-    // A payment card with an opinion and no rate in it is one line too many: the payment line outranks the record.
-    if (lines.length > MAIN_LINES) lines = lines.filter((l) => l !== caller);
-    // An opinion without data says nothing: it is shown only when a line is free.
-    else if (lines.length < MAIN_LINES && opinion && !hasOpinion) lines.push(opinionText);
+    // The verdict comes first: one line to act on, then the message it is about, the price and
+    // the wearer's own position, the odds. Four lines when the verdict names the caller; the
+    // caller's record gets its own line only when it does not, so the record is never lost.
+    // A neutral message and a payment request have no verdict: they keep the record line and the
+    // note (why shown / demo card / the payment line), which a verdict card has no room for.
+    const verdict = callVerdictForSignal(h);
+    const caller = verdictNamesCaller(verdict) ? '' : this.callerLine(h);
+    const lines = [verdict?.hudLine ?? '', `"${signal.distilledText}"`, caller, hlLine, polyLine, verdict ? '' : extra]
+      .filter((l) => l.length > 0)
+      .slice(0, MAIN_LINES);
 
     const next = this.signals.length > 1 ? 'SWIPE next' : '';
     return {
@@ -2338,15 +2383,15 @@ export class GlintHudController {
   }
 
   /**
-   * Second opinion for the direction this draft actually trades (it may fade the caller). Only for
-   * a Hyperliquid entry on the card's own coin: the card has no evidence about another coin. An
-   * opinion without data says nothing and is left out.
+   * The verdict for the direction this draft actually trades (it may go against the caller). Only
+   * for a Hyperliquid entry on the card's own coin: the card has no evidence about another coin.
+   * A verdict without data says nothing here and is left out.
    */
-  private gateOpinionLine(p: PendingAction, draft: SmartDraft): string {
+  private gateVerdictLine(p: PendingAction, draft: SmartDraft): string {
     const o = draft.orderSpec;
     if (draft.actionType !== 'HL_ORDER_AND_TG_REPLY' || !o || o.coin !== p.hydrated.hyperliquid.coin) return '';
-    const opinion = secondOpinionForSignal(p.hydrated, o.isBuy ? 'LONG' : 'SHORT');
-    return opinion && opinion.verdict !== 'NO_DATA' ? opinionLine(opinion) : '';
+    const verdict = callVerdictForSignal(p.hydrated, o.isBuy ? 'LONG' : 'SHORT');
+    return verdict && verdict.word !== 'NO DATA' ? verdict.hudLine : '';
   }
 
   private gateFrame(p: PendingAction): RawFrame {
@@ -2355,15 +2400,15 @@ export class GlintHudController {
     const pv = p.preview;
     const checked = pv && pv !== 'PENDING' && pv.ok ? 'SERVER CHECKED' : 'LOCAL PREVIEW';
     const header = this.gateNotice ?? (block ? `SAFETY VETO | ${block}` : `CONFIRM | ${checked}`);
-    const opinion = this.gateOpinionLine(p, draft);
-    // Five lines. The second opinion takes the place of the least important one and never of the
+    const verdict = this.gateVerdictLine(p, draft);
+    // Five lines. The verdict takes the place of the least important one and never of the
     // safety line: the preset label for a preset draft; for a spoken / typed command the Telegram
     // plan, which the countdown frame repeats before anything is sent.
-    const lines = !opinion
+    const lines = !verdict
       ? [describeDraft(draft), protectionLine(draft), this.telegramPlanLine(p), this.safetyLine(p), this.inputLine(p)]
       : p.inputSource === 'PRESET'
-        ? [describeDraft(draft), protectionLine(draft), opinion, this.telegramPlanLine(p), this.safetyLine(p)]
-        : [describeDraft(draft), protectionLine(draft), opinion, this.safetyLine(p), this.inputLine(p)];
+        ? [describeDraft(draft), protectionLine(draft), verdict, this.telegramPlanLine(p), this.safetyLine(p)]
+        : [describeDraft(draft), protectionLine(draft), verdict, this.safetyLine(p), this.inputLine(p)];
     return {
       header,
       lines,
@@ -2411,6 +2456,19 @@ export class GlintHudController {
         this.queuedCount() > 0 ? `${plural(this.queuedCount(), 'more alert')} waiting` : '',
       ].filter((l) => l.length > 0),
       footer: hints('TAP dismiss'),
+    };
+  }
+
+  /** "How did it go?": the graded move of a call the wearer acted on, and the caller's record after it. */
+  private callOutcomeFrame(e: CallOutcomeEvent): RawFrame {
+    return {
+      header: `RESULT | ${e.coin} ${e.direction}`,
+      lines: [
+        e.hudLine,
+        `Caller now: ${e.callerLabel}`,
+        this.queuedCount() > 0 ? `${plural(this.queuedCount(), 'more alert')} waiting` : '',
+      ].filter((l) => l.length > 0),
+      footer: hints('TAP back'),
     };
   }
 
@@ -2470,7 +2528,7 @@ export class GlintHudController {
 
   private busyFrame(): RawFrame {
     const held = this.heldSummary();
-    const total = held.signals + held.alerts + held.priceAlerts;
+    const total = held.signals + held.alerts + held.priceAlerts + this.heldOutcomes.length;
     const until = this.busy.until;
     return {
       header: 'BUSY MODE | urgent alerts only',

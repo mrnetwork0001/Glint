@@ -233,6 +233,8 @@ export function createGlintApi(opts: { base?: string; fetchImpl?: FetchLike; tok
     ask: (question: string, signalId: string | null = null) =>
       request('/api/ask', { body: signalId ? { question, signalId } : { question } }, ASSIST_TIMEOUT_MS),
     threadAssist: (signalId: string) => request('/api/assist/thread', { body: { signalId } }, ASSIST_TIMEOUT_MS),
+    /** Graded calls the wearer acted on, newest first: `{ outcomes: CallOutcomeEvent[] }`. */
+    outcomes: () => request('/api/outcomes'),
     listAlerts: () => request('/api/alerts'),
     /** The server parses the spoken / typed text; `signalId` gives the default coin ("notify me at 1,700"). */
     createAlert: (text: string, signalId: string | null = null) =>
@@ -378,7 +380,10 @@ export interface RealtimeOptions {
   eventSourceCtor?: typeof EventSource;
 }
 
-/** `price_alert` = a PriceAlertEvent (an alert fired); `alerts` = `{ alerts: PriceAlert[] }` after any change of the list. */
+/**
+ * `price_alert` = a PriceAlertEvent (an alert fired); `alerts` = `{ alerts: PriceAlert[] }` after any
+ * change of the list; `call_outcome` = a CallOutcomeEvent (a call the wearer acted on was graded).
+ */
 export const STREAM_EVENTS = [
   'hello',
   'signal',
@@ -389,6 +394,7 @@ export const STREAM_EVENTS = [
   'pairing',
   'price_alert',
   'alerts',
+  'call_outcome',
 ] as const;
 
 /**
