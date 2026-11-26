@@ -248,6 +248,41 @@ describe('Mini App settings clamping (server authority)', () => {
     }
   });
 
+  it('alert messages: default on, keep a stored choice, and a missing field is not an adjustment', () => {
+    const legacy = {
+      risk: { maxNotionalUsd: 120, maxLeverage: 2, maxSlippageBps: 20 },
+      guardian: { enabled: true, liqDistancePct: 10, takeProfitUsd: 50, stopLossUsd: 25 },
+      noiseFilter: { enabled: true },
+      sizing: { byRecord: true },
+    };
+    expect(DEFAULT_MINIAPP_SETTINGS.alerts).toEqual({ telegramDm: true });
+
+    // Settings from before the field existed (with or without sizing): the default applies, silently.
+    const fromLegacy = clampMiniAppSettings(legacy);
+    expect(fromLegacy.settings.alerts).toEqual({ telegramDm: true });
+    expect(fromLegacy.adjusted).toEqual([]);
+    const { sizing: _sizing, ...older } = legacy;
+    expect(clampMiniAppSettings(older)).toEqual({ settings: { ...legacy, alerts: { telegramDm: true } }, adjusted: [] });
+
+    // With the field: the value is taken as sent, and the other settings are untouched.
+    const off = clampMiniAppSettings({ ...legacy, alerts: { telegramDm: false } });
+    expect(off.settings).toEqual({ ...legacy, alerts: { telegramDm: false } });
+    expect(off.adjusted).toEqual([]);
+
+    // A missing field falls back to the base (the stored choice), not to the default.
+    expect(clampMiniAppSettings(legacy, off.settings).settings.alerts).toEqual({ telegramDm: false });
+    expect(clampMiniAppSettings({ ...legacy, alerts: {} }, off.settings).settings.alerts).toEqual({ telegramDm: false });
+    // A base object from before the field existed: the default applies.
+    expect(clampMiniAppSettings(legacy, legacy as never).settings.alerts).toEqual({ telegramDm: true });
+
+    // Present but not a boolean: the base is kept and the path is reported.
+    for (const bad of [{ telegramDm: 'no' }, { telegramDm: 0 }, { telegramDm: null }, 'off', false, null, ['x']]) {
+      const r = clampMiniAppSettings({ ...legacy, alerts: bad }, off.settings);
+      expect(r.settings.alerts).toEqual({ telegramDm: false });
+      expect(r.adjusted).toEqual(['alerts.telegramDm']);
+    }
+  });
+
   it('operator ceilings can only lower the hard ceilings', () => {
     expect(resolveCeilings({ maxNotionalUsd: '200', maxLeverage: 10 })).toEqual({
       maxNotionalUsd: 200,

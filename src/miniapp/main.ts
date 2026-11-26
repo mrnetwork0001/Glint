@@ -539,7 +539,7 @@ function renderRisk(draft: MiniAppSettings, ceilings: RiskCeilings): HTMLElement
   );
 }
 
-function renderGuardian(draft: MiniAppSettings): HTMLElement {
+function renderGuardian(draft: MiniAppSettings, alertDmOperatorEnabled: boolean): HTMLElement {
   const g = GUARDIAN_BOUNDS;
   return card(
     'Position guardian',
@@ -582,6 +582,14 @@ function renderGuardian(draft: MiniAppSettings): HTMLElement {
       onInput: (v) => updateDraft((d) => void (d.guardian.stopLossUsd = v)),
       onCommit: () => commitDraft().guardian.stopLossUsd,
     }),
+    toggle(
+      'Telegram message for urgent alerts',
+      draft.alerts?.telegramDm ?? true,
+      (value) => updateDraft((d) => void (d.alerts = { telegramDm: value })),
+      alertDmOperatorEnabled
+        ? 'Also send urgent alerts as a Telegram message, so they reach you when Glint is not open on the glasses.'
+        : 'Turned off on the server (GLINT_ALERT_TELEGRAM_DM=0): alerts only show while Glint is open on the glasses.',
+    ),
   );
 }
 
@@ -706,7 +714,7 @@ function render(): void {
     renderPairing(s.pairing),
     renderChats(s.chats),
     renderRisk(state.draft, s.ceilings),
-    renderGuardian(state.draft),
+    renderGuardian(state.draft, s.alertDmOperatorEnabled !== false),
     renderNoise(state.draft),
     renderSizing(state.draft, s.sizingOperatorEnabled !== false),
     renderExecutions(),

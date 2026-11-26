@@ -48,11 +48,21 @@ export interface SizingSettings {
   byRecord: boolean;
 }
 
+export interface AlertSettings {
+  /**
+   * When on, urgent alerts (near liquidation, stop level, a fired price alert) are also sent as a
+   * Telegram direct message to the paired owner, so they arrive as a phone notification when Glint
+   * is not the open app on the glasses.
+   */
+  telegramDm: boolean;
+}
+
 export interface MiniAppSettings {
   risk: RiskLimits;
   guardian: GuardianSettings;
   noiseFilter: NoiseFilterSettings;
   sizing: SizingSettings;
+  alerts: AlertSettings;
 }
 
 export type PairingStatus = 'UNPAIRED' | 'PENDING' | 'PAIRED';
@@ -136,6 +146,12 @@ export interface MiniAppStateResponse {
    * `settings.sizing.byRecord` toggle then has no effect and the Mini App says so.
    */
   sizingOperatorEnabled: boolean;
+  /**
+   * False when the server operator turned alert messages off (GLINT_ALERT_TELEGRAM_DM=0): the
+   * `settings.alerts.telegramDm` toggle then has no effect and the Mini App says so. Absent on
+   * servers from before the field existed.
+   */
+  alertDmOperatorEnabled?: boolean;
 }
 
 /** POST /api/miniapp/settings — body */

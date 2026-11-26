@@ -5,6 +5,7 @@
  * Rule: users can only make limits stricter than the hard ceilings.
  */
 import type {
+  AlertSettings,
   GuardianSettings,
   MiniAppSettings,
   NoiseFilterSettings,
@@ -38,6 +39,7 @@ export const DEFAULT_MINIAPP_SETTINGS: Readonly<MiniAppSettings> = Object.freeze
   guardian: Object.freeze({ enabled: true, liqDistancePct: 10, takeProfitUsd: 50, stopLossUsd: 25 }),
   noiseFilter: Object.freeze({ enabled: true }),
   sizing: Object.freeze({ byRecord: true }),
+  alerts: Object.freeze({ telegramDm: true }),
 }) as Readonly<MiniAppSettings>;
 
 /**
@@ -108,10 +110,21 @@ function clampSizing(raw: unknown, baseByRecord: boolean, adjusted: string[]): S
 }
 
 /**
+ * `alerts` was added after `sizing`, with the same rule: absent keeps the base value silently, a
+ * value that is present but not a boolean is reported and the base is kept.
+ */
+function clampAlerts(raw: unknown, baseTelegramDm: boolean, adjusted: string[]): AlertSettings {
+  if (raw === undefined) return { telegramDm: baseTelegramDm };
+  const telegramDm = isRecord(raw) ? raw.telegramDm : null;
+  if (telegramDm === undefined) return { telegramDm: baseTelegramDm };
+  return { telegramDm: clampBool(telegramDm, baseTelegramDm, 'alerts.telegramDm', adjusted) };
+}
+
+/**
  * Validates untrusted settings input. Missing/invalid fields fall back to
  * `base` (default: DEFAULT_MINIAPP_SETTINGS); numbers are clamped into range.
- * `sizing` was added later: when it is absent the base value is kept silently, so settings
- * files and clients from before it keep working.
+ * `sizing` and `alerts` were added later: when one is absent the base value is kept silently, so
+ * settings files and clients from before it keep working.
  * Risk limits are clamped to `ceilings` (default: HARD_CEILINGS) and can never
  * exceed HARD_CEILINGS even if a looser `ceilings` object is passed.
  */
@@ -128,6 +141,7 @@ export function clampMiniAppSettings(
   const noise = isRecord(root.noiseFilter) ? root.noiseFilter : {};
   // `base` itself may predate the field (an older in-memory object): the default then applies.
   const baseByRecord = base.sizing?.byRecord ?? DEFAULT_MINIAPP_SETTINGS.sizing.byRecord;
+  const baseTelegramDm = base.alerts?.telegramDm ?? DEFAULT_MINIAPP_SETTINGS.alerts.telegramDm;
 
   const riskOut: RiskLimits = {
     maxNotionalUsd: clampNumber(risk.maxNotionalUsd, base.risk.maxNotionalUsd, RISK_FLOORS.maxNotionalUsd, cap.maxNotionalUsd, false, 'risk.maxNotionalUsd', adjusted),
@@ -148,8 +162,9 @@ export function clampMiniAppSettings(
   };
 
   const sizingOut = clampSizing(root.sizing, baseByRecord, adjusted);
+  const alertsOut = clampAlerts(root.alerts, baseTelegramDm, adjusted);
 
-  return { settings: { risk: riskOut, guardian: guardianOut, noiseFilter: noiseOut, sizing: sizingOut }, adjusted };
+  return { settings: { risk: riskOut, guardian: guardianOut, noiseFilter: noiseOut, sizing: sizingOut, alerts: alertsOut }, adjusted };
 }
 
 /** True if `code` is a well-formed Glint pairing code (`NNN-NNN`). */

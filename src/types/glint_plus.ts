@@ -151,14 +151,74 @@ export interface PriceAlertEvent {
   at: number;
   /** e.g. "ETH crossed above $1,700 | now $1,702". <= 50 ASCII chars. */
   hudLine: string;
+  /** What happened to the Telegram message for this alert. Absent on servers from before it existed. */
+  telegramDm?: AlertTelegramDm;
+}
+
+/**
+ * Why no Telegram message was sent for an alert:
+ *   NOT_URGENT        a profit-level guardian alert (only liquidation / stop alerts are sent)
+ *   OPERATOR_OFF      GLINT_ALERT_TELEGRAM_DM is 0 / false on the server
+ *   SETTING_OFF       the wearer turned it off in the Mini App
+ *   NO_TELEGRAM_BOT   no Telegram bot is configured
+ *   BOT_UNAUTHORIZED  Telegram rejected the bot token
+ *   NOT_PAIRED        no glasses are paired
+ *   DEMO_PAIRING      paired with the demo code, so there is no Telegram user to message
+ *   NO_TELEGRAM_USER  the pairing carries no Telegram user id
+ *   NOT_OWNER         the paired user is not in GLINT_TELEGRAM_OWNER_IDS
+ *   DUPLICATE         a message for this alert id was already sent
+ *   RATE_LIMITED      the cap on alert messages per 10 minutes was reached
+ */
+export type AlertDmSkipReason =
+  | 'NOT_URGENT'
+  | 'OPERATOR_OFF'
+  | 'SETTING_OFF'
+  | 'NO_TELEGRAM_BOT'
+  | 'BOT_UNAUTHORIZED'
+  | 'NOT_PAIRED'
+  | 'DEMO_PAIRING'
+  | 'NO_TELEGRAM_USER'
+  | 'NOT_OWNER'
+  | 'DUPLICATE'
+  | 'RATE_LIMITED';
+
+/**
+ * Telegram direct message for one alert (optional field on the `guardian` and `price_alert`
+ * realtime payloads). The glasses only show Glint while it is the open app; the message is how an
+ * alert reaches the wearer otherwise (as a phone notification).
+ *
+ * The realtime event is pushed BEFORE the message is sent, so on that event `delivered` is null
+ * when `attempted` is true. The outcome follows in an `alert_dm` event (AlertDmResultEvent), and
+ * GET /api/guardian and the value returned by the alert loop carry the final state.
+ */
+export interface AlertTelegramDm {
+  /** True when a message was handed to the Telegram bot for this alert. */
+  attempted: boolean;
+  /** true = Telegram accepted it, false = the send failed, null = not attempted or still in flight. */
+  delivered: boolean | null;
+  /** The send error when delivered is false. */
+  error: string | null;
+  /** Why nothing was sent, when attempted is false. */
+  skippedReason: AlertDmSkipReason | null;
+}
+
+/** `alert_dm` realtime event: the outcome of the Telegram message for an alert pushed earlier. */
+export interface AlertDmResultEvent {
+  source: 'guardian' | 'price_alert';
+  /** The guardian `alertId`, or the price alert `alert.id`. */
+  alertId: string;
+  telegramDm: AlertTelegramDm;
 }
 
 /* ------------------------------------------------------------------------ */
 /* 1 + 7. Assistant                                                         */
 /* ------------------------------------------------------------------------ */
 
-/** Who produced an assistant answer. RULES = deterministic fallback, no language model. */
-export type AssistSource = 'CLAUDE' | 'GROQ' | 'RULES';
+/**
+ * Who produced an assistant answer. ZEROG = a model served through the 0G Compute router.
+ * RULES = deterministic fallback, no language model.
+ */
+export type AssistSource = 'CLAUDE' | 'ZEROG' | 'GROQ' | 'RULES';
 
 export interface AskAnswer {
   question: string;

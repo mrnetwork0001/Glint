@@ -48,8 +48,11 @@ import { buildSecondOpinion, secondOpinionForSignal } from '../src/domain/second
 import { buildWalletView } from '../src/domain/wallet_view.ts';
 import { appendDigest, scoreMessage, summarizeDigest, type DigestItem } from '../src/domain/noise_filter.ts';
 import { buildTonTransferLinks, detectInvoiceRequest, validateTonAddress, type InvoiceRequest } from '../src/domain/ton_links.ts';
+import { isUrgentAlert } from '../src/domain/busy_mode.ts';
 import {
   evaluatePositions,
+  formatSignedUsd,
+  formatUsdPx,
   positionsFromClearinghouseState,
   type GuardianAlert,
   type GuardianPosition,
@@ -80,6 +83,9 @@ import type {
   TelegramSignal,
 } from '../src/types/glint.ts';
 import type {
+  AlertDmResultEvent,
+  AlertDmSkipReason,
+  AlertTelegramDm,
   PriceAlertDirection,
   PriceAlertEvent,
   RecordSizing,
@@ -188,6 +194,43 @@ const ASK_LIMIT_PER_MINUTE = 20;
 const ASK_QUESTION_MAX = 200;
 /** Spoken / typed alert text (same bound as the question; the parser reads at most 400 chars). */
 const ALERT_TEXT_MAX = 200;
+/** Alert Telegram messages: at most this many per rolling window, whatever fires. */
+export const ALERT_DM_LIMIT = { max: 6, windowMs: 10 * 60_000 } as const;
+/** Alert ids remembered so one alert never produces two messages. */
+const ALERT_DM_REMEMBERED_IDS = 500;
+const ALERT_DM_CLOSE_HINT = 'Open Glint on your glasses to close.';
+
+/** One line of printable ASCII. */
+function asciiLine(text: string): string {
+  return text.replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Telegram text for an urgent guardian alert, e.g.
+ * "Glint: ETH LONG is 4.2% from liquidation ($3,120). Open Glint on your glasses to close."
+ * `position` is the position the alert was raised for (side and liquidation price come from it).
+ */
+export function guardianAlertDmText(a: GuardianAlert, position: GuardianPosition | null | undefined): string {
+  const coin = a.suggestedAction.coin;
+  const head = position ? `${coin} ${position.side}` : coin;
+  let body: string;
+  if (a.kind === 'LIQ_NEAR') {
+    const liq = position && position.liquidationPx !== null && position.liquidationPx > 0 ? ` (${formatUsdPx(position.liquidationPx)})` : '';
+    body = Number.isFinite(a.value) ? `${head} is ${Math.max(0, a.value).toFixed(1)}% from liquidation${liq}.` : `${head} is near liquidation${liq}.`;
+  } else {
+    const level = a.kind === 'PNL_STOP' ? 'stop level' : 'profit level';
+    body = Number.isFinite(a.value) ? `${head} hit your ${level} (${formatSignedUsd(a.value)}).` : `${head} hit your ${level}.`;
+  }
+  return asciiLine(`Glint: ${body} ${ALERT_DM_CLOSE_HINT}`);
+}
+
+/** Telegram text for a fired price alert, e.g. "Glint: ETH crossed above $1,700, now $1,702." */
+export function priceAlertDmText(e: PriceAlertEvent): string {
+  const line =
+    asciiLine(e.hudLine || '').replace(' | ', ', ') ||
+    `${e.alert.coin} crossed ${e.alert.direction === 'ABOVE' ? 'above' : 'below'} ${formatUsdPx(e.alert.targetPx)}`;
+  return asciiLine(`Glint: ${line}.`);
+}
 
 type ApiError = { status: number; error: string; message: string; extra?: Record<string, unknown> };
 
@@ -326,6 +369,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   const autoCloseUnprotected = envFlag(env.GLINT_AUTO_CLOSE_UNPROTECTED) ?? true;
   /** Operator switch for sizing by record: on unless GLINT_SIZE_BY_RECORD is 0 / false / no / off. */
   const sizeByRecordOperator = !/^(0|false|no|off)$/i.test((env.GLINT_SIZE_BY_RECORD ?? '').trim());
+  /** Operator switch for alert Telegram messages: on unless GLINT_ALERT_TELEGRAM_DM is 0 / false / no / off. */
+  const alertDmOperator = !/^(0|false|no|off)$/i.test((env.GLINT_ALERT_TELEGRAM_DM ?? '').trim());
   const tonBalance: TonBalance = deps.tonBalance ?? createTonBalance({ address: null });
   const priceAlerts: PriceAlertStore = deps.priceAlerts ?? createPriceAlertStore({ persist: false, now });
 
@@ -347,7 +392,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   // Guardian state
   let guardianStateMap: GuardianStateMap = {};
-  const guardianAlerts: Array<GuardianAlert & { alertId: string; resolved: boolean }> = [];
+  const guardianAlerts: Array<GuardianAlert & { alertId: string; resolved: boolean; telegramDm?: AlertTelegramDm }> = [];
   let guardianPositions: GuardianPosition[] = [];
   let guardianLastPollAt: number | null = null;
   let guardianLastError: string | null = null;
@@ -365,6 +410,13 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   // Price alert loop health
   let priceAlertsLastCheckAt: number | null = null;
   let priceAlertsLastError: string | null = null;
+
+  // Alert Telegram messages: attempts in the rolling window (the cap counts these), the alert
+  // ids already messaged, and what the cap held back since the server started.
+  const alertDmLog: Array<{ at: number; delivered: boolean | null }> = [];
+  const alertDmSentIds = new Set<string>();
+  let alertDmSuppressed = 0;
+  let alertDmLastError: string | null = null;
 
   // Telegram
   let telegram: TelegramPort | null = null;
@@ -1376,8 +1428,97 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     };
   }
 
+  /* ------------------------------ alert DMs ------------------------------ */
+
+  function alertDmAttemptsInWindow(): number {
+    const cutoff = now() - ALERT_DM_LIMIT.windowMs;
+    while (alertDmLog.length && alertDmLog[0].at <= cutoff) alertDmLog.shift();
+    return alertDmLog.length;
+  }
+
+  /**
+   * Can an alert message be sent right now, and to whom? Only to the Telegram user who paired the
+   * glasses: never in demo pairing (there is no Telegram user), never to any other chat.
+   */
+  function alertDmGate(): { enabled: boolean; chatId: number | null; reason: AlertDmSkipReason | null } {
+    const settingOn = deps.settings.get().settings.alerts?.telegramDm !== false;
+    const enabled = alertDmOperator && settingOn;
+    const blocked = (reason: AlertDmSkipReason) => ({ enabled, chatId: null, reason });
+    if (!alertDmOperator) return blocked('OPERATOR_OFF');
+    if (!settingOn) return blocked('SETTING_OFF');
+    if (!telegram) return blocked('NO_TELEGRAM_BOT');
+    if (telegram.getStatus().state === 'unauthorized') return blocked('BOT_UNAUTHORIZED');
+    if (!pairingSession.paired) return blocked('NOT_PAIRED');
+    if (pairingSession.demo || pairingSession.source !== 'TELEGRAM') return blocked('DEMO_PAIRING');
+    const userId = pairingSession.telegramUserId;
+    if (typeof userId !== 'number' || !Number.isSafeInteger(userId) || userId <= 0) return blocked('NO_TELEGRAM_USER');
+    if (!ownerIds.includes(userId)) return blocked('NOT_OWNER');
+    if (alertDmAttemptsInWindow() >= ALERT_DM_LIMIT.max) return blocked('RATE_LIMITED');
+    return { enabled, chatId: userId, reason: null };
+  }
+
+  /**
+   * Decides (synchronously, so the realtime event can carry it) whether one alert gets a Telegram
+   * message. When it does, the slot in the rate window and the alert id are taken here.
+   */
+  function planAlertDm(key: string, urgent: boolean): { dm: AlertTelegramDm; chatId: number | null; slot: { at: number; delivered: boolean | null } | null } {
+    const skip = (skippedReason: AlertDmSkipReason) => ({ dm: { attempted: false, delivered: null, error: null, skippedReason }, chatId: null, slot: null });
+    if (!urgent) return skip('NOT_URGENT');
+    if (alertDmSentIds.has(key)) return skip('DUPLICATE');
+    const gate = alertDmGate();
+    if (gate.chatId === null) {
+      if (gate.reason === 'RATE_LIMITED') alertDmSuppressed += 1;
+      return skip(gate.reason ?? 'NO_TELEGRAM_BOT');
+    }
+    alertDmSentIds.add(key);
+    if (alertDmSentIds.size > ALERT_DM_REMEMBERED_IDS) alertDmSentIds.delete(alertDmSentIds.values().next().value as string);
+    const slot = { at: now(), delivered: null as boolean | null };
+    alertDmLog.push(slot);
+    return { dm: { attempted: true, delivered: null, error: null, skippedReason: null }, chatId: gate.chatId, slot };
+  }
+
+  /**
+   * Sends one planned alert message and records the outcome on `holder` (the object already pushed
+   * to the glasses) and in an `alert_dm` event. Never throws: a Telegram failure is a reported
+   * outcome, not an error of the alert loop.
+   */
+  async function deliverAlertDm(
+    source: AlertDmResultEvent['source'],
+    alertId: string,
+    holder: { telegramDm?: AlertTelegramDm },
+    plan: ReturnType<typeof planAlertDm>,
+    text: string,
+  ): Promise<void> {
+    if (plan.chatId === null || !plan.slot) return;
+    let delivered = false;
+    let error: string | null = null;
+    try {
+      const r = await telegram!.sendReply(plan.chatId, text);
+      delivered = r.ok;
+      if (!r.ok) error = r.error;
+    } catch (err) {
+      error = (err as Error)?.message || 'Telegram send failed';
+    }
+    try {
+      if (error !== null) {
+        // Never the bot token, whatever the transport put in its message.
+        error = asciiLine(botToken ? error.split(botToken).join('[token]') : error).slice(0, 200) || 'Telegram send failed';
+        alertDmLastError = error;
+        log(`[alert-dm] ${source} ${alertId}: send failed: ${error}`);
+      }
+      plan.slot.delivered = delivered;
+      holder.telegramDm = { attempted: true, delivered, error, skippedReason: null };
+      const result: AlertDmResultEvent = { source, alertId, telegramDm: holder.telegramDm };
+      broadcast('alert_dm', result);
+    } catch {
+      /* reporting must not break the loop either */
+    }
+  }
+
   async function runGuardianOnce(): Promise<GuardianAlert[]> {
     if (!accountAddress || !deps.settings.get().settings.guardian.enabled) return [];
+    const dmSends: Array<Promise<void>> = [];
+    let emitted: GuardianAlert[] = [];
     try {
       const [state, mids] = await Promise.all([
         deps.marketData.getClearinghouseState(accountAddress, true),
@@ -1391,17 +1532,27 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       guardianLastPollAt = t;
       guardianLastError = null;
       for (const a of alerts) {
-        const withId = { ...a, alertId: `g_${t}_${a.suggestedAction.coin}_${a.kind}`, resolved: false };
+        const alertId = `g_${t}_${a.suggestedAction.coin}_${a.kind}`;
+        // One message per emitted alert: the guardian's own cooldown / hysteresis decides how often.
+        const plan = planAlertDm(`guardian:${alertId}`, isUrgentAlert(a));
+        const withId = { ...a, alertId, resolved: false, telegramDm: plan.dm };
         guardianAlerts.unshift(withId);
+        // The glasses first; the Telegram message is sent after and can never hold this up.
         broadcast('guardian', withId);
+        if (plan.chatId !== null) {
+          const position = positions.find((p) => p.coin === a.suggestedAction.coin);
+          dmSends.push(deliverAlertDm('guardian', alertId, withId, plan, guardianAlertDmText(a, position)));
+        }
       }
       if (guardianAlerts.length > 50) guardianAlerts.length = 50;
-      return alerts;
+      emitted = alerts;
     } catch (err) {
       guardianLastError = (err as Error).message;
       guardianLastPollAt = now();
       return [];
     }
+    await Promise.allSettled(dmSends);
+    return emitted;
   }
 
   async function closeViaGate(coinRaw: unknown, fractionRaw: unknown, tag: string, gatePairing: PairingSession): Promise<{ status: number; json: unknown }> {
@@ -1640,9 +1791,18 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     }
     priceAlertsLastCheckAt = now();
     const activeBefore = priceAlerts.active().length;
-    const events = priceAlerts.tick(mids);
-    for (const e of events) broadcast('price_alert', e);
+    const dmSends: Array<Promise<void>> = [];
+    const events = priceAlerts.tick(mids).map((e): PriceAlertEvent => {
+      // A price alert fires once, so its id is the message id: one message per alert.
+      const plan = planAlertDm(`price:${e.alert.id}`, true);
+      const out: PriceAlertEvent = { ...e, telegramDm: plan.dm };
+      // The glasses first; the Telegram message is sent after and can never hold this up.
+      broadcast('price_alert', out);
+      if (plan.chatId !== null) dmSends.push(deliverAlertDm('price_alert', e.alert.id, out, plan, priceAlertDmText(e)));
+      return out;
+    });
     if (events.length > 0 || priceAlerts.active().length !== activeBefore) broadcastAlerts();
+    await Promise.allSettled(dmSends);
     return events;
   }
 
@@ -1707,11 +1867,28 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       lastCheckAt: priceAlertsLastCheckAt,
       lastError: priceAlertsLastError,
     };
+    const dmGate = alertDmGate();
+    const dmAttempts = alertDmAttemptsInWindow();
+    const alertDmHealth = {
+      // Operator switch AND the wearer's setting.
+      enabled: dmGate.enabled,
+      // True only when an alert firing right now would be sent as a Telegram message.
+      available: dmGate.chatId !== null,
+      reason: dmGate.reason,
+      // Messages Telegram accepted / handed to Telegram in the rolling window (the cap counts attempts).
+      sentLast10Min: alertDmLog.filter((s) => s.delivered === true).length,
+      attemptedLast10Min: dmAttempts,
+      maxPer10Min: ALERT_DM_LIMIT.max,
+      // Alerts that got no message because the cap was reached, since the server started.
+      suppressed: alertDmSuppressed,
+      lastError: alertDmLastError,
+    };
     res.json({
       ok: true,
       service: 'glint-g2-backend',
       demoMode: demoSeed,
       pairingMode: pairingMode(),
+      alertDm: alertDmHealth,
       assistant: assistantHealth,
       tonWallet: tonWalletHealth,
       priceAlerts: priceAlertsHealth,
@@ -2162,6 +2339,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         hyperliquidNetwork: 'testnet',
       },
       sizingOperatorEnabled: sizeByRecordOperator,
+      alertDmOperatorEnabled: alertDmOperator,
       orderProtection: st.orderProtection,
     };
     res.json(body);
@@ -2251,7 +2429,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       // Never the keys: only which provider / model answers and whether a wallet address is set.
       log(
         `[glint] assistant=${assistant.provider}${assistant.model ? ` (${assistant.model})` : ' (no model: rule-based answers)'} ` +
-          `ton-wallet=${tonBalance.configured ? 'configured' : 'not set'} size-by-record=${sizeByRecordOperator ? 'on' : 'off (GLINT_SIZE_BY_RECORD)'}`,
+          `ton-wallet=${tonBalance.configured ? 'configured' : 'not set'} size-by-record=${sizeByRecordOperator ? 'on' : 'off (GLINT_SIZE_BY_RECORD)'} ` +
+          `alert-dm=${alertDmOperator ? 'on' : 'off (GLINT_ALERT_TELEGRAM_DM)'}`,
       );
       telegram?.start();
       if (telegramError && botToken) log(`[telegram] ${telegramError}`);

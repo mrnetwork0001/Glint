@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createGlintServer, type GlintServer, type HlPort, type TelegramPort } from '../server/app.ts';
+import { ALERT_DM_LIMIT, createGlintServer, type GlintServer, type HlPort, type TelegramPort } from '../server/app.ts';
 import { createAssistant, type Assistant, type AssistantDataPort } from '../server/assistant/index.ts';
 import { createMarketData } from '../server/market_data.ts';
 import { createSettingsStore } from '../server/settings_store.ts';
@@ -29,7 +29,7 @@ import { encodeFriendlyAddress } from '../src/domain/ton_links.ts';
 import { DEFAULT_MINIAPP_SETTINGS, resolveCeilings } from '../src/miniapp/settings.ts';
 import type { MiniAppSettings } from '../src/miniapp/api_types.ts';
 import type { ExecutionReceipt, HydratedSignal, SmartDraft } from '../src/types/glint.ts';
-import type { AskAnswer, PriceAlert, PriceAlertEvent, RecordSizing, SecondOpinion, ThreadAssist, WalletView } from '../src/types/glint_plus.ts';
+import type { AlertDmResultEvent, AlertTelegramDm, AskAnswer, PriceAlert, PriceAlertEvent, RecordSizing, SecondOpinion, ThreadAssist, WalletView } from '../src/types/glint_plus.ts';
 
 const BOT_TOKEN = '123456:TEST_TOKEN_abcdefghijklmnopqrstuvwxyz';
 const ACCOUNT = '0x1111111111111111111111111111111111111111';
@@ -956,6 +956,250 @@ describe('price alert loop', () => {
   });
 });
 
+/* ------------------------------ alert DMs -------------------------------- */
+
+describe('alert Telegram messages', () => {
+  type GuardianRow = { alertId: string; kind: string; telegramDm?: AlertTelegramDm };
+  type AlertDmHealth = { enabled: boolean; available: boolean; reason: string | null; sentLast10Min: number; attemptedLast10Min: number; maxPer10Min: number; suppressed: number; lastError: string | null };
+
+  const NEAR_LIQ: MockState['positions'] = [{ coin: 'ETH', szi: '0.5', entryPx: '1700', positionValue: String(0.5 * ETH_MARK), unrealizedPnl: '-7.7', liquidationPx: '1640' }];
+  const AT_STOP: MockState['positions'] = [{ coin: 'ETH', szi: '-0.5', entryPx: '1620', positionValue: String(0.5 * ETH_MARK), unrealizedPnl: '-30.4', liquidationPx: null }];
+  const AT_PROFIT: MockState['positions'] = [{ coin: 'ETH', szi: '0.5', entryPx: '1560', positionValue: String(0.5 * ETH_MARK), unrealizedPnl: '62.3', liquidationPx: null }];
+  const SENT: AlertTelegramDm = { attempted: true, delivered: true, error: null, skippedReason: null };
+  const skipped = (skippedReason: AlertTelegramDm['skippedReason']): AlertTelegramDm => ({ attempted: false, delivered: null, error: null, skippedReason });
+
+  const alertDmHealth = async (h: Harness) => (await api<{ alertDm: AlertDmHealth }>(h, 'GET', '/api/health')).data.alertDm;
+  const guardianRows = async (h: Harness) => (await api<{ alerts: GuardianRow[] }>(h, 'GET', '/api/guardian')).data.alerts;
+  /** Creates an ETH alert above the current mid and moves the mid past it. */
+  async function armPriceAlert(h: Harness, target = 1700): Promise<PriceAlert> {
+    const created = await api<{ alert: PriceAlert }>(h, 'POST', '/api/alerts', { coin: 'ETH', targetPx: target, direction: 'ABOVE' });
+    expect(created.status).toBe(200);
+    return created.data.alert;
+  }
+
+  it('a fired price alert is sent to the paired owner, after the event reached the glasses', async () => {
+    const h = await startHarness({ telegram: true });
+    await pairViaTelegram(h);
+    const stream = await openStream(h);
+    const alert = await armPriceAlert(h);
+
+    // Hold the Telegram send open: the realtime event must not wait for it.
+    let release: (r: SendResult) => void = () => undefined;
+    vi.mocked(h.tg!.port.sendReply).mockImplementationOnce(async (chatId, text) => {
+      h.tg!.sent.push({ chatId, text });
+      return new Promise<SendResult>((resolve) => (release = resolve));
+    });
+    h.state.ethMark = 1702.4;
+    const running = h.glint.runPriceAlertsOnce();
+    expect(await stream.waitFor('price_alert', 1)).toBe(true);
+    expect(stream.events<PriceAlertEvent>('price_alert')[0].telegramDm).toEqual({ attempted: true, delivered: null, error: null, skippedReason: null });
+    expect(stream.events('alert_dm')).toHaveLength(0);
+
+    release({ ok: true, messageId: 1, chatId: '77', date: 1 });
+    const fired = await running;
+    expect(fired).toHaveLength(1);
+    expect(fired[0].telegramDm).toEqual(SENT);
+    expect(h.tg!.sent).toEqual([{ chatId: 77, text: 'Glint: ETH crossed above $1,700, now $1,702.' }]);
+    expect(await stream.waitFor('alert_dm', 1)).toBe(true);
+    expect(stream.events<AlertDmResultEvent>('alert_dm')).toEqual([{ source: 'price_alert', alertId: alert.id, telegramDm: SENT }]);
+
+    // Fired once, messaged once.
+    expect(await h.glint.runPriceAlertsOnce()).toEqual([]);
+    expect(h.tg!.sent).toHaveLength(1);
+    expect(await alertDmHealth(h)).toMatchObject({ enabled: true, available: true, reason: null, sentLast10Min: 1, attemptedLast10Min: 1, suppressed: 0, lastError: null });
+    await stream.close();
+  });
+
+  it('an urgent guardian alert is sent once per emitted alert: near liquidation and stop level', async () => {
+    const h = await startHarness({ telegram: true, positions: NEAR_LIQ });
+    await pairViaTelegram(h);
+    const stream = await openStream(h);
+    expect((await h.glint.runGuardianOnce()).map((a) => a.kind)).toEqual(['LIQ_NEAR']);
+    expect(h.tg!.sent).toEqual([{ chatId: 77, text: 'Glint: ETH LONG is 2.6% from liquidation ($1,640). Open Glint on your glasses to close.' }]);
+    const rows = await guardianRows(h);
+    expect(rows[0].telegramDm).toEqual(SENT);
+    expect(await stream.waitFor('alert_dm', 1)).toBe(true);
+    expect(stream.events<GuardianRow>('guardian')[0]).toMatchObject({ alertId: rows[0].alertId, telegramDm: { attempted: true, delivered: null } });
+    expect(stream.events<AlertDmResultEvent>('alert_dm')[0]).toEqual({ source: 'guardian', alertId: rows[0].alertId, telegramDm: SENT });
+
+    // Still near liquidation on the next polls: the guardian cooldown emits nothing, so no message.
+    expect(await h.glint.runGuardianOnce()).toEqual([]);
+    expect(await h.glint.runGuardianOnce()).toEqual([]);
+    expect(h.tg!.sent).toHaveLength(1);
+    await stream.close();
+
+    const stop = await startHarness({ telegram: true, positions: AT_STOP });
+    await pairViaTelegram(stop);
+    expect((await stop.glint.runGuardianOnce()).map((a) => a.kind)).toEqual(['PNL_STOP']);
+    expect(stop.tg!.sent).toEqual([{ chatId: 77, text: 'Glint: ETH SHORT hit your stop level (-$30). Open Glint on your glasses to close.' }]);
+    for (const m of [...h.tg!.sent, ...stop.tg!.sent]) {
+      expect(m.text).toMatch(/^[\x20-\x7E]+$/);
+      expect(m.text.length).toBeLessThanOrEqual(120);
+      expect(m.replyTo).toBeUndefined();
+    }
+  });
+
+  it('a profit-level alert reaches the glasses but is not messaged', async () => {
+    const h = await startHarness({ telegram: true, positions: AT_PROFIT });
+    await pairViaTelegram(h);
+    expect((await h.glint.runGuardianOnce()).map((a) => a.kind)).toEqual(['PNL_TP']);
+    expect(h.tg!.sent).toEqual([]);
+    expect((await guardianRows(h))[0].telegramDm).toEqual(skipped('NOT_URGENT'));
+    expect(await alertDmHealth(h)).toMatchObject({ available: true, sentLast10Min: 0, attemptedLast10Min: 0, suppressed: 0 });
+  });
+
+  it('nothing is sent in demo pairing or without a bot, and the payload says why', async () => {
+    const h = await startHarness({ positions: NEAR_LIQ });
+    expect(await alertDmHealth(h)).toMatchObject({ enabled: true, available: false, reason: 'NO_TELEGRAM_BOT' });
+    await pairDemo(h);
+    expect(h.glint.getPairing()).toMatchObject({ paired: true, demo: true, telegramUserId: null });
+    await armPriceAlert(h);
+    h.state.ethMark = 1702.4;
+    const fired = await h.glint.runPriceAlertsOnce();
+    expect(fired[0].telegramDm).toEqual(skipped('NO_TELEGRAM_BOT'));
+    await h.glint.runGuardianOnce();
+    expect((await guardianRows(h))[0].telegramDm).toEqual(skipped('NO_TELEGRAM_BOT'));
+    expect(await alertDmHealth(h)).toMatchObject({ enabled: true, available: false, reason: 'NO_TELEGRAM_BOT', sentLast10Min: 0, attemptedLast10Min: 0 });
+  });
+
+  it('nothing is sent while unpaired, and never to a user who is not the paired owner', async () => {
+    const h = await startHarness({ telegram: true, positions: NEAR_LIQ });
+    expect(await alertDmHealth(h)).toMatchObject({ enabled: true, available: false, reason: 'NOT_PAIRED' });
+    await h.glint.runGuardianOnce();
+    expect((await guardianRows(h))[0].telegramDm).toEqual(skipped('NOT_PAIRED'));
+
+    // Paired, an alert is armed, then the glasses are unpaired before it fires.
+    await pairViaTelegram(h);
+    expect(await alertDmHealth(h)).toMatchObject({ available: true, reason: null });
+    await armPriceAlert(h);
+    expect((await api(h, 'DELETE', '/api/pair')).status).toBe(200);
+    h.state.ethMark = 1702.4;
+    expect((await h.glint.runPriceAlertsOnce())[0].telegramDm).toEqual(skipped('NOT_PAIRED'));
+    expect(h.tg!.sent).toEqual([]);
+
+    // A message only ever goes to the paired user id, and only while that id is an owner.
+    const other = await startHarness({ telegram: true, positions: NEAR_LIQ, env: { GLINT_TELEGRAM_OWNER_IDS: '77' } });
+    await pairViaTelegram(other);
+    await other.glint.runGuardianOnce();
+    expect(other.tg!.sent.map((m) => m.chatId)).toEqual([77]);
+  });
+
+  it('the wearer can turn it off in the Mini App, and back on', async () => {
+    const h = await startHarness({ telegram: true, positions: NEAR_LIQ });
+    await pairViaTelegram(h);
+    const state = await api<{ settings: MiniAppSettings; alertDmOperatorEnabled: boolean }>(h, 'GET', '/api/miniapp/state', undefined, miniAppAuth());
+    expect(state.data.settings.alerts).toEqual({ telegramDm: true });
+    expect(state.data.alertDmOperatorEnabled).toBe(true);
+
+    const saved = await api<{ settings: MiniAppSettings; adjusted: string[] }>(h, 'POST', '/api/miniapp/settings', { settings: settingsWith({ alerts: { telegramDm: false } }) }, miniAppAuth());
+    expect(saved.data.settings.alerts).toEqual({ telegramDm: false });
+    expect(saved.data.adjusted).toEqual([]);
+    expect(await alertDmHealth(h)).toMatchObject({ enabled: false, available: false, reason: 'SETTING_OFF' });
+    await h.glint.runGuardianOnce();
+    await armPriceAlert(h);
+    h.state.ethMark = 1702.4;
+    expect((await h.glint.runPriceAlertsOnce())[0].telegramDm).toEqual(skipped('SETTING_OFF'));
+    expect((await guardianRows(h))[0].telegramDm).toEqual(skipped('SETTING_OFF'));
+    expect(h.tg!.sent).toEqual([]);
+
+    // A client from before the field existed saves without it: the choice is kept.
+    const { alerts: _alerts, ...legacy } = settingsWith({});
+    const kept = await api<{ settings: MiniAppSettings }>(h, 'POST', '/api/miniapp/settings', { settings: legacy }, miniAppAuth());
+    expect(kept.data.settings.alerts).toEqual({ telegramDm: false });
+
+    await api(h, 'POST', '/api/miniapp/settings', { settings: settingsWith({ alerts: { telegramDm: true } }) }, miniAppAuth());
+    await armPriceAlert(h, 1710);
+    h.state.ethMark = 1711;
+    expect((await h.glint.runPriceAlertsOnce())[0].telegramDm).toEqual(SENT);
+    expect(h.tg!.sent.map((m) => m.text)).toEqual(['Glint: ETH crossed above $1,710, now $1,711.']);
+  });
+
+  it('the operator can force it off with GLINT_ALERT_TELEGRAM_DM (0 / false), whatever the user setting says', async () => {
+    for (const flag of ['0', 'false']) {
+      const h = await startHarness({ telegram: true, positions: NEAR_LIQ, env: { GLINT_ALERT_TELEGRAM_DM: flag } });
+      await pairViaTelegram(h);
+      expect(await alertDmHealth(h)).toMatchObject({ enabled: false, available: false, reason: 'OPERATOR_OFF' });
+      await h.glint.runGuardianOnce();
+      expect((await guardianRows(h))[0].telegramDm).toEqual(skipped('OPERATOR_OFF'));
+      expect(h.tg!.sent).toEqual([]);
+      const state = await api<{ settings: MiniAppSettings; alertDmOperatorEnabled: boolean }>(h, 'GET', '/api/miniapp/state', undefined, miniAppAuth());
+      expect(state.data.settings.alerts.telegramDm).toBe(true);
+      expect(state.data.alertDmOperatorEnabled).toBe(false);
+      h.glint.start();
+      expect(h.logs.find((l) => l.includes('alert-dm='))).toContain('alert-dm=off (GLINT_ALERT_TELEGRAM_DM)');
+    }
+    // Any other value (and unset) leaves it on.
+    const on = await startHarness({ telegram: true, positions: NEAR_LIQ, env: { GLINT_ALERT_TELEGRAM_DM: '1' } });
+    await pairViaTelegram(on);
+    await on.glint.runGuardianOnce();
+    expect(on.tg!.sent).toHaveLength(1);
+  });
+
+  it(`sends at most ${ALERT_DM_LIMIT.max} messages per 10 minutes and counts what it held back`, async () => {
+    const h = await startHarness({ telegram: true });
+    await pairViaTelegram(h);
+    const total = ALERT_DM_LIMIT.max + 2;
+    for (let i = 0; i < total; i += 1) await armPriceAlert(h, 1700 + i);
+    h.state.ethMark = 1750;
+    const fired = await h.glint.runPriceAlertsOnce();
+    expect(fired).toHaveLength(total);
+    expect(fired.filter((e) => e.telegramDm?.delivered === true)).toHaveLength(ALERT_DM_LIMIT.max);
+    expect(fired.filter((e) => e.telegramDm?.skippedReason === 'RATE_LIMITED')).toHaveLength(2);
+    expect(h.tg!.sent).toHaveLength(ALERT_DM_LIMIT.max);
+    expect(new Set(h.tg!.sent.map((m) => m.text)).size).toBe(ALERT_DM_LIMIT.max);
+    expect(await alertDmHealth(h)).toEqual({ enabled: true, available: false, reason: 'RATE_LIMITED', sentLast10Min: ALERT_DM_LIMIT.max, attemptedLast10Min: ALERT_DM_LIMIT.max, maxPer10Min: ALERT_DM_LIMIT.max, suppressed: 2, lastError: null });
+
+    // The window moves on: messages are sent again, the count of held-back alerts stays.
+    h.clock.offset += ALERT_DM_LIMIT.windowMs + 1;
+    expect(await alertDmHealth(h)).toMatchObject({ available: true, reason: null, sentLast10Min: 0, attemptedLast10Min: 0, suppressed: 2 });
+    await armPriceAlert(h, 1760);
+    h.state.ethMark = 1761;
+    expect((await h.glint.runPriceAlertsOnce())[0].telegramDm).toEqual(SENT);
+    expect(h.tg!.sent).toHaveLength(ALERT_DM_LIMIT.max + 1);
+  });
+
+  it('a failing send is reported in the payload and does not break the alert loops', async () => {
+    const h = await startHarness({ telegram: true, positions: NEAR_LIQ });
+    await pairViaTelegram(h);
+    const stream = await openStream(h);
+
+    // Telegram refuses (the wearer never started the bot).
+    vi.mocked(h.tg!.port.sendReply).mockResolvedValueOnce({ ok: false, error: 'Forbidden: bot was blocked by the user', errorCode: 403 });
+    expect(await h.glint.runGuardianOnce()).toHaveLength(1);
+    const failed: AlertTelegramDm = { attempted: true, delivered: false, error: 'Forbidden: bot was blocked by the user', skippedReason: null };
+    const rows = await guardianRows(h);
+    expect(rows[0].telegramDm).toEqual(failed);
+    expect(await stream.waitFor('guardian', 1)).toBe(true);
+    expect(await stream.waitFor('alert_dm', 1)).toBe(true);
+    expect(stream.events<AlertDmResultEvent>('alert_dm')[0]).toEqual({ source: 'guardian', alertId: rows[0].alertId, telegramDm: failed });
+
+    // The transport throws, with the bot token in its message: reported, without the token.
+    const alert = await armPriceAlert(h);
+    vi.mocked(h.tg!.port.sendReply).mockRejectedValueOnce(new Error(`fetch failed for https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`));
+    h.state.ethMark = 1702.4;
+    const fired = await h.glint.runPriceAlertsOnce();
+    expect(fired).toHaveLength(1);
+    expect(fired[0].alert).toMatchObject({ id: alert.id, status: 'TRIGGERED' });
+    expect(fired[0].telegramDm).toEqual({ attempted: true, delivered: false, error: 'fetch failed for https://api.telegram.org/bot[token]/sendMessage', skippedReason: null });
+    expect(await stream.waitFor('price_alert', 1)).toBe(true);
+    expect(h.tg!.sent).toEqual([]);
+    const health = await alertDmHealth(h);
+    expect(health).toMatchObject({ available: true, sentLast10Min: 0, attemptedLast10Min: 2, lastError: 'fetch failed for https://api.telegram.org/bot[token]/sendMessage' });
+    expect(JSON.stringify(health)).not.toContain(BOT_TOKEN);
+    expect(h.logs.join('\n')).not.toContain(BOT_TOKEN);
+    // A failed alert is not retried (one message per alert id), and nothing fake is recorded.
+    expect(await h.glint.runPriceAlertsOnce()).toEqual([]);
+    expect(await h.glint.runGuardianOnce()).toEqual([]);
+
+    // Both loops keep working: the next alert is delivered.
+    await armPriceAlert(h, 1710);
+    h.state.ethMark = 1711;
+    expect((await h.glint.runPriceAlertsOnce())[0].telegramDm).toEqual(SENT);
+    expect(h.tg!.sent).toHaveLength(1);
+    await stream.close();
+  });
+});
+
 /* ------------------------------ sizing ----------------------------------- */
 
 describe('size by the sender record', () => {
@@ -1242,13 +1486,20 @@ describe('settings store and health', () => {
     };
     fs.writeFileSync(filePath, JSON.stringify(old));
     const store = createSettingsStore({ filePath, ceilings: resolveCeilings({}) });
-    expect(store.get().settings).toEqual({ ...old.settings, sizing: { byRecord: true } });
+    expect(store.get().settings).toEqual({ ...old.settings, sizing: { byRecord: true }, alerts: { telegramDm: true } });
     expect(store.get().followedChatIds).toEqual(['-1001']);
 
     // The choice is persisted and survives a restart.
     store.saveSettings({ ...store.get().settings, sizing: { byRecord: false } }, resolveCeilings({}));
     expect(JSON.parse(fs.readFileSync(filePath, 'utf8')).settings.sizing).toEqual({ byRecord: false });
     expect(createSettingsStore({ filePath, ceilings: resolveCeilings({}) }).get().settings.sizing).toEqual({ byRecord: false });
+
+    // Same for the alert message setting, added after sizing.
+    store.saveSettings({ ...store.get().settings, alerts: { telegramDm: false } }, resolveCeilings({}));
+    expect(JSON.parse(fs.readFileSync(filePath, 'utf8')).settings.alerts).toEqual({ telegramDm: false });
+    const reloaded = createSettingsStore({ filePath, ceilings: resolveCeilings({}) }).get().settings;
+    expect(reloaded.alerts).toEqual({ telegramDm: false });
+    expect(reloaded.sizing).toEqual({ byRecord: false });
   });
 
   it('health reports the assistant provider, the TON wallet and the active price alerts', async () => {
