@@ -1,15 +1,73 @@
 /*
- * Glint type: IBM Plex (SIL OFL 1.1, see landing/fonts/OFL.txt), self-hosted.
- * --------------------------------------------------------------------------
- * Shared by the landing page and the glasses console. One copy of each file
- * lives in landing/fonts/; Vite fingerprints them into assets/ at build time.
- * Only the seven weights the two pages use are declared.
+ * Glint type, self-hosted (no external URLs: the app ships inside a glasses
+ * package that is scanned for them). Files live in landing/fonts/, copied from
+ * the @fontsource packages in devDependencies; licences sit next to them
+ * (OFL-Geist.txt, OFL-Instrument-Serif.txt, OFL-IBM-Plex.txt).
  *
- *   IBM Plex Sans            400, 500, 600   body, UI
- *   IBM Plex Sans Condensed  500, 600        headings, section numbers
- *   IBM Plex Mono            400, 500        labels, data, the G2 display
+ *   Geist             300, 400, 500, 600   headlines (300), body and UI
+ *   Instrument Serif  400 italic, 400      the one accent word in a headline
+ *   IBM Plex Mono     400, 500             labels, data, the G2 display
+ *   IBM Plex Sans / Condensed              legacy faces, kept so old rules resolve
  */
 
+@font-face {
+  font-family: "Geist";
+  src: url("../../landing/fonts/geist-sans-latin-300-normal.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist";
+  src: url("../../landing/fonts/geist-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist";
+  src: url("../../landing/fonts/geist-sans-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist";
+  src: url("../../landing/fonts/geist-sans-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("../../landing/fonts/instrument-serif-latin-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("../../landing/fonts/instrument-serif-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("../../landing/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("../../landing/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Legacy faces. Not referenced by the token families any more. */
 @font-face {
   font-family: "IBM Plex Sans";
   src: url("../../landing/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
@@ -42,20 +100,6 @@
   font-family: "IBM Plex Sans Condensed";
   src: url("../../landing/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2") format("woff2");
   font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "IBM Plex Mono";
-  src: url("../../landing/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "IBM Plex Mono";
-  src: url("../../landing/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
-  font-weight: 500;
   font-style: normal;
   font-display: swap;
 }

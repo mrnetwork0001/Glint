@@ -1,47 +1,57 @@
 /*
- * Glint design tokens
- * --------------------------------------------------------------------------
- * Shared by the landing page (the operating manual) and the glasses console
- * (the instrument panel it describes). Load after src/design/fonts.css and
- * before any page CSS:
- *   <link rel="stylesheet" href="/src/design/fonts.css" />
- *   <link rel="stylesheet" href="/src/design/tokens.css" />
- *
- * Principles: "field manual"
- *   - Warm paper and near-black ink do the work. Rules, not cards or shadows.
- *   - Signal orange marks numbers, callouts and figure markers. Deep blue is
- *     for dimension lines and focus. Nothing else gets an accent colour,
- *     except deep green / deep red for gains and losses, always with a sign.
- *   - The G2 display is the only dark object, and the only place phosphor
- *     green (--g2-*) appears.
- *   - IBM Plex: Sans for text, Sans Condensed for headings and section
- *     numbers, Mono for labels, data and the display.
+ * Glint design tokens: "dark glass"
+ * 1. A near-black, slightly warm ground with bone-white text. Content sits in
+ *    cells that share 1px hairlines; no shadows, glows, gradients or big radii.
+ * 2. Headlines are Geist 300, large and tightly tracked, with at most one word
+ *    in Instrument Serif italic in the accent. Labels are IBM Plex Mono caps.
+ * 3. One accent: signal orange (--accent). Gain / loss / warning colours are
+ *    always paired with a sign or a word, never colour alone.
+ * 4. Phosphor green (--g2-*) exists only inside the glasses display, on --g2-black.
+ * 5. Load after src/design/fonts.css and before page CSS. Older names (--paper,
+ *    --ink, --signal ...) are kept as aliases of the new tokens.
  */
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 
-  /* ---- Paper and ink ---- */
-  --paper: #f2efe8;
-  --paper-2: #e9e5dc;
-  --paper-3: #dfdace;
-  --ink: #1b1a17;
-  --ink-2: #47443e;
-  --ink-3: #69655d;        /* 4.9:1 on paper */
-  --rule: #1b1a17;
-  --rule-soft: #c9c3b6;
-  --rule-faint: #e3ded4;
+  /* ---- Surfaces ---- */
+  --surface-page: #0c0b09;      /* the ground */
+  --surface-raised: #14120f;    /* a cell that needs to lift off the ground */
+  --surface-raised-2: #1b1916;  /* hover / pressed / selected cell */
+  --surface-sunken: #080706;    /* wells, inputs, code */
+  --surface-display: #000000;   /* the G2 glass: the only pure black */
+  --surface-inverse: #ece6d9;   /* bone fill (primary-on-dark buttons) */
 
-  /* ---- Accents ---- */
-  --signal: #d2440f;       /* callouts, figure markers. 4.8:1 on paper (large / UI only) */
-  --signal-strong: #b13a0c;/* orange text and fills. 5.6:1 on paper, 6:1 under white text */
-  --blue: #1f48a3;         /* dimension lines, focus. 7.6:1 on paper */
-  --pos: #1e6b3d;          /* gains, passed. 5.7:1 on paper */
-  --neg: #a8261b;          /* losses, blocked. 6.2:1 on paper */
+  /* ---- Text (contrast on --surface-page) ---- */
+  --text-strong: #f1ece1;       /* headlines. 16.6:1 */
+  --text-body: #c9c3b6;         /* paragraphs. 11.1:1 */
+  --text-muted: #9a9488;        /* secondary, captions. 6.5:1 */
+  --text-faint: #878175;        /* eyebrow numbers, quiet labels. 5.0:1 (4.8:1 on raised) */
+  --text-inverse: #0c0b09;      /* on --surface-inverse */
+
+  /* ---- Rules ---- */
+  --line: #2a2723;              /* hairline between cells */
+  --line-faint: #1b1916;        /* background grid, inner dividers */
+  --line-strong: #4a453d;       /* emphasised rule, control borders (3:1 UI) */
+  --line-bright: #8b857a;       /* fine line work in illustrations */
+
+  /* ---- Accent: signal orange ---- */
+  --accent: #f26a2e;            /* 6.4:1 on page. Text, marks, primary fill */
+  --accent-hover: #ff7f45;
+  --accent-dim: #8a3d1c;        /* accent rules, inactive ticks (decorative) */
+  --accent-wash: rgba(242, 106, 46, 0.1); /* flat tint behind a selected cell */
+  --on-accent: #140a04;         /* text on an --accent fill. 6.3:1 */
+
+  /* ---- Semantic (always with a sign or a word) ---- */
+  --positive: #6fcf97;          /* gains, passed. 10.2:1 */
+  --negative: #f0705f;          /* losses, blocked. 6.6:1 */
+  --warning: #e3b341;           /* caution, testnet. 9.9:1 */
+  --info: #9db4cc;              /* dimension lines, neutral notes. 8.9:1 */
+  --focus: #f1ece1;             /* focus ring: 2px solid, 2px offset */
 
   /* ---- G2 phosphor (inside the display only) ----
    * The G2 panel is 16-level monochrome green. These map to the HUD's
-   * textColor levels (4 = brightest). Use on pure black (--g2-black). */
+   * textColor levels (4 = brightest). Use on --g2-black only. */
   --g2-black: #000000;
   --g2-phosphor: #4df08f;          /* level 4: primary text */
   --g2-phosphor-3: #3cc474;        /* level 3: headers */
@@ -49,37 +59,58 @@
   --g2-phosphor-1: #18502f;        /* level 1: rules, dim marks */
   --g2-phosphor-0: #0b2416;        /* faint fill */
 
+  /* ---- Legacy aliases (names used by existing page CSS) ---- */
+  --paper: var(--surface-page);
+  --paper-2: var(--surface-raised);
+  --paper-3: var(--surface-raised-2);
+  --ink: var(--text-strong);
+  --ink-2: var(--text-body);
+  --ink-3: var(--text-muted);
+  --rule: var(--line-strong);
+  --rule-soft: var(--line);
+  --rule-faint: var(--line-faint);
+  --signal: var(--accent);
+  --signal-strong: var(--accent);
+  --blue: var(--info);
+  --pos: var(--positive);
+  --neg: var(--negative);
+
   /* ---- Type families (faces in src/design/fonts.css) ---- */
-  --font-text: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
-  --font-cond: "IBM Plex Sans Condensed", "IBM Plex Sans", "Arial Narrow", sans-serif;
-  --font-code: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: "Geist", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-display: var(--font-sans);                 /* headlines: weight 300 */
+  --font-serif: "Instrument Serif", "Iowan Old Style", Georgia, serif; /* accent word, italic */
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-text: var(--font-sans);   /* legacy */
+  --font-cond: var(--font-sans);   /* legacy: was Plex Condensed */
+  --font-code: var(--font-mono);   /* legacy */
 
   /* ---- Type scale ---- */
-  --text-2xs: 0.6875rem;  /* 11 - eyebrow labels */
-  --text-xs: 0.75rem;     /* 12 - meta, captions */
+  --text-2xs: 0.6875rem;  /* 11 - mono eyebrow labels */
+  --text-xs: 0.75rem;     /* 12 - meta, captions, tags */
   --text-sm: 0.875rem;    /* 14 - secondary UI, table cells */
   --text-base: 1rem;      /* 16 - body */
   --text-md: 1.125rem;    /* 18 - lead body */
-  --text-lg: 1.25rem;     /* 20 - small headings */
+  --text-lg: 1.25rem;     /* 20 - cell headings */
   --text-xl: 1.5rem;      /* 24 */
-  --text-2xl: clamp(1.75rem, 1.4rem + 1.2vw, 2.25rem);   /* 28-36 section titles */
-  --text-3xl: clamp(2.25rem, 1.6rem + 2.6vw, 3.5rem);    /* 36-56 */
-  --text-4xl: clamp(2.25rem, 1.4rem + 3.9vw, 4.25rem);   /* 36-68 hero */
+  --text-2xl: clamp(1.75rem, 1.4rem + 1.2vw, 2.25rem);   /* 28-36 sub-section titles */
+  --text-3xl: clamp(2.25rem, 1.5rem + 3vw, 4rem);        /* 36-64 section titles */
+  --text-4xl: clamp(2.75rem, 1.2rem + 6.2vw, 6.5rem);    /* 44-104 hero */
 
+  --weight-light: 300;     /* display headlines */
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --weight-bold: 700;
+  --weight-bold: 600;      /* legacy: nothing is heavier than 600 */
 
-  --leading-tight: 1.04;   /* display headlines */
-  --leading-snug: 1.2;     /* headings */
+  --leading-tight: 0.98;   /* display headlines */
+  --leading-snug: 1.15;    /* headings */
   --leading-normal: 1.5;   /* body */
   --leading-relaxed: 1.65; /* long-form */
 
-  --tracking-display: -0.035em;
-  --tracking-heading: -0.02em;
-  --tracking-body: -0.005em;
-  --tracking-eyebrow: 0.08em;   /* only for tiny uppercase labels */
+  --tracking-display: -0.045em;
+  --tracking-heading: -0.03em;
+  --tracking-body: -0.006em;
+  --tracking-eyebrow: 0.14em;   /* mono uppercase labels only */
 
   /* ---- Spacing (4px base) ---- */
   --space-0: 0;
@@ -98,7 +129,14 @@
   --space-20: 5rem;      /* 80 */
   --space-24: 6rem;      /* 96 */
   --space-32: 8rem;      /* 128 */
-  --space-section: clamp(4.5rem, 3rem + 5vw, 7.5rem); /* vertical rhythm between page sections */
+  --space-section: clamp(5rem, 3rem + 7vw, 10rem); /* vertical rhythm between page sections */
+  --cell-pad: clamp(1.25rem, 0.9rem + 1.2vw, 2rem); /* padding inside a hairline cell */
+
+  /* ---- Radii: nearly square ---- */
+  --radius-0: 0;
+  --radius-xs: 2px;    /* tags, inputs, buttons */
+  --radius-sm: 4px;    /* the display glass, menus */
+  --radius-pill: 999px;/* status dots and the nav pill only */
 
   /* ---- Layout ---- */
   --container-sm: 40rem;   /* 640 - text columns */
@@ -110,6 +148,7 @@
      ((viewport - container) / 2), never below 1rem. */
   --page-inset-lg: max(1rem, calc(var(--gutter) / 2), calc((100vw - var(--container-lg)) / 4));
   --page-inset-xl: max(1rem, calc(var(--gutter) / 2), calc((100vw - var(--container-xl)) / 4));
+  --grid-unit: 4rem;       /* pitch of the faint background grid */
 
   /* ---- Motion ---- */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -117,6 +156,7 @@
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-slow: 360ms;
+  --duration-slower: 700ms;  /* display frame changes, line drawing */
 
   /* ---- Z-index ---- */
   --z-base: 0;
@@ -131,5 +171,6 @@
     --duration-fast: 0ms;
     --duration-base: 0ms;
     --duration-slow: 0ms;
+    --duration-slower: 0ms;
   }
 }
