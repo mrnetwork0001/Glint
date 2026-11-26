@@ -2528,9 +2528,10 @@ export class GlintHudController {
             : t.error === 'AUDIO_TOO_LONG'
               ? 'Keep commands under 10 seconds.'
               : '';
+      const unpaired = t.error === 'SESSION_REQUIRED' || t.error === 'SESSION_INVALID';
       return {
-        header: `VOICE FAILED: ${t.error}`,
-        lines: [...wrapG2Lines(t.message, G2_DISPLAY.CONTENT_WIDTH, 3), hint, 'No command was compiled.'].filter((l) => l.length > 0),
+        header: unpaired ? 'VOICE NEEDS PAIRING' : `VOICE FAILED: ${t.error}`,
+        lines: [...failureLines(t, 'Speech-to-text failed.'), hint, 'No command was compiled.'].filter((l) => l.length > 0),
         footer: hints('HOLD retry', `TAP ${this.backHint()}`),
       };
     }

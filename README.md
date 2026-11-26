@@ -410,6 +410,10 @@ Enable developer mode in the Even Realities app and run `npm run qr`. Glint has 
 
 ## 6. What has been verified, and how
 
+**Official Even Hub simulator (2026-11-26).** Glint was loaded in `@evenrealities/evenhub-simulator` 0.9.5 and driven through its automation API: signal card, drafts, safety check, cancel, swipe, the five-item menu, the wallet frame and hold-to-talk. Every frame rendered within 576 x 288, the simulator console showed no errors from the app, the long press and its release both reached the app, and microphone PCM arrived. The card on screen was a real message read from a Telegram group by the bot. Captures are in [docs/simulator/](./docs/simulator/). The simulator's font rendering differs from the hardware, so this checks layout and logic, not the firmware font.
+
+![Signal card in the Even Hub simulator](./docs/simulator/01-signal-card.png)
+
 **Automated tests.** `npx vitest run` on 2026-11-26: **19 test files, 769 tests: 768 passed, 1 skipped.** The skipped one is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). Every external call in the other tests is mocked: Telegram, Hyperliquid, Polymarket, Groq and OpenAI Whisper, the Anthropic Messages API (an injected `fetch` under the official SDK), Groq chat completions and toncenter. So the tests prove the logic and the request shapes, not the upstream services.
 
 | Area | Test file | Tests |
