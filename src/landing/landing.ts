@@ -58,13 +58,13 @@ const FLOW: Record<FlowStep, FullFrame> = {
     kind: 'full',
     hdr: '@MacroDesk | Daos Hub Macro Desk 1/4',
     main: [
-      '"ETH breaking 3,450 on ETF inflow - adding 2x long"',
-      'ETH $3452.4 +4.8% | You: LONG 0.18 +$312',
-      'Odds 68c (+9c 1h): ETH > $4k Dec 2026',
-      { t: '2nd opinion on LONG: SUPPORTS (caller 70%, odds 68c)', l: 3 },
+      'FOLLOW: caller 7/10, odds agree',
+      { t: '"ETH breaking 3,450 on ETF inflow - adding 2x long"', l: 3 },
+      { t: 'ETH $3452.4 +4.8% | You: LONG 0.18 +$312', l: 3 },
+      { t: 'Odds 68c (+9c 1h): ETH > $4k Dec 2026', l: 3 },
     ],
     ftr: 'TAP drafts  SWIPE next  HOLD voice',
-    caption: "The message, the live price, your position, the odds and a second opinion that carries the sender's record, in four lines.",
+    caption: "The verdict first, with the sender's record in it, then the message, the live price, your position and the odds, in four lines.",
     duration: 4600,
   },
   drafts: {
@@ -87,12 +87,12 @@ const FLOW: Record<FlowStep, FullFrame> = {
     main: [
       'HL TESTNET BUY $250 ETH ~$3461.0 2x ISO',
       { t: 'AUTO TP +3% (~$3556.0) / SL -1.5% (~$3400.6)', l: 3 },
-      { t: '2nd opinion on LONG: SUPPORTS (caller 70%, odds 68c)', l: 3 },
+      { t: 'FOLLOW: caller 7/10, odds agree', l: 3 },
       'TG: reply to @MacroDesk in the chat',
       { t: 'SERVER: RISK PASS: 9/9 CHECKS', l: 3 },
     ],
     ftr: 'TAP send (3s undo)  2x TAP cancel',
-    caption: 'Exactly what will be sent, with stop-loss, take-profit, the second opinion and the result of every check.',
+    caption: 'Exactly what will be sent, with stop-loss, take-profit, the verdict for this trade and the result of every check.',
     duration: 4200,
   },
   undo: undoFrame(UNDO_MS),
@@ -146,10 +146,11 @@ const STRIPS: Record<string, StripFrame> = {
     kind: 'strip',
     lines: [{ t: '@MacroDesk | Daos Hub Macro Desk 1/4', l: 2 }, 'Call LONG | caller 7/10 green 30d'],
   },
-  // Second opinion: 3 of 8 green is under the 45% line, which speaks against following the call.
+  // Verdict: 3 of 8 green is under the 45% line and this side pays funding, so more evidence is
+  // against the call than for it (buildCallVerdict in src/domain/call_verdict.ts).
   'strip-opinion': {
     kind: 'strip',
-    lines: [{ t: '@FastCalls | Alpha Desk 1/4', l: 2 }, '2nd opinion on LONG: AGAINST (caller 38%)'],
+    lines: [{ t: '@FastCalls | Alpha Desk 1/4', l: 2 }, 'SKIP: caller 3/8, funding against you'],
   },
   // Size by record: $250 default at 1x, and at 0.25x rounded down to a multiple of $5.
   'strip-size': {

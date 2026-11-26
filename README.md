@@ -33,9 +33,12 @@ Ring and temple input is slow, so every Glint action is one tap or one sentence.
 - **Receipt and threaded reply.** After the undo window the server signs the order and the bot replies in the Telegram thread with the real order id and a link to the Hyperliquid testnet explorer.
 
 ### Know before you act
-- **Sender track record.** Every directional call from a followed chat is stored and graded 4 hours later against Hyperliquid mainnet candles. The card shows it once: inside the second opinion (`caller 70%`) when there is one, otherwise on its own line, `Call LONG | caller 7/10 green 30d` or `Call LONG | caller has no graded calls`.
-- **Second opinion.** One line that checks the call against five pieces of evidence: the caller's graded record, hourly funding, Polymarket odds, 24h momentum and your own open position. The verdict is `SUPPORTS`, `MIXED`, `AGAINST` or `no data yet`, for example `2nd opinion on LONG: AGAINST (caller 38%, funding vs you)`. It is a count of rule-based stances (`src/domain/second_opinion.ts`), not a prediction and not advice.
+- **Verdict first.** The first line of every call is one you can act on at a glance: `FOLLOW: caller 7/10, odds agree`, `FOLLOW SMALL: caller unproven, odds agree`, `CAUTION: 24h -3.8% against you, odds agree`, `SKIP: caller 3/8, funding against you` or `NO DATA: nothing to check this call against`. It names at most two reasons, what argues against the trade first. The rules (`src/domain/call_verdict.ts`): more evidence against than for is `SKIP`; nothing against and a proven caller is `FOLLOW`, with any other caller `FOLLOW SMALL`; evidence on both sides is `CAUTION`, or `SKIP` when the caller's record is weak. It is advice from fixed rules: it counts evidence and does not predict the price.
+- **Sender track record.** Every directional call from a followed chat is stored and graded 4 hours later against Hyperliquid mainnet candles. The card shows it once: inside the verdict (`caller 7/10`, green of graded calls) when the verdict names the caller, otherwise on its own line, `Call LONG | caller 7/10 green 30d` or `Call LONG | caller has no graded calls`.
+- **Second opinion.** The evidence behind the verdict: five rule-based stances (for, against, neutral or no data) on the caller's graded record, hourly funding, Polymarket odds, 24h momentum and your own open position (`src/domain/second_opinion.ts`). The companion console lists all five with the server's sentence for each. A factor whose input is not live is `n/a`, never guessed.
+- **How did it go?** When a call you acted on has been graded, the glasses show a short result frame: `RESULT | ETH LONG`, the move over the grading window, and the caller's record after it. It never interrupts an action, and busy mode holds it for the catch-up summary. The console lists the latest results under Receipts.
 - **Size by the sender's record.** The one-tap entry size scales with the caller's graded hit rate: full size for a proven caller (5 or more graded calls, 60% or more green), half for a mixed one (45% or more), a quarter for a weak or unproven one. It only scales down from your default, which is already capped by your limit; a reduced size is never below Hyperliquid's $10 minimum; and an amount you say ("long eth 250") overrides it. The drafts frame shows why: `SIZE $60 = 0.25x | unproven caller (2 graded)`.
+- **Caller records in the group.** The bot is useful to everyone in a followed group, not only to the person wearing the glasses. `/record` shows your own graded calls in that group over the last 30 days, `/record @name` (or a reply to someone's message with `/record`) shows theirs, and `/leaderboard` ranks the callers with at least 3 graded calls, best hit rate first. The numbers come only from calls posted in that group. A sender with no graded calls gets "no graded calls yet", never a made-up rate. The commands are read-only and the bot answers at most once every 10 seconds per chat.
 
 ### Stay safe
 - **9 checks on the server.** The server ignores any price or size the glasses send, rebuilds the draft from its own data and runs 9 deterministic checks (section 2.3).
@@ -102,15 +105,15 @@ Every line is measured with `@evenrealities/pretext` before it is drawn. The bod
 
 ```
 [DEMO] @MacroDesk | DEMO Macro Desk 1/4
+CAUTION: 24h -3.8% against you, odds agree
 "ETH breaking resistance on ETF inflow surge - adding 2x long now"
 Call LONG | caller has no graded calls
 ETH $1632.2 -3.8% | You: no account set
 Odds 33.3c (+3c 1h): Will Ethereum dip to $1,500 in November?
-2nd opinion on LONG: MIXED (24h -3.8%, odds 33.3c, funding flat)
 TAP drafts  SWIPE next  HOLD voice
 ```
 
-The card reads top to bottom: the message, the price with your position, the odds, the second opinion. The caller line is there because this second opinion has no caller rate in it (the sender has no graded calls). When the opinion does carry the rate, for example `2nd opinion on LONG: MIXED (funding vs you, caller 70%)`, the caller line is left out and the card is 4 lines. A live Telegram card has no tag in the header; `[DEMO]` and `[MANUAL]` mark the cards that are not.
+The card reads top to bottom: the verdict, the message, the price with your position, the odds. The verdict is `CAUTION` here because the evidence is on both sides (the 24h move against a long, the odds for it) and the caller is unproven. The caller line is there because this verdict does not name the caller. When it does, for example `FOLLOW: caller 7/10, odds agree` or `FOLLOW SMALL: caller unproven, odds agree`, the caller line is left out and the card is 4 lines. A message with no direction and a payment request have no verdict: they show the message first, as before. A live Telegram card has no tag in the header; `[DEMO]` and `[MANUAL]` mark the cards that are not.
 
 When Polymarket has no matching market the card says `Odds: n/a (no market)`; nothing is invented. A YES price is read against the question: 33.3c YES on "dip to $1,500" gives the long side 66.7%, so the odds lean with a long here while the 24h move leans against it.
 
@@ -130,7 +133,7 @@ Lines longer than the display are cut by the pixel fit. Draft 2 becomes `Close 5
 
 **Voice.** Hold to talk, or pick Voice command in the glasses menu. The listening frame shows two example sentences per kind (`Trade: "Long ETH 250", "Close half"` and `Ask: "How is my ETH?", "Wallet"`). The glasses mic PCM (`bridge.audioControl`, `audioEvent.audioPcm`) is sent to the backend, wrapped as WAV and transcribed by Groq Whisper (`whisper-large-v3-turbo`; OpenAI `whisper-1` as fallback). The transcript is first classified by fixed rules (`src/domain/voice_intent.ts`): a question goes to Ask Glint, an alert request to the alert store, "wallet" to the wallet frame, "busy mode on" to busy mode, "summarize" to the thread summary. Everything else goes to the deterministic trade compiler (`src/domain/voice_compiler.ts`). An explicit reply ("reply ...", "tell him ...", "say ...", "message ...") always compiles to a Telegram reply, whatever words follow: "reply no thanks, I will close if it breaks" is a message, never a close order.
 
-**Safety gate, undo, receipt.** The gate shows the draft the server rebuilt, the stop-loss and take-profit prices, the second opinion for the direction this draft actually trades (trading against the caller flips the caller factor: `fading caller 70%`) and the server's verdict: `SERVER: RISK PASS: 9/9 CHECKS` on a pass (the size and leverage are on the first line of the gate), or the server's whole reason on a block. The footer says what a tap sends: `TAP send (3s undo)  2x TAP cancel`. A tap starts the countdown (header `SENDING IN 3..`, footer `2x TAP UNDO (nothing sent yet)`). Nothing is sent until it reaches 0. The receipt shows the real Hyperliquid order id, fill price, TP/SL prices, the explorer reference and whether the Telegram reply was delivered.
+**Safety gate, undo, receipt.** The gate shows the draft the server rebuilt, the stop-loss and take-profit prices, the verdict for the direction this draft actually trades (trading against the caller reads the record the other way, `SKIP: fading caller 7/10, odds agree`, and never earns a full `FOLLOW`) and the result of the server's checks: `SERVER: RISK PASS: 9/9 CHECKS` on a pass (the size and leverage are on the first line of the gate), or the server's whole reason on a block. The footer says what a tap sends: `TAP send (3s undo)  2x TAP cancel`. A tap starts the countdown (header `SENDING IN 3..`, footer `2x TAP UNDO (nothing sent yet)`). Nothing is sent until it reaches 0. The receipt shows the real Hyperliquid order id, fill price, TP/SL prices, the explorer reference and whether the Telegram reply was delivered.
 
 **Wallet (`WALLET`).** Header `WALLET | HL testnet $1,234.56 | uPnL +$34`, then one line per position, most dangerous first, for example `ETH LONG 0.5 +$26 LIQ [###-------] 8.2%`, then the TON line. It refreshes on open and every 10 s while open; a failed refresh replaces the view with the error instead of leaving stale balances on screen. Without an account it says `WALLET | no Hyperliquid account set`.
 
@@ -179,7 +182,7 @@ Errors use `{ ok: false, error: CODE, message }`. "Session" means `Authorization
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET /api/health` (`?probe=1`) | none | Which integrations are configured and live, effective limits, assistant provider |
-| `GET /api/stream` | none | Server-Sent Events: `hello`, `signal`, `digest`, `execution`, `guardian`, `position_closed`, `pairing`, `price_alert`, `alerts` |
+| `GET /api/stream` | none | Server-Sent Events: `hello`, `signal`, `digest`, `execution`, `guardian`, `position_closed`, `pairing`, `price_alert`, `alerts`, `call_outcome` |
 | `GET /api/signals`, `GET /api/digest`, `GET /api/polymarket?q=` | none | Cards, digest, one odds lookup |
 | `POST /api/signals/inject` | session | Manual test card, labelled `MANUAL`, never replied to |
 | `GET / POST / DELETE /api/pair` | none / code / session | Pairing state, pair with a 6-digit code, unpair |
@@ -191,6 +194,7 @@ Errors use `{ ok: false, error: CODE, message }`. "Session" means `Authorization
 | `GET /api/wallet` | none | `{ ok, wallet: WalletView }`; upstream failures are a status inside the view, never a 5xx |
 | `POST /api/ask` | session | `{ question (2 to 200 chars), signalId? }` -> `{ ok, answer: AskAnswer }`; `429 ASK_RATE_LIMITED` |
 | `POST /api/assist/thread` | session | `{ signalId }` -> `{ ok, thread: ThreadAssist }`; `404 SIGNAL_NOT_FOUND` |
+| `GET /api/outcomes` | none | The last 20 graded calls you acted on (the `call_outcome` payloads), newest first |
 | `GET /api/alerts` | none | Active alerts plus the last 20 closed ones |
 | `POST /api/alerts` | session | `{ text, signalId? }` or `{ coin, targetPx, direction? }`; `400 ALERT_UNPARSEABLE`, `409 ALERT_LIMIT`, `502 PRICE_UNAVAILABLE` |
 | `DELETE /api/alerts/:id` | session | Cancel an active alert |
@@ -421,8 +425,9 @@ Enable developer mode in the Even Realities app and run `npm run qr`. Glint has 
 | Voice routing (question, alert, wallet, busy, thread, trade, reply) | `tests/voice_intent.test.ts` | 150 |
 | Price alert parsing, evaluation and store | `tests/price_alerts.test.ts` | 62 |
 | Assistant: provider selection, tool loop, fallbacks, prompt-injection handling, thread validation | `tests/assistant.test.ts` | 55 |
-| HUD: wallet, ask, thread, price alert, busy mode frames and gestures, the reserved double tap on the feed, the 5-item menu, the text write limiter | `tests/hud_plus.test.ts` | 53 |
+| HUD: verdict-first card and gate, call results, wallet, ask, thread, price alert, busy mode frames and gestures, the reserved double tap on the feed, the 5-item menu, the text write limiter | `tests/hud_plus.test.ts` | 59 |
 | Second opinion | `tests/second_opinion.test.ts` | 51 |
+| Call verdict: every opinion x caller tier, reason order, line length, neutral and payment cards | `tests/call_verdict.test.ts` | 32 |
 | Wallet, ask, thread and alert routes, the alert loop, sizing and second opinion on the server | `tests/server_plus.test.ts` | 50 |
 | Telegram bot and pairing | `tests/telegram.test.ts` | 46 |
 | Wallet view and liquidation meter | `tests/wallet_view.test.ts` | 41 |
@@ -462,7 +467,7 @@ No latency or accuracy figures are claimed anywhere in this repository, because 
 - **Four coins.** ETH, SOL, BTC and TON.
 - **Memory.** Signals, executions, the pairing session, guardian state and chat history (last 40 messages per followed chat) are in memory and reset on restart. Settings, followed chats, the track record and price alerts are saved under `data/`.
 - **Undo is client-side.** The 3-second window runs on the glasses before anything is sent. There is no exchange-side cancel of a filled order; after that the only undo is a close. A guardian alert's one-tap close has no undo countdown.
-- **Second opinion and sizing are fixed rules.** Thresholds are constants in code (5 graded calls, 60% / 45% win rate, 0.5 bp per hour funding, a 10-point odds band, 3% momentum). They are a consistency check, not a model of the market.
+- **Verdict, second opinion and sizing are fixed rules.** Thresholds are constants in code (5 graded calls, 60% / 45% win rate, 0.5 bp per hour funding, a 10-point odds band, 3% momentum). They are a consistency check, not a model of the market.
 - **Assistant.** A model can still phrase an answer badly; the code limits what it can read and guarantees it cannot act, not that it is right. One question at a time, 20 per minute, 12 s budget. The rule-based fallback is a keyword router with a fixed set of topics (wallet, missed, caller, price, odds, alerts, executions).
 - **Thread summary sees only what the bot saw.** Messages from before the bot joined, or from before the last restart, are not included. Demo cards summarize only the 4 seed messages.
 - **Price alerts are polled.** A level that is crossed and crossed back between two 10 s checks is missed. At most 20 active alerts; an alert expires after 7 days.
@@ -525,6 +530,7 @@ Glint/
 │   ├── domain/voice_intent.ts    Voice router: question, alert, wallet, busy, thread or trade
 │   ├── domain/voice_compiler.ts  Smart drafts + trade / reply command compiler
 │   ├── domain/second_opinion.ts  Five-factor check of a call (rules)
+│   ├── domain/call_verdict.ts    FOLLOW / FOLLOW SMALL / CAUTION / SKIP / NO DATA line (rules)
 │   ├── domain/record_sizing.ts   Entry size from the sender's graded record (rules)
 │   ├── domain/wallet_view.ts     Wallet view model and liquidation meter
 │   ├── domain/price_alerts.ts    Price alert parsing and evaluation

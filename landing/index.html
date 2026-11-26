@@ -6,7 +6,7 @@
     <title>Glint: act on a Telegram trade call from your G2 glasses</title>
     <meta
       name="description"
-      content="Glint puts a Telegram trade call on your Even Realities G2 glasses with the live Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record and a second opinion. Act with one tap or one spoken sentence; nine server-side checks and a three-second undo run before a testnet order is placed."
+      content="Glint puts a Telegram trade call on your Even Realities G2 glasses with the live Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record and a one-line verdict. Act with one tap or one spoken sentence; nine server-side checks and a three-second undo run before a testnet order is placed."
     />
     <meta name="theme-color" content="#0c0b09" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%230c0b09'/%3E%3Crect x='2.5' y='6' width='15' height='8' fill='none' stroke='%23f1ece1' stroke-width='1.4'/%3E%3Crect x='11' y='8.4' width='4' height='3.2' fill='%23f26a2e'/%3E%3C/svg%3E" />
@@ -68,7 +68,7 @@
             <p class="hero__lede">
               A call lands in your group and Glint puts it in your line of sight with the live
               Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record
-              and a one-line second opinion. Pick a draft with the ring or say one sentence: nine checks
+              and a one-line verdict on the call. Pick a draft with the ring or say one sentence: nine checks
               run on the server, you get three seconds to undo, then the order is placed and the reply
               is posted in the thread.
             </p>
@@ -169,7 +169,7 @@
             </div>
 
             <figcaption class="hero__cap" id="fig1-cap">
-              <span class="hero__cap-live" data-caption aria-live="polite">The message, the live price, your position, the odds, the sender's record and a second opinion, in one frame.</span>
+              <span class="hero__cap-live" data-caption aria-live="polite">The verdict first, with the sender's record in it, then the message, the live price, your position and the odds, in four lines.</span>
               <span class="hero__cap-note">Illustration: the glasses are a line drawing. The frame is drawn from the strings the app prints, with sample values.</span>
             </figcaption>
           </figure>
@@ -247,7 +247,7 @@
           </header>
           <div class="cells cells--3 cells--feat">
             <article class="cell"><p class="cell__n">01 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Sender track record</h3><p>Every directional call from a followed chat is graded four hours later, and the card shows the sender's last 30 days.</p><div class="g2 g2--strip" data-g2 data-frame="strip-track" role="img"></div></article>
-            <article class="cell"><p class="cell__n">02 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Second opinion</h3><p>One line checks the call against the caller's record, funding, the Polymarket odds, the 24-hour move and the position you already hold.</p><div class="g2 g2--strip" data-g2 data-frame="strip-opinion" role="img"></div></article>
+            <article class="cell"><p class="cell__n">02 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Verdict first</h3><p>The first line says follow, follow small, caution or skip, with the two strongest reasons. It counts the caller's record, funding, the Polymarket odds, the 24-hour move and the position you already hold; it does not predict.</p><div class="g2 g2--strip" data-g2 data-frame="strip-opinion" role="img"></div></article>
             <article class="cell"><p class="cell__n">03 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Size by the sender's record</h3><p>The one-tap entry is full size only for a proven caller, half for a mixed record and a quarter for a weak or new one.</p><div class="g2 g2--strip" data-g2 data-frame="strip-size" role="img"></div></article>
             <article class="cell"><p class="cell__n">04 <span class="tag">Read only</span></p><h3 class="cell__title">Wallet and liquidation meter</h3><p>Each testnet position has a ten-cell meter of its distance to liquidation, most at risk first, and your TON balance is read from the public chain.</p><div class="g2 g2--strip" data-g2 data-frame="strip-meter" role="img"></div></article>
             <article class="cell"><p class="cell__n">05 <span class="tag">Every 10 s</span></p><h3 class="cell__title">Position alerts</h3><p>The server watches your positions and interrupts the glasses near liquidation or at your profit or loss line; when Glint is not open, urgent alerts arrive as a Telegram message from your bot.</p><div class="g2 g2--strip" data-g2 data-frame="strip-guardian" role="img"></div></article>
@@ -312,7 +312,7 @@
           </div>
           <div>
             <ol class="start">
-              <li><span class="start__n">1</span><p><strong>Demo mode, no keys.</strong> Start the backend and the app and you get four cards marked <code>DEMO</code> with live market data, a second opinion and a sized draft.</p></li>
+              <li><span class="start__n">1</span><p><strong>Demo mode, no keys.</strong> Start the backend and the app and you get four cards marked <code>DEMO</code> with live market data, a verdict and a sized draft.</p></li>
               <li><span class="start__n">2</span><p><strong>Add keys to make it real.</strong> A Hyperliquid testnet API wallet for orders and the wallet, a Telegram bot token for your groups and replies, and a Groq or OpenAI key for speech to text.</p></li>
               <li><span class="start__n">3</span><p><strong>Full guide in the README.</strong> Install, keys, pairing and running on real glasses are in the <a href="https://github.com/mrnetwork0001/Glint#4-quick-start" rel="noopener">quick start</a>.</p></li>
             </ol>
