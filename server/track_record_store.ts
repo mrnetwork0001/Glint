@@ -29,6 +29,7 @@ import {
   summarizeSender,
   type CallDirection,
   type CallOutcome,
+  type ChatRecords,
   type SenderSummary,
   type TrackedCall,
 } from '../src/domain/track_record.ts';
@@ -252,17 +253,40 @@ export interface SenderSummaryOptions {
   resolveFirst?: boolean;
 }
 
+/** Which OPEN calls one resolve pass looks at. */
+export interface ResolveFilter {
+  sender?: string;
+  /** Only calls recorded for this chat. */
+  chatId?: string | number;
+  /**
+   * A pass asked for by a chat command rather than the timer: a pricing failure is reported but
+   * does not count towards `maxResolveAttempts`, so repeated commands during a price outage can
+   * never make a call give up early.
+   */
+  bestEffort?: boolean;
+}
+
 export interface TrackRecordStore {
   readonly filePath: string;
+  /** Hours after a call at which this store grades it. */
+  readonly horizonHours: number;
   /** Persist one directional call. Returns null for non-directional input or duplicates. */
   recordCall(input: RecordCallInput): Promise<StoredCall | null>;
   /** Persist many calls with one write (used by the export importer). Returns the number added. */
   recordCalls(inputs: readonly RecordCallInput[]): Promise<number>;
   /** Price and grade every OPEN call whose candles are available. */
-  resolvePending(filter?: { sender?: string }): Promise<ResolveReport>;
+  resolvePending(filter?: ResolveFilter): Promise<ResolveReport>;
   getSenderSummary(sender: string, options?: SenderSummaryOptions): Promise<SenderSummary>;
   /** Summaries for every sender with calls in the window, best record first. */
   getAllSummaries(windowDays?: number): Promise<SenderSummary[]>;
+  /**
+   * Summaries for ONE chat: computed only from calls stored with this chat id, so a sender's calls
+   * in other chats never count here. Reads what is already graded (no network) and does not wait
+   * behind a resolve pass that is still fetching prices.
+   */
+  getChatRecords(chatId: string | number, windowDays?: number): Promise<ChatRecords>;
+  /** The stored call for one chat message (a copy), or null. */
+  getCall(chatId: string | number, messageId: number): Promise<StoredCall | null>;
   listCalls(): Promise<StoredCall[]>;
 }
 
@@ -373,17 +397,20 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
     }
   }
 
-  async function resolveUnlocked(filter?: { sender?: string }): Promise<ResolveReport> {
+  async function resolveUnlocked(filter?: ResolveFilter): Promise<ResolveReport> {
     const all = await load();
     const now = clock();
     const report: ResolveReport = { resolved: 0, unresolvable: 0, stillOpen: 0, errors: [] };
     const wanted = filter?.sender ? senderKey(filter.sender) : null;
+    const wantedChat = filter?.chatId !== undefined ? String(filter.chatId) : null;
+    const countAttempts = !filter?.bestEffort;
 
     // Group gradable calls by coin + interval so each group is one fetch range.
     const groups = new Map<string, { coin: string; interval: CandleInterval; calls: StoredCall[] }>();
     for (const call of all) {
       if (call.status !== 'OPEN') continue;
       if (wanted && senderKey(call.sender) !== wanted) continue;
+      if (wantedChat !== null && call.chatId !== wantedChat) continue;
       const horizonAt = horizonTimestamp(call, call.horizonHours);
       if (horizonAt >= now) {
         report.stillOpen += 1;
@@ -415,7 +442,7 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
         const message = err instanceof Error ? err.message : String(err);
         report.errors.push(message);
         for (const call of groupCalls) {
-          call.resolveAttempts += 1;
+          if (countAttempts) call.resolveAttempts += 1;
           call.lastError = message;
           if (call.resolveAttempts >= maxAttempts) {
             markUnresolvable(call, `GAVE_UP: ${message}`, now);
@@ -431,7 +458,7 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
         const exit = cache.get(coin, interval, candleOpenTime(horizonTimestamp(call, call.horizonHours), interval));
         if (!entry || !exit) {
           // The whole range is in the past, so missing candles = no market/history.
-          call.resolveAttempts += 1;
+          if (countAttempts) call.resolveAttempts += 1;
           if (call.resolveAttempts >= maxAttempts || (!entry && !exit)) {
             markUnresolvable(call, 'NO_CANDLES', now);
             report.unresolvable += 1;
@@ -464,6 +491,25 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
     call.resolvedAt = now;
   }
 
+  function chatRecords(all: readonly StoredCall[], chatId: string, windowDays: number): ChatRecords {
+    const now = clock();
+    // Per-chat isolation: everything below sees only this chat's calls.
+    const own = all.filter((c) => c.chatId === chatId);
+    const senders = new Map<string, string>();
+    for (const c of own) {
+      if (c.status === 'UNRESOLVABLE') continue;
+      if (c.timestamp >= now - windowDays * DAY_MS && c.timestamp <= now) senders.set(senderKey(c.sender), c.sender);
+    }
+    return {
+      chatId,
+      windowDays,
+      horizonHours,
+      senders: [...senders.values()]
+        .map((s) => summarize(own, s, windowDays))
+        .sort((a, b) => (b.winRatePct ?? -1) - (a.winRatePct ?? -1) || b.total - a.total),
+    };
+  }
+
   function summarize(all: readonly StoredCall[], sender: string, windowDays: number): SenderSummary {
     // UNRESOLVABLE calls are excluded entirely: they are neither wins, losses, nor pending.
     const gradable = all.filter((c) => c.status !== 'UNRESOLVABLE');
@@ -472,6 +518,7 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
 
   return {
     filePath,
+    horizonHours,
 
     recordCall(input) {
       return exclusive(async () => {
@@ -519,6 +566,27 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
         return [...senders.values()]
           .map((s) => summarize(all, s, windowDays))
           .sort((a, b) => (b.winRatePct ?? -1) - (a.winRatePct ?? -1) || b.total - a.total);
+      });
+    },
+
+    getChatRecords(chatId, windowDays = DEFAULT_WINDOW_DAYS) {
+      const id = String(chatId);
+      // Once loaded, read the in-memory calls directly: a resolve pass mutates them in place
+      // between awaits, so this never blocks a chat reply on a slow price request.
+      if (calls) return Promise.resolve(chatRecords(calls, id, windowDays));
+      return exclusive(async () => chatRecords(await load(), id, windowDays));
+    },
+
+    getCall(chatId, messageId) {
+      const key = callKey({ chatId: String(chatId), messageId });
+      const copy = () => {
+        const c = index.get(key);
+        return c ? { ...c } : null;
+      };
+      if (calls) return Promise.resolve(copy());
+      return exclusive(async () => {
+        await load();
+        return copy();
       });
     },
 

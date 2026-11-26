@@ -6,12 +6,17 @@ import {
   detectCoin,
   detectDirection,
   evaluateCall,
+  formatCallerRecord,
+  formatLeaderboard,
+  formatSignedPct,
   formatTrackRecordLabel,
   normalizeSenderHandle,
   parseCallFromText,
+  rankLeaderboard,
   signedMovePct,
   summarizeSender,
   type GradedCallInput,
+  type SenderSummary,
   type TrackedCall,
 } from '../src/domain/track_record.ts';
 import {
@@ -344,6 +349,161 @@ describe('track record store (mocked Hyperliquid)', () => {
     await store.recordCall({ sender: '@a', chatId: 1, coin: 'ETH', direction: 'LONG', timestamp: NOW - DAY, messageId: 1 });
     const s = await store.getSenderSummary('@a');
     expect(s).toMatchObject({ total: 0, pending: 1, hudLabel: '@a new sender' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Caller records as chat text + per-chat records
+// ---------------------------------------------------------------------------
+
+function summary(sender: string, green: number, total: number, over: Partial<SenderSummary> = {}): SenderSummary {
+  return {
+    sender,
+    green,
+    red: total - green,
+    total,
+    pending: 0,
+    winRatePct: total === 0 ? null : Math.round((green / total) * 100),
+    avgMovePct: total === 0 ? null : 1,
+    windowDays: 30,
+    hudLabel: formatTrackRecordLabel(sender, green, total, 30),
+    ...over,
+  };
+}
+
+describe('caller record texts', () => {
+  it('formats signed percentages without a sign on zero', () => {
+    expect(formatSignedPct(1.44)).toBe('+1.4%');
+    expect(formatSignedPct(-0.26)).toBe('-0.3%');
+    expect(formatSignedPct(0)).toBe('0.0%');
+    expect(formatSignedPct(-0.04)).toBe('0.0%');
+  });
+
+  it('one sender: graded record, pending calls, and an honest line when nothing is graded', () => {
+    expect(formatCallerRecord(summary('@MacroDesk', 7, 10, { avgMovePct: 1.42, pending: 2 }))).toBe(
+      "@MacroDesk: 7 of 10 calls green in 30 days (70%). Average move +1.4% in the call's direction after 4h. 2 calls not graded yet.",
+    );
+    expect(formatCallerRecord(summary('@solo', 1, 1, { avgMovePct: -0.31, pending: 1 }))).toBe(
+      "@solo: 1 of 1 call green in 30 days (100%). Average move -0.3% in the call's direction after 4h. 1 call not graded yet.",
+    );
+    expect(formatCallerRecord(summary('@x', 0, 0))).toBe('@x: no graded calls yet. Glint grades a call 4 hours after it is posted, against Hyperliquid prices.');
+    expect(formatCallerRecord(summary('@x', 0, 0, { pending: 2 }))).toBe(
+      '@x: no graded calls yet. Glint grades a call 4 hours after it is posted, against Hyperliquid prices. 2 calls not graded yet.',
+    );
+    for (const text of [formatCallerRecord(summary('@MacroDesk', 7, 10)), formatCallerRecord(summary('@x', 0, 0))]) expect(text).toMatch(/^[\x20-\x7E]+$/);
+  });
+
+  it('leaderboard: best hit rate first, ties by more graded calls, at least 3 graded, at most 8 rows', () => {
+    const senders = [
+      summary('@two', 2, 2), // 100% but only 2 graded: not ranked
+      summary('@SolanaFlow', 5, 9, { avgMovePct: 0.3 }),
+      summary('@tieSmall', 2, 3), // 67%
+      summary('@MacroDesk', 7, 10, { avgMovePct: 1.4 }),
+      summary('@tieBig', 4, 6), // 67%, more graded calls: above @tieSmall
+      summary('@pendingOnly', 0, 0, { pending: 3 }),
+      summary('@one', 0, 1),
+    ];
+    expect(formatLeaderboard(senders)).toBe(
+      [
+        'Caller records, last 30 days (graded 4h after each call)',
+        '1. @MacroDesk  7/10 green  70%  avg +1.4%',
+        '2. @tieBig  4/6 green  67%  avg +1.0%',
+        '3. @tieSmall  2/3 green  67%  avg +1.0%',
+        '4. @SolanaFlow  5/9 green  56%  avg +0.3%',
+        'Not enough graded calls yet: @two (2), @one (1), @pendingOnly (0)',
+      ].join('\n'),
+    );
+    const many = Array.from({ length: 12 }, (_, i) => summary(`@s${i}`, 12 - i, 12));
+    const { ranked } = rankLeaderboard(many);
+    expect(ranked).toHaveLength(8);
+    expect(ranked.map((s) => s.sender)).toEqual(['@s0', '@s1', '@s2', '@s3', '@s4', '@s5', '@s6', '@s7']);
+    expect(formatLeaderboard(many).split('\n')).toHaveLength(9);
+    expect(formatLeaderboard(senders)).toMatch(/^[\x20-\x7E\n]+$/);
+  });
+
+  it('leaderboard empty states never show a rate', () => {
+    expect(formatLeaderboard([])).toBe(
+      'Caller records, last 30 days (graded 4h after each call)\nNo calls recorded in this chat yet. A call is a message with a coin and a clear long or short. Glint grades a call 4 hours after it is posted, against Hyperliquid prices.',
+    );
+    const few = formatLeaderboard([summary('@x', 1, 1), summary('@y', 1, 2)]);
+    expect(few).toBe(
+      'Caller records, last 30 days (graded 4h after each call)\nNobody has 3 graded calls yet. Glint grades a call 4 hours after it is posted, against Hyperliquid prices.\nNot enough graded calls yet: @y (2), @x (1)',
+    );
+    expect(few).not.toMatch(/%/);
+  });
+});
+
+describe('per-chat records (store)', () => {
+  let dir: string;
+  let filePath: string;
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'glint-track-chat-'));
+    filePath = path.join(dir, 'track_record.json');
+  });
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  const origin = NOW - 10 * DAY;
+  const rising = (t: number) => 3000 + (t - origin) / MIN15;
+
+  it('getChatRecords only counts calls stored for that chat id', async () => {
+    const { impl } = mockInfoFetch({ closeAt: rising }, NOW);
+    const store = createTrackRecordStore({ filePath, fetchImpl: impl, now: () => NOW });
+    const ts = origin + 5 * HOUR;
+    // Chat A: @MacroDesk 2 green longs, @Bear 1 red short. Chat B: @MacroDesk 3 red shorts, @OnlyB 1 green.
+    await store.recordCalls([
+      { sender: '@MacroDesk', chatId: 'A', coin: 'ETH', direction: 'LONG', timestamp: ts, messageId: 1 },
+      { sender: '@MacroDesk', chatId: 'A', coin: 'ETH', direction: 'LONG', timestamp: ts + HOUR, messageId: 2 },
+      { sender: '@Bear', chatId: 'A', coin: 'ETH', direction: 'SHORT', timestamp: ts, messageId: 3 },
+      { sender: '@macrodesk', chatId: 'B', coin: 'ETH', direction: 'SHORT', timestamp: ts, messageId: 1 },
+      { sender: '@MacroDesk', chatId: 'B', coin: 'ETH', direction: 'SHORT', timestamp: ts + HOUR, messageId: 2 },
+      { sender: '@MacroDesk', chatId: 'B', coin: 'ETH', direction: 'SHORT', timestamp: ts + 2 * HOUR, messageId: 3 },
+      { sender: '@OnlyB', chatId: 'B', coin: 'ETH', direction: 'LONG', timestamp: ts, messageId: 4 },
+    ]);
+    await store.resolvePending();
+
+    const a = await store.getChatRecords('A');
+    expect(a).toMatchObject({ chatId: 'A', windowDays: 30, horizonHours: 4 });
+    expect(a.senders.map((s) => [s.sender, s.green, s.total])).toEqual([
+      ['@MacroDesk', 2, 2],
+      ['@Bear', 0, 1],
+    ]);
+    const b = await store.getChatRecords('B');
+    expect(b.senders.map((s) => [s.sender, s.green, s.total])).toEqual([
+      ['@OnlyB', 1, 1],
+      ['@macrodesk', 0, 3],
+    ]);
+    expect((await store.getChatRecords('C')).senders).toEqual([]);
+    // The cross-chat summary (what the wearer's HUD shows) still counts both chats.
+    expect(await store.getSenderSummary('@MacroDesk', { resolveFirst: false })).toMatchObject({ green: 2, total: 5 });
+
+    expect(await store.getCall('A', 1)).toMatchObject({ chatId: 'A', sender: '@MacroDesk', status: 'RESOLVED', outcome: 'GREEN' });
+    expect(await store.getCall('B', 1)).toMatchObject({ chatId: 'B', outcome: 'RED' });
+    expect(await store.getCall('A', 99)).toBeNull();
+
+    // A fresh store over the same file answers the same without a resolve pass.
+    const reopened = createTrackRecordStore({ filePath, fetchImpl: impl, now: () => NOW });
+    expect((await reopened.getChatRecords('A')).senders.map((s) => s.sender)).toEqual(['@MacroDesk', '@Bear']);
+    expect(await reopened.getCall('B', 4)).toMatchObject({ sender: '@OnlyB' });
+  });
+
+  it('resolvePending({ chatId }) grades only that chat, and a best-effort pass never uses up attempts', async () => {
+    const { impl } = mockInfoFetch({ closeAt: rising }, NOW);
+    const store = createTrackRecordStore({ filePath, fetchImpl: impl, now: () => NOW });
+    const ts = origin + 5 * HOUR;
+    await store.recordCall({ sender: '@a', chatId: 'A', coin: 'ETH', direction: 'LONG', timestamp: ts, messageId: 1 });
+    await store.recordCall({ sender: '@b', chatId: 'B', coin: 'ETH', direction: 'LONG', timestamp: ts, messageId: 1 });
+    expect(await store.resolvePending({ chatId: 'A' })).toMatchObject({ resolved: 1, stillOpen: 0 });
+    expect((await store.getCall('A', 1))?.status).toBe('RESOLVED');
+    expect((await store.getCall('B', 1))?.status).toBe('OPEN');
+    expect((await store.getChatRecords('B')).senders[0]).toMatchObject({ sender: '@b', total: 0, pending: 1 });
+
+    const down: FetchLike = async () => new Response('null', { status: 500 });
+    const failing = createTrackRecordStore({ filePath: path.join(dir, 'other.json'), fetchImpl: down, now: () => NOW, maxResolveAttempts: 2 });
+    await failing.recordCall({ sender: '@a', chatId: 'A', coin: 'ETH', direction: 'LONG', timestamp: ts, messageId: 1 });
+    for (let i = 0; i < 5; i += 1) expect((await failing.resolvePending({ chatId: 'A', bestEffort: true })).errors).toHaveLength(1);
+    expect(await failing.getCall('A', 1)).toMatchObject({ status: 'OPEN', resolveAttempts: 0 });
   });
 });
 

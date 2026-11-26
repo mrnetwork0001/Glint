@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  RECORD_REPLY_COOLDOWN_MS,
   TelegramBot,
   backoffDelayMs,
   normalizeMessage,
   parseCommand,
+  type ChatRecordProvider,
   type FetchLike,
   type IncomingTelegramMessage,
   type TgUpdate,
 } from '../server/telegram/bot.ts';
+import { formatTrackRecordLabel, type ChatRecords, type SenderSummary } from '../src/domain/track_record.ts';
 import { PairingManager, normalizePairingCode, type TelegramIdentity } from '../server/telegram/pairing.ts';
 import { parseSignal, truncateAtWord } from '../src/domain/signal_parser.ts';
 import { appendDigest, scoreMessage, summarizeDigest } from '../src/domain/noise_filter.ts';
@@ -389,6 +392,205 @@ describe('TelegramBot commands', () => {
       normalizeMessage({ message_id: 1, chat: { id: -5, type: 'channel', title: 'Calls' }, sender_chat: { id: -5, type: 'channel', title: 'Calls', username: 'callschan' }, date: 1, caption: 'ETH long' }),
     ).toMatchObject({ senderHandle: '@callschan', text: 'ETH long', fromUserId: null });
     expect([1, 2, 3, 4, 10].map((n) => backoffDelayMs(n, 1000, 30_000))).toEqual([1000, 2000, 4000, 8000, 30_000]);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* /record and /leaderboard                                                 */
+/* ------------------------------------------------------------------------ */
+
+describe('TelegramBot caller records (/record, /leaderboard)', () => {
+  const OTHER_GROUP = { id: -100777, type: 'supergroup' as const, title: 'Other Desk' };
+  const BOB = { id: 43, is_bot: false, first_name: 'Bob', username: 'SolanaFlow' };
+
+  function rec(sender: string, green: number, total: number, over: Partial<SenderSummary> = {}): SenderSummary {
+    return {
+      sender,
+      green,
+      red: total - green,
+      total,
+      pending: 0,
+      winRatePct: total === 0 ? null : Math.round((green / total) * 100),
+      avgMovePct: total === 0 ? null : 1.4,
+      windowDays: 30,
+      hudLabel: formatTrackRecordLabel(sender, green, total, 30),
+      ...over,
+    };
+  }
+
+  /** Records per chat id, like the store keeps them. */
+  const BY_CHAT: Record<string, SenderSummary[]> = {
+    [String(GROUP.id)]: [rec('@MacroDesk', 7, 10, { pending: 2 }), rec('@SolanaFlow', 5, 9, { avgMovePct: 0.3 }), rec('@x', 1, 1), rec('@y', 1, 2)],
+    [String(OTHER_GROUP.id)]: [rec('@Secret', 9, 9), rec('@MacroDesk', 0, 5)],
+  };
+
+  function setup(opts: { follow?: boolean; provider?: ChatRecordProvider | null } = {}) {
+    let clock = 1_000_000;
+    const { fetchImpl, calls } = fakeTelegram({ sendMessage: ({ params }) => ok({ message_id: 1, chat: { id: params.chat_id }, date: 1 }) });
+    const getChatRecords = vi.fn(
+      async (chatId: string): Promise<ChatRecords> => ({ chatId, windowDays: 30, horizonHours: 4, senders: BY_CHAT[chatId] ?? [] }),
+    );
+    const pairing = new PairingManager();
+    const onMessage = vi.fn();
+    const bot = new TelegramBot({
+      token: TOKEN,
+      fetchImpl,
+      pairing,
+      onMessage,
+      recordProvider: opts.provider === undefined ? { getChatRecords } : opts.provider,
+      initialFollowedChatIds: opts.follow === false ? [] : [String(GROUP.id), String(OTHER_GROUP.id)],
+      now: () => clock,
+    });
+    const sends = () => calls.filter((c) => c.method === 'sendMessage');
+    const lastText = () => String(sends().at(-1)?.params.text);
+    return { bot, calls, sends, lastText, getChatRecords, pairing, onMessage, tick: (ms: number) => void (clock += ms) };
+  }
+
+  it('/record @handle replies in the chat with that sender record for this chat', async () => {
+    const t = setup();
+    await t.bot.handleUpdate(textUpdate(1, '/record @macrodesk', { messageId: 70, from: BOB }));
+    expect(t.getChatRecords).toHaveBeenCalledWith(String(GROUP.id));
+    expect(t.sends()).toHaveLength(1);
+    expect(t.sends()[0].params.chat_id).toBe(String(GROUP.id));
+    expect(t.sends()[0].params.reply_parameters).toMatchObject({ message_id: 70 });
+    expect(t.lastText()).toBe("@MacroDesk: 7 of 10 calls green in 30 days (70%). Average move +1.4% in the call's direction after 4h. 2 calls not graded yet.");
+    // Without the "@" too.
+    t.tick(RECORD_REPLY_COOLDOWN_MS);
+    await t.bot.handleUpdate(textUpdate(2, '/record SolanaFlow'));
+    expect(t.lastText()).toBe("@SolanaFlow: 5 of 9 calls green in 30 days (56%). Average move +0.3% in the call's direction after 4h.");
+  });
+
+  it('/record as a reply looks up the author of the replied message; /record alone is the sender', async () => {
+    const t = setup();
+    const reply: TgUpdate = textUpdate(1, '/record', { from: BOB });
+    reply.message!.reply_to_message = { message_id: 5, from: USER, chat: GROUP, date: 1, text: 'ETH long' };
+    await t.bot.handleUpdate(reply);
+    expect(t.lastText()).toMatch(/^@MacroDesk: 7 of 10 calls green/);
+
+    t.tick(RECORD_REPLY_COOLDOWN_MS);
+    await t.bot.handleUpdate(textUpdate(2, '/record@GlintHudBot', { from: BOB }));
+    expect(t.lastText()).toMatch(/^@SolanaFlow: 5 of 9 calls green/);
+
+    // An explicit handle wins over the replied message.
+    t.tick(RECORD_REPLY_COOLDOWN_MS);
+    const both: TgUpdate = textUpdate(3, '/record @y', { from: BOB });
+    both.message!.reply_to_message = { message_id: 5, from: USER, chat: GROUP, date: 1, text: 'ETH long' };
+    await t.bot.handleUpdate(both);
+    expect(t.lastText()).toMatch(/^@y: 1 of 2 calls green/);
+
+    // In a forum topic every message "replies" to the topic's opening service message: not a person.
+    t.tick(RECORD_REPLY_COOLDOWN_MS);
+    const topic: TgUpdate = textUpdate(4, '/record', { from: BOB });
+    Object.assign(topic.message!, { is_topic_message: true, message_thread_id: 3, reply_to_message: { message_id: 3, from: USER, chat: GROUP, date: 1, forum_topic_created: { name: 'Calls' } } });
+    await t.bot.handleUpdate(topic);
+    expect(t.lastText()).toMatch(/^@SolanaFlow: 5 of 9/);
+  });
+
+  it('an unknown sender gets "no graded calls yet", never a made-up record', async () => {
+    const t = setup();
+    await t.bot.handleUpdate(textUpdate(1, '/record @nobody'));
+    expect(t.lastText()).toBe('@nobody: no graded calls yet. Glint grades a call 4 hours after it is posted, against Hyperliquid prices.');
+    expect(t.lastText()).not.toMatch(/%/);
+  });
+
+  it('/leaderboard ranks this chat only: nothing from another chat ever appears', async () => {
+    const t = setup();
+    await t.bot.handleUpdate(textUpdate(1, '/leaderboard', { messageId: 71 }));
+    expect(t.lastText()).toBe(
+      [
+        'Caller records, last 30 days (graded 4h after each call)',
+        '1. @MacroDesk  7/10 green  70%  avg +1.4%',
+        '2. @SolanaFlow  5/9 green  56%  avg +0.3%',
+        'Not enough graded calls yet: @y (2), @x (1)',
+      ].join('\n'),
+    );
+    expect(t.lastText()).not.toContain('@Secret');
+    expect(t.sends()[0].params.reply_parameters).toMatchObject({ message_id: 71 });
+
+    // The other chat has its own cooldown and its own data, including a different @MacroDesk record.
+    await t.bot.handleUpdate(textUpdate(2, '/leaderboard', { chat: OTHER_GROUP }));
+    expect(t.getChatRecords).toHaveBeenLastCalledWith(String(OTHER_GROUP.id));
+    expect(t.sends().at(-1)!.params.chat_id).toBe(String(OTHER_GROUP.id));
+    expect(t.lastText()).toBe(
+      ['Caller records, last 30 days (graded 4h after each call)', '1. @Secret  9/9 green  100%  avg +1.4%', '2. @MacroDesk  0/5 green  0%  avg +1.4%'].join('\n'),
+    );
+    expect(t.lastText()).not.toContain('@SolanaFlow');
+    // The chat id always comes from the update: a chat id typed as an argument is just a (unknown) name.
+    t.tick(RECORD_REPLY_COOLDOWN_MS);
+    await t.bot.handleUpdate(textUpdate(3, `/record ${OTHER_GROUP.id}`));
+    expect(t.getChatRecords).toHaveBeenLastCalledWith(String(GROUP.id));
+    expect(t.lastText()).toMatch(/^@-100777: no graded calls yet/);
+  });
+
+  it('/leaderboard has an honest empty state', async () => {
+    const empty = setup({ provider: { getChatRecords: async (chatId) => ({ chatId, windowDays: 30, horizonHours: 4, senders: [rec('@x', 1, 1)] }) } });
+    await empty.bot.handleUpdate(textUpdate(1, '/leaderboard'));
+    expect(empty.lastText()).toBe(
+      'Caller records, last 30 days (graded 4h after each call)\nNobody has 3 graded calls yet. Glint grades a call 4 hours after it is posted, against Hyperliquid prices.\nNot enough graded calls yet: @x (1)',
+    );
+  });
+
+  it('a chat that is not followed gets told so, and no record is read', async () => {
+    const t = setup({ follow: false });
+    await t.bot.handleUpdate(textUpdate(1, '/leaderboard'));
+    expect(t.lastText()).toMatch(/not following this chat/);
+    expect(t.lastText()).toMatch(/\/follow/);
+    expect(t.getChatRecords).not.toHaveBeenCalled();
+    t.tick(RECORD_REPLY_COOLDOWN_MS);
+    await t.bot.handleUpdate(textUpdate(2, '/record @MacroDesk'));
+    expect(t.lastText()).toMatch(/not following this chat/);
+    expect(t.getChatRecords).not.toHaveBeenCalled();
+    // A direct message to the bot is not a group.
+    await t.bot.handleUpdate(textUpdate(3, '/record', { chat: { id: 42, type: 'private', title: '' } as unknown as typeof GROUP }));
+    expect(t.lastText()).toMatch(/inside a group that Glint follows/);
+  });
+
+  it('answers at most once per chat every 10 seconds', async () => {
+    const t = setup();
+    await t.bot.handleUpdate(textUpdate(1, '/leaderboard'));
+    await t.bot.handleUpdate(textUpdate(2, '/leaderboard'));
+    await t.bot.handleUpdate(textUpdate(3, '/record @MacroDesk'));
+    t.tick(RECORD_REPLY_COOLDOWN_MS - 1);
+    await t.bot.handleUpdate(textUpdate(4, '/record'));
+    expect(t.sends()).toHaveLength(1);
+    expect(t.getChatRecords).toHaveBeenCalledTimes(1);
+    t.tick(1);
+    await t.bot.handleUpdate(textUpdate(5, '/record'));
+    expect(t.sends()).toHaveLength(2);
+  });
+
+  it('is read-only: no pairing code, no follow change, nothing emitted as a signal', async () => {
+    const t = setup();
+    await t.bot.handleUpdate(textUpdate(1, '/record long ETH now'));
+    t.tick(RECORD_REPLY_COOLDOWN_MS);
+    await t.bot.handleUpdate(textUpdate(2, '/leaderboard short SOL'));
+    expect(t.onMessage).not.toHaveBeenCalled();
+    expect(t.pairing.getActiveSession()).toBeNull();
+    expect(t.bot.getFollowedChatIds()).toEqual([String(GROUP.id), String(OTHER_GROUP.id)]);
+    expect(t.calls.every((c) => c.method === 'sendMessage')).toBe(true);
+    for (const c of t.sends()) expect(String(c.params.text)).not.toMatch(/\d{3}-\d{3}/);
+  });
+
+  it('says so when records are off or cannot be read', async () => {
+    const off = setup({ provider: null });
+    await off.bot.handleUpdate(textUpdate(1, '/leaderboard'));
+    expect(off.lastText()).toBe('Caller records are turned off on this Glint server.');
+    const broken = setup({ provider: { getChatRecords: async () => Promise.reject(new Error('disk')) } });
+    await broken.bot.handleUpdate(textUpdate(1, '/record'));
+    expect(broken.lastText()).toBe('Could not read the caller records right now. Try again in a minute.');
+  });
+
+  it('/help and /start list the new commands in plain words', async () => {
+    const t = setup();
+    for (const [i, cmd] of ['/help', '/start'].entries()) {
+      await t.bot.handleUpdate(textUpdate(i + 1, cmd));
+      const text = t.lastText();
+      expect(text).toContain('/record - your own graded calls in this group over the last 30 days');
+      expect(text).toContain('/record @name - the same for someone else (or reply to their message with /record)');
+      expect(text).toContain('/leaderboard - who in this group has the best record');
+      expect(text).toContain('/pair');
+      expect(text).toMatch(/^[\x20-\x7E\n]+$/);
+    }
   });
 });
 

@@ -5,7 +5,8 @@
  *    AbortController-based stop(), exponential backoff, honours 429 retry_after).
  *    The loop never throws: every failure is caught and reported via status/onError.
  *  - Emits plain-text messages from followed chats through `onMessage`.
- *  - Commands: /start, /help, /pair, /follow, /unfollow, /status.
+ *  - Commands: /start, /help, /pair, /follow, /unfollow, /status, and for everyone in a
+ *    followed chat the read-only /record and /leaderboard (graded caller records of that chat).
  *  - sendReply() threads replies under the original message with reply_parameters.
  *
  * Telegram setup the operator must do (cannot be done from code):
@@ -26,6 +27,15 @@ import {
   type TelegramIdentity,
 } from './pairing.ts';
 import { parseAllowedUserIds } from './init_data.ts';
+import {
+  formatCallerRecord,
+  formatLeaderboard,
+  formatTrackRecordLabel,
+  normalizeSenderHandle,
+  senderKey,
+  type ChatRecords,
+  type SenderSummary,
+} from '../../src/domain/track_record.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Telegram wire types (subset)                                             */
@@ -64,6 +74,13 @@ export interface TgMessage {
   text?: string;
   caption?: string;
   entities?: TgMessageEntity[];
+  /** The message this one replies to (one level deep, as Telegram sends it). */
+  reply_to_message?: TgMessage;
+  /** Forum topics: the topic id, and whether the message was sent inside a topic. */
+  message_thread_id?: number;
+  is_topic_message?: boolean;
+  /** Present on the service message that opens a forum topic. */
+  forum_topic_created?: unknown;
 }
 
 export interface TgUpdate {
@@ -134,6 +151,18 @@ export interface BotStatus {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+/**
+ * Read-only source of graded caller records for /record and /leaderboard. The bot always passes
+ * the id of the chat the command was sent in, and the provider must answer from calls recorded
+ * for that chat only. It has no method that places an order, pairs or changes anything.
+ */
+export interface ChatRecordProvider {
+  getChatRecords(chatId: string): Promise<ChatRecords>;
+}
+
+/** /record and /leaderboard together: at most one reply per chat in this many ms. */
+export const RECORD_REPLY_COOLDOWN_MS = 10_000;
+
 export interface TelegramBotOptions {
   token: string;
   /** Called for each non-command text message from a followed chat. Errors are caught. */
@@ -144,6 +173,8 @@ export interface TelegramBotOptions {
   onFollowChange?: (chatIds: string[]) => void;
   /** Shared pairing manager (the server's /api/pair handler verifies against the same instance). */
   pairing?: PairingManager;
+  /** Graded caller records for /record and /leaderboard. Absent or null: those commands say records are off. */
+  recordProvider?: ChatRecordProvider | null;
   /** Chats followed from boot, e.g. parsed from TELEGRAM_DEFAULT_CHAT_ID. */
   initialFollowedChatIds?: Iterable<string>;
   /** Only emit messages from followed chats. Default true. */
@@ -220,14 +251,34 @@ function displayNameOf(user: TgUser): string {
   return [user.first_name, user.last_name].filter(Boolean).join(' ') || user.username || String(user.id);
 }
 
+/** Who posted a message, named the way calls are stored: "@username", else the display name. */
+function senderOf(msg: TgMessage): { fromUsername: string | null; fromDisplayName: string; senderHandle: string } {
+  const user = msg.from;
+  const senderChat = msg.sender_chat;
+  const fromUsername = user?.username ?? senderChat?.username ?? null;
+  const fromDisplayName = user ? displayNameOf(user) : senderChat ? chatTitleOf(senderChat) : 'unknown';
+  return { fromUsername, fromDisplayName, senderHandle: fromUsername ? `@${fromUsername}` : fromDisplayName };
+}
+
+/**
+ * The message a command replies to, or null. Inside a forum topic every message "replies" to the
+ * service message that opened the topic; that is not a reply to a person.
+ */
+function repliedMessage(msg: TgMessage): TgMessage | null {
+  const r = msg.reply_to_message;
+  if (!r) return null;
+  if (r.forum_topic_created !== undefined) return null;
+  if (msg.is_topic_message && msg.message_thread_id !== undefined && r.message_id === msg.message_thread_id) return null;
+  return r;
+}
+
 /** Converts a Telegram message to Glint's normalized shape (null if it has no text). */
 export function normalizeMessage(msg: TgMessage): IncomingTelegramMessage | null {
   const text = (msg.text ?? msg.caption ?? '').trim();
   if (!text) return null;
   const user = msg.from;
   const senderChat = msg.sender_chat;
-  const fromUsername = user?.username ?? senderChat?.username ?? null;
-  const fromDisplayName = user ? displayNameOf(user) : senderChat ? chatTitleOf(senderChat) : 'unknown';
+  const { fromUsername, fromDisplayName, senderHandle } = senderOf(msg);
   return {
     chatId: String(msg.chat.id),
     chatTitle: chatTitleOf(msg.chat),
@@ -236,7 +287,7 @@ export function normalizeMessage(msg: TgMessage): IncomingTelegramMessage | null
     fromUsername,
     fromUserId: user?.id ?? null,
     fromDisplayName,
-    senderHandle: fromUsername ? `@${fromUsername}` : fromDisplayName,
+    senderHandle,
     fromIsBot: user?.is_bot ?? false,
     text,
     date: msg.date,
@@ -263,6 +314,12 @@ const HELP_TEXT = [
   '/unfollow - stop following this group',
   '/status - show pairing and follow status',
   '',
+  'For everyone in a followed group:',
+  '/record - your own graded calls in this group over the last 30 days',
+  '/record @name - the same for someone else (or reply to their message with /record)',
+  '/leaderboard - who in this group has the best record',
+  '',
+  'A call is a message with a coin and a clear long or short. Glint grades it 4 hours later against Hyperliquid prices.',
   'Trades are Hyperliquid TESTNET only.',
 ].join('\n');
 
@@ -280,6 +337,8 @@ export class TelegramBot {
   private readonly now: () => number;
   private readonly opts: TelegramBotOptions;
   private readonly followed: Set<string>;
+  /** chat id -> when the bot last answered /record or /leaderboard there. */
+  private readonly recordReplyAt = new Map<string, number>();
 
   private abort: AbortController | null = null;
   private loop: Promise<void> | null = null;
@@ -654,9 +713,80 @@ export class TelegramBot {
         return;
       }
 
+      case 'record':
+      case 'leaderboard':
+        await this.handleRecordCommand(cmd, msg, n);
+        return;
+
       default:
         return; // unknown commands are ignored, not emitted
     }
+  }
+
+  /**
+   * /record and /leaderboard: read-only, open to everyone in the chat. They only ever read the
+   * records of the chat the command was sent in (`n.chatId` comes from Telegram, never from the
+   * command text), and answer at most once per chat per RECORD_REPLY_COOLDOWN_MS; a command inside
+   * the cooldown is dropped silently so the bot cannot be used to flood the group.
+   */
+  private async handleRecordCommand(cmd: ParsedCommand, msg: TgMessage, n: IncomingTelegramMessage): Promise<void> {
+    const at = this.now();
+    const last = this.recordReplyAt.get(n.chatId);
+    if (last !== undefined && at - last < RECORD_REPLY_COOLDOWN_MS) return;
+    this.recordReplyAt.set(n.chatId, at);
+    if (this.recordReplyAt.size > 500) {
+      for (const [id, t] of this.recordReplyAt) if (at - t >= RECORD_REPLY_COOLDOWN_MS) this.recordReplyAt.delete(id);
+    }
+    const reply = (text: string) => this.sendReply(n.chatId, text, n.messageId);
+
+    if (!this.isFollowing(n.chatId)) {
+      const isGroup = n.chatType === 'group' || n.chatType === 'supergroup' || n.chatType === 'channel';
+      await reply(
+        isGroup
+          ? 'Glint is not following this chat, so it has no caller records here. The paired Glint user can send /follow in this chat; calls posted after that are graded.'
+          : 'Caller records are kept per group. Send /record or /leaderboard inside a group that Glint follows.',
+      );
+      return;
+    }
+    const provider = this.opts.recordProvider;
+    if (!provider) {
+      await reply('Caller records are turned off on this Glint server.');
+      return;
+    }
+
+    let records: ChatRecords;
+    try {
+      records = await provider.getChatRecords(n.chatId);
+    } catch (err) {
+      this.reportError(err);
+      await reply('Could not read the caller records right now. Try again in a minute.');
+      return;
+    }
+    const textOpts = { horizonHours: records.horizonHours, windowDays: records.windowDays };
+
+    if (cmd.name === 'leaderboard') {
+      await reply(formatLeaderboard(records.senders, textOpts));
+      return;
+    }
+
+    // /record @handle > /record as a reply > the sender's own record.
+    const replied = repliedMessage(msg);
+    const wanted = cmd.args ? cmd.args.slice(0, 80) : replied ? senderOf(replied).senderHandle : n.senderHandle;
+    const key = senderKey(wanted);
+    const found = records.senders.find((s) => senderKey(s.sender) === key);
+    const summary: SenderSummary = found ?? {
+      // No call from this sender in this chat: an empty record, never a made-up one.
+      sender: normalizeSenderHandle(wanted),
+      green: 0,
+      red: 0,
+      total: 0,
+      pending: 0,
+      winRatePct: null,
+      avgMovePct: null,
+      windowDays: records.windowDays,
+      hudLabel: formatTrackRecordLabel(wanted, 0, 0, records.windowDays),
+    };
+    await reply(formatCallerRecord(summary, textOpts));
   }
 
   private async handlePair(msg: TgMessage, n: IncomingTelegramMessage, isGroup: boolean): Promise<void> {

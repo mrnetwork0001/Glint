@@ -212,6 +212,134 @@ export function summarizeSender(
 }
 
 // ---------------------------------------------------------------------------
+// Caller records as plain chat text (Telegram /record and /leaderboard).
+// Pure formatting over SenderSummary: nothing here invents a number. A sender
+// without graded calls gets "no graded calls yet", never a rate.
+// ---------------------------------------------------------------------------
+
+/** Graded calls a sender needs before appearing as a ranked leaderboard row. */
+export const LEADERBOARD_MIN_GRADED = 3;
+/** Most ranked rows in one leaderboard message. */
+export const LEADERBOARD_MAX_ROWS = 8;
+/** Longest handle (excluding "@") printed in chat text. */
+const CHAT_HANDLE_MAX_CHARS = 32;
+/** Most names listed on the "not enough graded calls" line. */
+const NOT_ENOUGH_MAX_NAMES = 8;
+
+/** The graded records of ONE chat: every sender with a call from that chat in the window. */
+export interface ChatRecords {
+  chatId: string;
+  windowDays: number;
+  horizonHours: number;
+  senders: SenderSummary[];
+}
+
+export interface RecordTextOptions {
+  /** Grading horizon named in the text. Default 4. */
+  horizonHours?: number;
+  /** Window named in the text. Default: the summary's own window, else 30. */
+  windowDays?: number;
+}
+
+export interface LeaderboardOptions extends RecordTextOptions {
+  minGraded?: number;
+  maxRows?: number;
+}
+
+/** "+1.4%", "-0.3%", "0.0%" (no sign on a move that rounds to zero). */
+export function formatSignedPct(pct: number, decimals = 1): string {
+  const f = 10 ** decimals;
+  const r = Math.round(pct * f) / f;
+  return `${r > 0 ? '+' : r < 0 ? '-' : ''}${Math.abs(r).toFixed(decimals)}%`;
+}
+
+const callWord = (n: number): string => (n === 1 ? 'call' : 'calls');
+
+function gradingRule(horizonHours: number): string {
+  return `Glint grades a call ${horizonHours} hours after it is posted, against Hyperliquid prices.`;
+}
+
+/**
+ * One sender's record as a chat line, e.g.
+ * "@MacroDesk: 7 of 10 calls green in 30 days (70%). Average move +1.4% in the call's direction
+ * after 4h. 2 calls not graded yet."
+ */
+export function formatCallerRecord(summary: SenderSummary, options: RecordTextOptions = {}): string {
+  const horizonHours = options.horizonHours ?? DEFAULT_HORIZON_HOURS;
+  const windowDays = options.windowDays ?? summary.windowDays ?? DEFAULT_WINDOW_DAYS;
+  const handle = truncateHandle(normalizeSenderHandle(summary.sender), CHAT_HANDLE_MAX_CHARS);
+  const pending = summary.pending > 0 ? ` ${summary.pending} ${callWord(summary.pending)} not graded yet.` : '';
+  if (summary.total === 0 || summary.winRatePct === null) {
+    return `${handle}: no graded calls yet. ${gradingRule(horizonHours)}${pending}`;
+  }
+  return (
+    `${handle}: ${summary.green} of ${summary.total} ${callWord(summary.total)} green in ${windowDays} days (${summary.winRatePct}%). ` +
+    `Average move ${formatSignedPct(summary.avgMovePct ?? 0)} in the call's direction after ${horizonHours}h.${pending}`
+  );
+}
+
+/**
+ * Split senders into ranked rows (at least `minGraded` graded calls; best hit rate first, ties
+ * by more graded calls, then better average move, then name) and the rest.
+ */
+export function rankLeaderboard(
+  senders: readonly SenderSummary[],
+  options: Pick<LeaderboardOptions, 'minGraded' | 'maxRows'> = {},
+): { ranked: SenderSummary[]; notEnough: SenderSummary[] } {
+  const minGraded = options.minGraded ?? LEADERBOARD_MIN_GRADED;
+  const maxRows = options.maxRows ?? LEADERBOARD_MAX_ROWS;
+  const ranked = senders
+    .filter((s) => s.total >= minGraded && s.winRatePct !== null)
+    .sort(
+      (a, b) =>
+        (b.winRatePct ?? 0) - (a.winRatePct ?? 0) ||
+        b.total - a.total ||
+        (b.avgMovePct ?? 0) - (a.avgMovePct ?? 0) ||
+        a.sender.localeCompare(b.sender),
+    )
+    .slice(0, maxRows);
+  const notEnough = senders
+    .filter((s) => s.total < minGraded && s.total + s.pending > 0)
+    .sort((a, b) => b.total - a.total || b.pending - a.pending || a.sender.localeCompare(b.sender));
+  return { ranked, notEnough };
+}
+
+/**
+ * The chat leaderboard as plain text for a phone, e.g.
+ *
+ *   Caller records, last 30 days (graded 4h after each call)
+ *   1. @MacroDesk  7/10 green  70%  avg +1.4%
+ *   2. @SolanaFlow  5/9 green  56%  avg +0.3%
+ *   Not enough graded calls yet: @x (1), @y (2)
+ *
+ * The number in brackets is that sender's graded calls so far.
+ */
+export function formatLeaderboard(senders: readonly SenderSummary[], options: LeaderboardOptions = {}): string {
+  const horizonHours = options.horizonHours ?? DEFAULT_HORIZON_HOURS;
+  const windowDays = options.windowDays ?? senders[0]?.windowDays ?? DEFAULT_WINDOW_DAYS;
+  const minGraded = options.minGraded ?? LEADERBOARD_MIN_GRADED;
+  const { ranked, notEnough } = rankLeaderboard(senders, options);
+  const name = (s: SenderSummary) => truncateHandle(normalizeSenderHandle(s.sender), CHAT_HANDLE_MAX_CHARS);
+  const lines = [`Caller records, last ${windowDays} days (graded ${horizonHours}h after each call)`];
+  if (ranked.length === 0 && notEnough.length === 0) {
+    lines.push(`No calls recorded in this chat yet. A call is a message with a coin and a clear long or short. ${gradingRule(horizonHours)}`);
+    return lines.join('\n');
+  }
+  if (ranked.length === 0) {
+    lines.push(`Nobody has ${minGraded} graded calls yet. ${gradingRule(horizonHours)}`);
+  }
+  ranked.forEach((s, i) => {
+    lines.push(`${i + 1}. ${name(s)}  ${s.green}/${s.total} green  ${s.winRatePct}%  avg ${formatSignedPct(s.avgMovePct ?? 0)}`);
+  });
+  if (notEnough.length > 0) {
+    const shown = notEnough.slice(0, NOT_ENOUGH_MAX_NAMES).map((s) => `${name(s)} (${s.total})`);
+    const more = notEnough.length - shown.length;
+    lines.push(`Not enough graded calls yet: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
 // Minimal call parser (ticker + direction). Intentionally self-contained so the
 // track record does not depend on the live signal parser; it is conservative:
 // ambiguous direction => no call.
