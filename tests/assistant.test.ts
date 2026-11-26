@@ -1150,3 +1150,37 @@ describe('thread assist', () => {
     expectThreadShape(nothing);
   });
 });
+
+describe('0G Compute router provider', () => {
+  it('is selected after Anthropic and before Groq, and can be forced', async () => {
+    const { selectProvider } = await import('../server/assistant/llm.ts');
+    expect(selectProvider({ ZEROG_API_KEY: 'sk-z', GROQ_API_KEY: 'g' })).toMatchObject({ provider: 'ZEROG', model: 'claude-haiku-5.5' });
+    expect(selectProvider({ ANTHROPIC_API_KEY: 'a', ZEROG_API_KEY: 'sk-z' }).provider).toBe('CLAUDE');
+    expect(selectProvider({ ANTHROPIC_API_KEY: 'a', ZEROG_API_KEY: 'sk-z', GLINT_ASSISTANT_PROVIDER: '0g', GLINT_ZEROG_MODEL: 'claude-sonnet-5.5' })).toMatchObject({ provider: 'ZEROG', model: 'claude-sonnet-5.5' });
+    expect(selectProvider({ GLINT_ASSISTANT_PROVIDER: '0g' })).toMatchObject({ provider: 'RULES', rulesReason: 'GLINT_ASSISTANT_PROVIDER=0g but ZEROG_API_KEY is not set' });
+  });
+
+  it('calls the router with the key, tools and no fields the router does not list', async () => {
+    const { createLlm } = await import('../server/assistant/llm.ts');
+    const seen: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
+    const fetchImpl = async (url: string, init?: RequestInit) => {
+      seen.push({ url, auth: new Headers(init?.headers).get('authorization'), body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify({ model: 'claude-haiku-5.5', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'ETH 1700' } }] }), { status: 200 });
+    };
+    const llm = createLlm({ env: { ZEROG_API_KEY: 'sk-z' }, fetchImpl });
+    const r = await llm.client!.complete({
+      system: 's',
+      user: 'u',
+      tools: [{ name: 'get_market', description: 'd', inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false }, run: async () => ({}) }],
+      jsonSchema: { type: 'object' },
+    });
+    expect(r).toMatchObject({ ok: true, text: 'ETH 1700' });
+    expect(llm.client!.provider).toBe('ZEROG');
+    expect(seen[0].url).toBe('https://router-api.0g.ai/v1/chat/completions');
+    expect(seen[0].auth).toBe('Bearer sk-z');
+    expect(seen[0].body.model).toBe('claude-haiku-5.5');
+    expect(Array.isArray(seen[0].body.tools)).toBe(true);
+    expect(seen[0].body).not.toHaveProperty('temperature');
+    expect(seen[0].body).not.toHaveProperty('response_format');
+  });
+});

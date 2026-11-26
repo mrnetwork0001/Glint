@@ -6,11 +6,14 @@
  *    use. Key `ANTHROPIC_API_KEY`, model `GLINT_ASSISTANT_MODEL` (default `claude-opus-5-5`).
  *  - GROQ: Groq's OpenAI-compatible chat completions with tool calling. Key `GROQ_API_KEY` (the
  *    same key server/voice/stt.ts uses for Whisper), model `GLINT_GROQ_CHAT_MODEL`.
+ *  - ZEROG: the 0G Compute router's OpenAI-compatible chat completions, which serve Claude and
+ *    other models with tool calling. Key `ZEROG_API_KEY`, model `GLINT_ZEROG_MODEL`.
  *  - RULES: no model. Nothing in this file answers for a model: with no key, or after any
  *    upstream failure, `complete()` reports the failure and the caller answers deterministically
  *    and labels the result `RULES`.
  *
- * Selection order: Anthropic -> Groq -> RULES. `GLINT_ASSISTANT_PROVIDER` = claude | groq | rules
+ * Selection order: Anthropic -> 0G -> Groq -> RULES. `GLINT_ASSISTANT_PROVIDER` = claude | 0g |
+ * groq | rules
  * forces one (a forced provider without its key resolves to RULES and says why).
  *
  * Safety properties this layer enforces:
@@ -37,6 +40,14 @@ export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5';
  * parallel tool calls, so each tool round carries one call. Override with GLINT_GROQ_CHAT_MODEL.
  */
 export const DEFAULT_GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
+
+/**
+ * Default model on the 0G Compute router. Its public catalog (GET /v1/models, read 2026-11-26)
+ * lists this id with `tools` and `tool_choice`; a live tool-call round trip was checked the same
+ * day. A small, fast model suits a heads-up display. Override with GLINT_ZEROG_MODEL.
+ */
+export const DEFAULT_ZEROG_MODEL = 'claude-haiku-5.5';
+export const ZEROG_CHAT_COMPLETIONS_URL = 'https://router-api.0g.ai/v1/chat/completions';
 
 export const ANTHROPIC_DEFAULT_BASE_URL = 'https://api.anthropic.com';
 export const GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -84,6 +95,12 @@ const clean = (value: string | undefined): string => (value ?? '').trim();
 export function selectProvider(env: AssistantEnv): ProviderSelection {
   const anthropicKey = clean(env.ANTHROPIC_API_KEY);
   const groqKey = clean(env.GROQ_API_KEY);
+  const zerogKey = clean(env.ZEROG_API_KEY);
+  const zerog: ProviderSelection = {
+    provider: 'ZEROG',
+    model: clean(env.GLINT_ZEROG_MODEL) || DEFAULT_ZEROG_MODEL,
+    rulesReason: null,
+  };
   const claude: ProviderSelection = {
     provider: 'CLAUDE',
     model: clean(env.GLINT_ASSISTANT_MODEL) || DEFAULT_CLAUDE_MODEL,
@@ -101,11 +118,15 @@ export function selectProvider(env: AssistantEnv): ProviderSelection {
   if (forced === 'claude') {
     return anthropicKey ? claude : rules('GLINT_ASSISTANT_PROVIDER=claude but ANTHROPIC_API_KEY is not set');
   }
+  if (forced === '0g' || forced === 'zerog') {
+    return zerogKey ? zerog : rules('GLINT_ASSISTANT_PROVIDER=0g but ZEROG_API_KEY is not set');
+  }
   if (forced === 'groq') {
     return groqKey ? groq : rules('GLINT_ASSISTANT_PROVIDER=groq but GROQ_API_KEY is not set');
   }
-  // Unset (or an unknown value): Anthropic first, then Groq, then no model.
+  // Unset (or an unknown value): Anthropic first, then 0G, then Groq, then no model.
   if (anthropicKey) return claude;
+  if (zerogKey) return zerog;
   if (groqKey) return groq;
   return rules('No AI key configured');
 }
@@ -210,6 +231,15 @@ export function createLlm(opts: CreateLlmOptions): LlmSetup {
     });
     return { ...selection, client };
   }
+  if (selection.provider === 'ZEROG' && selection.model) {
+    const client = createOpenAiCompatibleClient(
+      { ...shared, apiKey: clean(opts.env.ZEROG_API_KEY), model: selection.model },
+      // The router forwards to different model families; send only fields its catalog lists for
+      // every tool-capable model. JSON answers are requested in the prompt and validated by the caller.
+      { provider: 'ZEROG', url: clean(opts.env.ZEROG_BASE_URL) || ZEROG_CHAT_COMPLETIONS_URL, extraBody: { max_tokens: GROQ_MAX_COMPLETION_TOKENS }, jsonMode: false },
+    );
+    return { ...selection, client };
+  }
   if (selection.provider === 'GROQ' && selection.model) {
     const client = createGroqClient({ ...shared, apiKey: clean(opts.env.GROQ_API_KEY), model: selection.model });
     return { ...selection, client };
@@ -241,7 +271,7 @@ export function describeLlmFailure(client: Pick<LlmClient, 'provider' | 'timeout
 }
 
 export function providerName(provider: Exclude<AssistSource, 'RULES'>): string {
-  return provider === 'CLAUDE' ? 'Claude' : 'Groq';
+  return provider === 'CLAUDE' ? 'Claude' : provider === 'ZEROG' ? '0G' : 'Groq';
 }
 
 // ---------------------------------------------------------------------------
@@ -476,7 +506,26 @@ function parseToolArguments(text: string): unknown {
   }
 }
 
+/** How one OpenAI-compatible chat completions endpoint differs from another. */
+export interface OpenAiCompatibleDialect {
+  provider: Exclude<AssistSource, 'RULES' | 'CLAUDE'>;
+  url: string;
+  /** Sampling / length fields this endpoint accepts. */
+  extraBody: Record<string, unknown>;
+  /** Whether `response_format: json_object` may be sent. */
+  jsonMode: boolean;
+}
+
 export function createGroqClient(opts: ProviderOptions): LlmClient {
+  return createOpenAiCompatibleClient(opts, {
+    provider: 'GROQ',
+    url: GROQ_CHAT_COMPLETIONS_URL,
+    extraBody: { temperature: GROQ_TEMPERATURE, max_completion_tokens: GROQ_MAX_COMPLETION_TOKENS },
+    jsonMode: true,
+  });
+}
+
+export function createOpenAiCompatibleClient(opts: ProviderOptions, dialect: OpenAiCompatibleDialect): LlmClient {
   const { apiKey, model, timeoutMs, maxToolRounds } = opts;
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((input, init) => fetch(input, init));
 
@@ -494,14 +543,13 @@ export function createGroqClient(opts: ProviderOptions): LlmClient {
     try {
       for (let round = 0; round <= maxToolRounds; round++) {
         requests++;
-        const res = await fetchImpl(GROQ_CHAT_COMPLETIONS_URL, {
+        const res = await fetchImpl(dialect.url, {
           method: 'POST',
           headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: 'application/json' },
           body: JSON.stringify({
             model,
             messages,
-            temperature: GROQ_TEMPERATURE,
-            max_completion_tokens: GROQ_MAX_COMPLETION_TOKENS,
+            ...dialect.extraBody,
             ...(tools.length > 0
               ? {
                   tools: tools.map((t) => ({
@@ -511,7 +559,7 @@ export function createGroqClient(opts: ProviderOptions): LlmClient {
                   tool_choice: 'auto',
                 }
               : {}),
-            ...(request.jsonSchema ? { response_format: { type: 'json_object' } } : {}),
+            ...(request.jsonSchema && dialect.jsonMode ? { response_format: { type: 'json_object' } } : {}),
           }),
           signal: deadline,
         });
@@ -556,5 +604,5 @@ export function createGroqClient(opts: ProviderOptions): LlmClient {
     }
   }
 
-  return { provider: 'GROQ', model, timeoutMs, maxToolRounds, complete };
+  return { provider: dialect.provider, model, timeoutMs, maxToolRounds, complete };
 }
