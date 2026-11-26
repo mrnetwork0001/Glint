@@ -1,7 +1,7 @@
 /**
- * Glint landing page ("operating manual"): renders G2 display frames
- * (576 x 288, 16-level green) into the dark display plates on the paper page,
- * and cycles the Fig. 1 detail through the real HUD flow. No dependencies.
+ * Glint landing page: renders G2 display frames (576 x 288, 16-level green)
+ * into the black glass plates on the page, and cycles the hero display
+ * through the real HUD flow. No dependencies.
  *
  * Frame text mirrors what src/hud/glint_hud.ts composes for the hdr / main /
  * ftr text containers and the 120 x 36 `spk` sparkline image container.
@@ -349,13 +349,20 @@ function initHero(): void {
     });
   }
 
-  function show(i: number): void {
+  function show(i: number, animate = true): void {
     index = (i + HERO_SEQUENCE.length) % HERO_SEQUENCE.length;
     elapsed = 0;
     const s = step();
     const frame = frameFor(s, 0);
     host!.dataset.frame = s;
     renderFrame(host!, frame);
+    // Replay the line-by-line write-in on a frame change (CSS, skipped under
+    // reduced motion). The first frame is painted complete.
+    host!.classList.remove('is-in');
+    if (animate) {
+      void host!.offsetWidth;
+      host!.classList.add('is-in');
+    }
     caption!.textContent = frame.caption;
     buttons.forEach((b, bi) => b.setAttribute('aria-pressed', String(bi === index)));
     setProgress(playing ? 0 : 1);
@@ -407,7 +414,7 @@ function initHero(): void {
     }).observe(host);
   }
 
-  show(0);
+  show(0, false);
   sync();
 }
 
