@@ -81,7 +81,18 @@ Every frame is strictly measured with `@evenrealities/pretext` so no line ever o
 └────────────────────────────────────────────────────────┘
 ```
 
-As built: the fifth body line of this frame is the second opinion (`2ND: SUPPORTS | caller 70% | odds 68c | 24h +4.8%`), and the footer is `[TAP] Drafts [2x TAP] Wallet [HOLD] Voice [SWIPE] Next`. Double tap on the feed opens the wallet; swipe moves between signals.
+As built (text before the pixel fit; no box characters, and nothing in the header but the sender, the chat and the position in the feed):
+
+```text
+@MacroDesk | Alpha Desk 1/4
+"ETH breaking 3,450 after ETF flow spike - adding long"
+ETH $3452.4 +4.8% | You: LONG 0.18 +$312
+Odds 68c (+9c 1h): ETH > $4k Dec
+2nd opinion on LONG: SUPPORTS (caller 70%, odds 68c, 24h +4.8%)
+TAP drafts  SWIPE next  HOLD voice
+```
+
+The caller's record is shown once: in the second opinion when it carries the rate, otherwise on a line of its own (`Call LONG | caller 7/10 green 30d`, or `Call LONG | caller has no graded calls`). Swipe moves between signals. Double tap does nothing on this frame: Even reserves it on an app's first page for the system exit dialog. The wallet opens from the glasses menu or by saying "wallet".
 
 ### Frame 2: `INTENT_WRITE` (Silent R1 Ring Drafts OR 3-Word Voice)
 ```text
@@ -95,7 +106,7 @@ As built: the fifth body line of this frame is the second opinion (`2ND: SUPPORT
 └────────────────────────────────────────────────────────┘
 ```
 
-As built: when the selected draft is an entry, this frame also shows how its size was derived from the sender's record (`SIZE $60 = 0.25x | unproven caller (2 graded)`).
+As built: the header is `DRAFTS | @MacroDesk` and the footer is `SWIPE pick  TAP safety gate  2x TAP back`. When the selected draft is an entry, this frame also shows how its size was derived from the sender's record (`SIZE $60 = 0.25x | unproven caller (2 graded)`).
 
 ### Frame 3: `SAFETY_GATE` (Deterministic 1-Tap Confirmation)
 ```text
@@ -108,6 +119,20 @@ As built: when the selected draft is an entry, this frame also shows how its siz
 │ [SINGLE TAP] EXECUTE BOTH        [DOUBLE TAP] CANCEL   │
 └────────────────────────────────────────────────────────┘
 ```
+
+As built:
+
+```text
+CONFIRM | SERVER CHECKED
+HL TESTNET BUY $250 ETH ~$3461.0 2x ISO
+AUTO TP +3% (~$3556.0) / SL -1.5% (~$3400.6)
+2nd opinion on LONG: SUPPORTS (caller 70%, odds 68c, 24h +4.8%)
+TG: reply to @MacroDesk in the chat
+SERVER: RISK PASS: 9/9 CHECKS
+TAP send (3s undo)  2x TAP cancel
+```
+
+A tap starts the undo countdown (header `SENDING IN 3..`, footer `2x TAP UNDO (nothing sent yet)`). A blocked gate has the header `SAFETY VETO | <code>`, the server's whole reason on the safety line, and the footer `2x TAP back`.
 
 ---
 
@@ -149,7 +174,7 @@ Seven features were added on top of the 3-frame loop. The README is the referenc
 
 **Voice routing.** `src/domain/voice_intent.ts` classifies every transcript before anything is compiled: BUSY, PRICE_ALERT, THREAD, WALLET, ASK, else TRADE (the existing compiler). An explicit reply ("reply ...", "tell him ...", "say ...", "message ...") always compiles to a Telegram reply, never to an order.
 
-**New HUD phases.** `WALLET`, `ASKING`, `ASK_ANSWER`, `THREAD_LOADING`, `THREAD`, `PRICE_ALERT`, `BUSY`, `CATCH_UP`. OS menu items 6 Wallet, 7 Thread summary, 8 Busy mode.
+**New HUD phases.** `WALLET`, `ASKING`, `ASK_ANSWER`, `THREAD_LOADING`, `THREAD`, `PRICE_ALERT`, `BUSY`, `CATCH_UP`. The OS menu is listed in the Nov 26 section below.
 
 **New routes** (session = the paired device's bearer token):
 
@@ -166,9 +191,21 @@ Realtime events `price_alert` and `alerts` were added to `/api/stream`. `/api/he
 
 **New env.** `ANTHROPIC_API_KEY`, `GLINT_ASSISTANT_MODEL` (default `claude-opus-5-5`), `GLINT_ASSISTANT_PROVIDER` (`claude` / `groq` / `rules`), `GLINT_GROQ_CHAT_MODEL`, `GLINT_TON_WALLET_ADDRESS`, `TONCENTER_API_KEY`, `GLINT_SIZE_BY_RECORD` (default on).
 
-**New shared types.** `src/types/glint_plus.ts`. **Tests.** 19 vitest files, 752 tests (1 opt-in live test skipped), all network mocked.
+**New shared types.** `src/types/glint_plus.ts`. **Tests.** 19 vitest files, 769 tests on Nov 26 (1 opt-in live test skipped), all network mocked.
 
 **Not yet verified with real keys:** the assistant with Claude or Groq, a real Hyperliquid testnet order, the Telegram round trip, speech to text and the toncenter balance. See README section 6.
+
+## Changes on Nov 26: what the Even team said in the AMA
+
+Three answers from the Even Realities AMA changed the glasses client (`src/hud/glint_hud.ts`). The README (sections 2.2 and 3) is the reference.
+
+1. **Double tap on the first page is reserved.** Even reserves double tap on an app's first page for the system exit dialog. On the feed and on the idle frame Glint now does nothing on a double tap and does not list it in the footer. In every other frame double tap is unchanged: back, cancel, undo, dismiss, end busy mode. The wallet, which double tap used to open from the feed, opens from the menu or by saying or typing "wallet".
+2. **A short menu.** Even's limit is 10 items and their advice is that users do not want a long menu. The OS menu went from 8 items to 5, in this order and with these item ids: 1 Voice command, 2 Wallet, 3 Thread summary, 4 Busy mode, 5 Digest. Smart Drafts, Next Signal and Safety Gate were removed: a tap and a swipe already do them.
+3. **Display clarity.** Every frame was shortened. Footers name only the 2 or 3 gestures that do something in that frame, in plain words (`TAP drafts  SWIPE next  HOLD voice`) instead of bracketed labels and pipes. The feed card dropped its separate track-record line when the second opinion already shows the caller's rate. The server's safety verdict no longer runs off the display. Nothing safety-relevant was removed: the safety line, the undo countdown, what a tap will send, the "not sent / demo / no data" statements and the source label of assistant answers (`CLAUDE` / `GROQ` / `RULES`) are all still on screen.
+
+**Write limiter.** Even's practical ceiling is about 4 to 5 display updates per second over Bluetooth. The HUD's text writes go through a budget: one container write is earned back every 250 ms, at most 4 are kept. A frame after a quiet moment is written at once; in a run of frames the latest frame wins and the last one is always delivered (`flushText`, `HUD_WRITE_INTERVAL_MS`, `HUD_WRITE_BURST`).
+
+**One app at a time.** The glasses run one app at a time and an app that is not open cannot draw. Glint shows signals and alerts only while it is the open app on the glasses.
 
 ---
 

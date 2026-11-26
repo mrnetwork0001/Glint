@@ -17,7 +17,7 @@ Orders go to Hyperliquid **testnet** only. Polymarket trades are **paper**. TON 
 ## Three things you stop pulling your phone out for
 
 1. **Reply on Telegram.** Say "reply I'm in", or ask for a thread summary and pick one of three suggested replies. The reply goes through the safety gate and the undo, then the bot posts it in the thread.
-2. **Check your wallet.** Double tap on the feed: account value, every open position with its PnL and a 10-cell meter of the distance to liquidation, and your TON balance.
+2. **Check your wallet.** Say "wallet", or pick Wallet in the glasses menu: account value, every open position with its PnL and a 10-cell meter of the distance to liquidation, and your TON balance.
 3. **Catch up on what you missed.** Ask "what did I miss?", or turn busy mode on and read the "while you were busy" frame afterwards.
 
 Ring and temple input is slow, so every Glint action is one tap or one sentence. Nothing has to be typed.
@@ -33,15 +33,17 @@ Ring and temple input is slow, so every Glint action is one tap or one sentence.
 - **Receipt and threaded reply.** After the undo window the server signs the order and the bot replies in the Telegram thread with the real order id and a link to the Hyperliquid testnet explorer.
 
 ### Know before you act
-- **Sender track record.** Every directional call from a followed chat is stored and graded 4 hours later against Hyperliquid mainnet candles. The card shows `TRACK @MacroDesk 7/10 green 30d`, or `TRACK: no graded calls`.
-- **Second opinion.** One line that checks the call against five pieces of evidence: the caller's graded record, hourly funding, Polymarket odds, 24h momentum and your own open position. The verdict is `SUPPORTS`, `MIXED`, `AGAINST` or `no data yet`, for example `2ND: AGAINST | caller 38% | funding vs you`. It is a count of rule-based stances (`src/domain/second_opinion.ts`), not a prediction and not advice.
+- **Sender track record.** Every directional call from a followed chat is stored and graded 4 hours later against Hyperliquid mainnet candles. The card shows it once: inside the second opinion (`caller 70%`) when there is one, otherwise on its own line, `Call LONG | caller 7/10 green 30d` or `Call LONG | caller has no graded calls`.
+- **Second opinion.** One line that checks the call against five pieces of evidence: the caller's graded record, hourly funding, Polymarket odds, 24h momentum and your own open position. The verdict is `SUPPORTS`, `MIXED`, `AGAINST` or `no data yet`, for example `2nd opinion on LONG: AGAINST (caller 38%, funding vs you)`. It is a count of rule-based stances (`src/domain/second_opinion.ts`), not a prediction and not advice.
 - **Size by the sender's record.** The one-tap entry size scales with the caller's graded hit rate: full size for a proven caller (5 or more graded calls, 60% or more green), half for a mixed one (45% or more), a quarter for a weak or unproven one. It only scales down from your default, which is already capped by your limit; a reduced size is never below Hyperliquid's $10 minimum; and an amount you say ("long eth 250") overrides it. The drafts frame shows why: `SIZE $60 = 0.25x | unproven caller (2 graded)`.
 
 ### Stay safe
 - **9 checks on the server.** The server ignores any price or size the glasses send, rebuilds the draft from its own data and runs 9 deterministic checks (section 2.3).
 - **3-second undo.** Nothing is sent until the countdown ends; a double tap cancels.
+- **Short frames.** A frame is a header, at most 5 body lines and a footer that names only the 2 or 3 gestures that do something in that frame, in plain words (`TAP send (3s undo)  2x TAP cancel`). The safety line, the undo countdown, what a tap will send and every "not sent", "demo" or "no data" statement are never dropped to save room.
 - **Stop-loss and take-profit on every entry.** Default +3% / -1.5%. If the exchange accepts the entry but rejects the protective legs, the server closes that new position again (`PROTECTION_FAILED_CLOSED`, only when the coin was flat before; otherwise the glasses offer a one-tap close).
 - **Position guardian.** The server polls your testnet positions every 10 s and interrupts near liquidation or past a PnL stop or take-profit level. A tap closes the position, reduce-only, through the same gate.
+- **Alerts when Glint is not open.** The glasses only show an app while it is the one open app, and there is no background alert API. So Glint also sends urgent alerts as a Telegram direct message from your bot to the paired owner, which the glasses show like any other notification: a position close to liquidation, a position at your stop level, and a price alert that fired. It needs a real setup (a Telegram bot, glasses paired through Telegram, a chat you started with the bot). Each alert is sent at most once and at most 6 messages go out per 10 minutes. The message only notifies: you still open Glint to act. If it cannot be sent, the alert payload and `/api/health` (`alertDm`) say why. Turn it off in the Mini App or with `GLINT_ALERT_TELEGRAM_DM=0`.
 - **Liquidation meter.** The wallet glance draws `LIQ [###-------] 8.2%` per position: full at 25% or more from the liquidation price, empty at it, rounded down so it never overstates the margin. In the danger zone (the guardian's own threshold, 10% by default) a `!!` marker blinks on that line once per second.
 
 ### Assistant
@@ -84,7 +86,7 @@ Ring and temple input is slow, so every Glint action is one tap or one sentence.
    threaded Telegram reply with the real order id and explorer link.
 
  Read-only side paths (none of them can start an order):
-   double tap on the feed        -> GET  /api/wallet          wallet + liquidation meter
+   "wallet" or menu > Wallet     -> GET  /api/wallet          wallet + liquidation meter
    "how is my ETH?"              -> POST /api/ask             Ask Glint (Claude / Groq / RULES)
    "summarize"                   -> POST /api/assist/thread   summary + 3 replies; a picked
                                                               reply then takes the loop above
@@ -94,45 +96,49 @@ Ring and temple input is slow, so every Glint action is one tap or one sentence.
 
 ### 2.2 The frames on a 576 x 288 display
 
-Every line is measured with `@evenrealities/pretext` before it is drawn. The body holds 5 lines.
+Every line is measured with `@evenrealities/pretext` before it is drawn. The body holds 5 lines. Text writes to the glasses are rate limited to about 4 per second (see "Display writes" at the end of this section).
 
-**Signal card (`GLANCE_READ`).** The first demo card as the backend served it with no keys on 2026-11-25 (live testnet mark, live Polymarket book; text before the pixel fit):
+**Signal card (`GLANCE_READ`).** The first demo card with the data the backend served with no keys on 2026-11-25 (live testnet mark, live Polymarket book), in the current layout; text before the pixel fit:
 
 ```
 [DEMO] @MacroDesk | DEMO Macro Desk 1/4
 "ETH breaking resistance on ETF inflow surge - adding 2x long now"
-TRACK: no graded calls | CALL LONG
-HL ETH $1632.2 -3.8% | POS n/a (no account)
-POLY 33.3c (+3c 1h) Will Ethereum dip to $1,500 in November?
-2ND: MIXED | 24h -3.8% | odds 33.3c | funding flat
-[TAP] Drafts [2x TAP] Wallet [HOLD] Voice [SWIPE] Next
+Call LONG | caller has no graded calls
+ETH $1632.2 -3.8% | You: no account set
+Odds 33.3c (+3c 1h): Will Ethereum dip to $1,500 in November?
+2nd opinion on LONG: MIXED (24h -3.8%, odds 33.3c, funding flat)
+TAP drafts  SWIPE next  HOLD voice
 ```
 
-When Polymarket has no matching market the card says `POLY: ODDS N/A (NO_MARKET)`; nothing is invented. A YES price is read against the question: 33.3c YES on "dip to $1,500" gives the long side 66.7%, so the odds lean with a long here while the 24h move leans against it.
+The card reads top to bottom: the message, the price with your position, the odds, the second opinion. The caller line is there because this second opinion has no caller rate in it (the sender has no graded calls). When the opinion does carry the rate, for example `2nd opinion on LONG: MIXED (funding vs you, caller 70%)`, the caller line is left out and the card is 4 lines. A live Telegram card has no tag in the header; `[DEMO]` and `[MANUAL]` mark the cards that are not.
+
+When Polymarket has no matching market the card says `Odds: n/a (no market)`; nothing is invented. A YES price is read against the question: 33.3c YES on "dip to $1,500" gives the long side 66.7%, so the odds lean with a long here while the 24h move leans against it.
 
 **Drafts (`INTENT_WRITE`).** The same card after a tap:
 
 ```
-[DEMO] ACT ON @MacroDesk | DRAFTS
+[DEMO] DRAFTS | @MacroDesk
 > 1. HL TESTNET: LONG $60 ETH @ $1632 TP/SL + Reply
   2. POLY PAPER: $100 NO @ 66.7c + Reply
   3. TG REPLY: "Watching ETH @ $1632 key level"
 SIZE $60 = 0.25x | unproven caller (no record)
-TG REPLY (not sent, demo): "Glint: going LONG $60 ETH-PERP on Hyperliquid testnet (2x, TP +3% / SL -1.5%)"
-[SWIPE] Cycle  |  [TAP] Safety Gate  |  [2x TAP] Back
+Reply (not sent, demo): "Glint: going LONG $60 ETH-PERP on Hyperliquid testnet (2x, TP +3% / SL -1.5%)"
+SWIPE pick  TAP safety gate  2x TAP back
 ```
 
 Lines longer than the display are cut by the pixel fit. Draft 2 becomes `Close 50%` when you hold a position in that coin. The paper side is chosen to agree with the signal (NO on a bearish question for a long call). Draft 3 becomes `TON PAY` for a payment request. Demo and manually injected cards have no graded record, so they size as unproven: a quarter of the $250 default, rounded down to $60.
 
-**Voice.** Hold to talk. The glasses mic PCM (`bridge.audioControl`, `audioEvent.audioPcm`) is sent to the backend, wrapped as WAV and transcribed by Groq Whisper (`whisper-large-v3-turbo`; OpenAI `whisper-1` as fallback). The transcript is first classified by fixed rules (`src/domain/voice_intent.ts`): a question goes to Ask Glint, an alert request to the alert store, "wallet" to the wallet frame, "busy mode on" to busy mode, "summarize" to the thread summary. Everything else goes to the deterministic trade compiler (`src/domain/voice_compiler.ts`). An explicit reply ("reply ...", "tell him ...", "say ...", "message ...") always compiles to a Telegram reply, whatever words follow: "reply no thanks, I will close if it breaks" is a message, never a close order.
+**Voice.** Hold to talk, or pick Voice command in the glasses menu. The listening frame shows two example sentences per kind (`Trade: "Long ETH 250", "Close half"` and `Ask: "How is my ETH?", "Wallet"`). The glasses mic PCM (`bridge.audioControl`, `audioEvent.audioPcm`) is sent to the backend, wrapped as WAV and transcribed by Groq Whisper (`whisper-large-v3-turbo`; OpenAI `whisper-1` as fallback). The transcript is first classified by fixed rules (`src/domain/voice_intent.ts`): a question goes to Ask Glint, an alert request to the alert store, "wallet" to the wallet frame, "busy mode on" to busy mode, "summarize" to the thread summary. Everything else goes to the deterministic trade compiler (`src/domain/voice_compiler.ts`). An explicit reply ("reply ...", "tell him ...", "say ...", "message ...") always compiles to a Telegram reply, whatever words follow: "reply no thanks, I will close if it breaks" is a message, never a close order.
 
-**Safety gate, undo, receipt.** The gate shows the draft the server rebuilt, the stop-loss and take-profit prices, the second opinion for the direction this draft actually trades (trading against the caller flips the caller factor: `fading caller 70%`) and the server's verdict, for example `SERVER: RISK PASS: 9/9 CHECKS | 2.0x <= 2.0x | $60 | SERVER MARK`. A tap starts the countdown (`EXECUTING IN 3.. 2x TAP = UNDO`). Nothing is sent until it reaches 0. The receipt shows the real Hyperliquid order id, fill price, TP/SL prices, the explorer reference and whether the Telegram reply was delivered.
+**Safety gate, undo, receipt.** The gate shows the draft the server rebuilt, the stop-loss and take-profit prices, the second opinion for the direction this draft actually trades (trading against the caller flips the caller factor: `fading caller 70%`) and the server's verdict: `SERVER: RISK PASS: 9/9 CHECKS` on a pass (the size and leverage are on the first line of the gate), or the server's whole reason on a block. The footer says what a tap sends: `TAP send (3s undo)  2x TAP cancel`. A tap starts the countdown (header `SENDING IN 3..`, footer `2x TAP UNDO (nothing sent yet)`). Nothing is sent until it reaches 0. The receipt shows the real Hyperliquid order id, fill price, TP/SL prices, the explorer reference and whether the Telegram reply was delivered.
 
 **Wallet (`WALLET`).** Header `WALLET | HL testnet $1,234.56 | uPnL +$34`, then one line per position, most dangerous first, for example `ETH LONG 0.5 +$26 LIQ [###-------] 8.2%`, then the TON line. It refreshes on open and every 10 s while open; a failed refresh replaces the view with the error instead of leaving stale balances on screen. Without an account it says `WALLET | no Hyperliquid account set`.
 
 **Ask (`ASKING`, `ASK_ANSWER`).** Header `ASK | CLAUDE opus-5-5`, `ASK | GROQ gpt-oss-120b` or `ASK | RULES (no AI model)`, then the question and up to 3 answer lines.
 
-**Thread (`THREAD`).** Header `THREAD | <chat> | <n> msgs | <source>`, the summary, then the three replies with a `>` selector.
+**Thread (`THREAD`).** Header `THREAD <chat>, <n> msgs | <source>`, the summary, then the three replies with a `>` selector.
+
+**Display writes.** Even's guidance is that about 4 to 5 display updates per second is the practical ceiling over Bluetooth. The HUD keeps a budget for its text writes (`flushText` in `src/hud/glint_hud.ts`): one container write is earned back every 250 ms and at most 4 are kept. A frame is up to three writes (header, body, footer), so a frame after a quiet moment, such as the one a tap produces, goes out at once. When frames come faster than the budget, the frame that is waiting is not queued: when its turn comes, the frame that is current then is written. The latest frame wins, the last one is always delivered, and frames in between are never sent.
 
 **Price alert, busy, catch-up.** `PRICE ALERT | ETH` with `ETH crossed above $1,700 | now $1,702` and the time it fired. `BUSY MODE | urgent alerts only` with the held counts and the auto-off time. `WHILE YOU WERE BUSY` with a totals line (`3 signals | 1 alert | 1 price alert`) and the newest held items.
 
@@ -197,12 +203,12 @@ Errors use `{ ok: false, error: CODE, message }`. "Session" means `Authorization
 
 ## 3. Gestures and sentences
 
-The same four gestures work on the R1 ring and the temple touch area. The footer of every frame lists what that frame accepts.
+The same four gestures work on the R1 ring and the temple touch area. The footer of every frame names the gestures that do something in that frame.
 
 | Frame | Tap | Double tap | Swipe |
 |---|---|---|---|
-| Feed (signal card or idle) | Open the 3 drafts | Open the wallet | Next / previous signal |
-| Drafts | Safety gate for the selected draft | Back | Cycle drafts |
+| Feed (signal card or idle) | Open the 3 drafts | Not used by Glint (reserved by the glasses, see below) | Next / previous signal |
+| Drafts | Safety gate for the selected draft | Back | Pick a draft |
 | Safety gate | Start the 3 s undo countdown | Cancel | |
 | Undo countdown | | Undo: nothing is sent | |
 | Receipt | Back to the feed (or close now, when TP/SL was rejected) | Back | Back |
@@ -211,15 +217,18 @@ The same four gestures work on the R1 ring and the temple touch area. The footer
 | Thread | Safety gate for the selected reply | Back | Pick a reply |
 | Guardian alert | Close the position now (reduce-only, no undo countdown) | Dismiss | |
 | Price alert | Dismiss | Dismiss | |
+| Digest | Back | Back | Back |
 | Busy | | End busy mode, show the catch-up | |
 | Catch-up | Back to the feed (held guardian alerts come next) | Same as tap | |
 | Voice capture | Stop and transcribe | Cancel | |
 
 **Hold** starts voice capture (up to 10 s; release or tap to transcribe). It works with no signal on screen, and from every frame except the undo countdown, a send in progress, an alert, and while Glint is transcribing, answering or summarizing. A double tap cancels a transcription, a question or a summary that is still on its way.
 
-Double tap on the feed used to mean "next signal". Swipe already does that, so double tap now opens the wallet.
+**Double tap on the feed is left to the glasses.** Even reserves double tap on an app's first page for the system exit dialog. Glint's first page is the feed (the signal card, or the idle frame when there is no signal), so there Glint does nothing on a double tap and does not list it in the footer. In every other frame double tap keeps its meaning: back, cancel, undo, dismiss, end busy mode.
 
-The Even OS menu has eight items: Smart Drafts, Voice Command, Next Signal, Safety Gate, Digest, Wallet, Thread summary, Busy mode (toggle).
+**The glasses menu has five items**, in this order: 1 Voice command, 2 Wallet, 3 Thread summary, 4 Busy mode (toggle), 5 Digest. Even allows at most 10 and advises against a long menu, so the menu holds only what has no gesture. Drafts, next signal and the safety gate are a tap and a swipe.
+
+The wallet opens from the menu, or by saying or typing "wallet".
 
 | You say | What happens |
 |---|---|
@@ -230,7 +239,7 @@ The Even OS menu has eight items: Smart Drafts, Voice Command, Next Signal, Safe
 | "Reply I'm in", "Tell him I'm watching" | Telegram reply, never an order |
 | "How is my ETH?", "What did I miss?", "Is this caller any good?" | Ask Glint |
 | "Tell me when ETH hits 1700", "Alert me if bitcoin drops below 60k" | Price alert |
-| "Wallet", "My positions" | Wallet glance |
+| "Wallet", "My positions" | Wallet glance (also item 2 of the glasses menu) |
 | "Busy mode on", "Quiet for 30 minutes", "I'm back" | Busy mode on, on with auto-off, off |
 | "Summarize", "What are they saying", "Suggest a reply" | Thread summary and replies |
 
@@ -284,7 +293,7 @@ What does not: speech to text (`503 STT_NOT_CONFIGURED`), a Hyperliquid order (`
 | Telegram signals, `/pair`, threaded replies, Mini App | `TELEGRAM_BOT_TOKEN`, `GLINT_TELEGRAM_OWNER_IDS` | 4 `DEMO` cards and the demo pairing code; no reply is ever claimed |
 | Testnet orders, your position on the card, guardian, wallet glance | `HL_TESTNET_AGENT_PRIVATE_KEY`, `HL_TESTNET_ACCOUNT_ADDRESS` | `503 HL_NOT_CONFIGURED`; card shows `POS n/a (no account)` |
 | Voice | `GROQ_API_KEY` (or `OPENAI_API_KEY`) | `503 STT_NOT_CONFIGURED`; typed commands still work |
-| Model-written answers and thread summaries | `ANTHROPIC_API_KEY` (Claude), or `GROQ_API_KEY` alone (Groq) | Rule-based answers labelled `RULES` |
+| Model-written answers and thread summaries | `ANTHROPIC_API_KEY` (Claude), `ZEROG_API_KEY` (a model on 0G Compute), or `GROQ_API_KEY` alone (Groq) | Rule-based answers labelled `RULES` |
 | TON balance in the wallet | `GLINT_TON_WALLET_ADDRESS` (optional `TONCENTER_API_KEY`) | Wallet line `TON wallet: not set` |
 | TON payment links | `GLINT_TON_RECIPIENT_ADDRESS` | `409 TON_RECIPIENT_MISSING` unless the message carries an address |
 
@@ -319,6 +328,7 @@ Create a key at `https://console.groq.com` and set `GROQ_API_KEY` (or `OPENAI_AP
 The provider is picked once at startup:
 
 1. `ANTHROPIC_API_KEY` set: Claude through the Anthropic Messages API (official SDK, tool use). Model `GLINT_ASSISTANT_MODEL`, default `claude-opus-5-5`; `claude-haiku-5-5` gives the fastest answers on the glasses.
+2. Else `ZEROG_API_KEY` set: the 0G Compute router's OpenAI-compatible chat completions with tool calling. Model `GLINT_ZEROG_MODEL`, default `claude-haiku-5.5`.
 2. Only `GROQ_API_KEY` set (the speech-to-text key): Groq chat completions with tool calling. Model `GLINT_GROQ_CHAT_MODEL`, default `openai/gpt-oss-120b`.
 3. No key: deterministic answers, labelled `RULES (no AI model)` on the glasses.
 
@@ -353,6 +363,7 @@ Exports contain display names, so map them to the `@handle` the bot sees. `--dry
 | `HL_TESTNET_AGENT_PRIVATE_KEY`, `HL_TESTNET_ACCOUNT_ADDRESS` | Hyperliquid testnet API wallet and the account it trades for |
 | `GROQ_API_KEY` / `OPENAI_API_KEY` | Whisper speech to text. `GROQ_API_KEY` also powers the assistant when no Anthropic key is set |
 | `ANTHROPIC_API_KEY` | Claude for Ask Glint and thread summaries |
+| `ZEROG_API_KEY` | 0G Compute router key: Ask Glint and thread summaries when no Anthropic key is set. `GLINT_ZEROG_MODEL` picks the model |
 | `GLINT_ASSISTANT_MODEL` | Claude model id (default `claude-opus-5-5`) |
 | `GLINT_ASSISTANT_PROVIDER` | Force `claude`, `groq` or `rules` |
 | `GLINT_GROQ_CHAT_MODEL` | Groq chat model for the assistant (default `openai/gpt-oss-120b`) |
@@ -369,7 +380,7 @@ Exports contain display names, so map them to the `@handle` the bot sees. `--dry
 | `GLINT_HOST`, `PORT`, `GLINT_CORS_ORIGINS` | Bind address (default `127.0.0.1`), port, extra CORS origins (only the local Vite origins by default) |
 
 ### 4.11 On real glasses
-Enable developer mode in the Even Realities app and run `npm run qr`. The glasses app talks only to its own backend (same origin through the Vite proxy, or `VITE_GLINT_API_BASE`, which must then be added to the `app.json` whitelist). No secret is ever in the client bundle. Without glasses, the Even Hub simulator and the browser twin run the same HUD code.
+Enable developer mode in the Even Realities app and run `npm run qr`. Glint has to be the open app on the glasses to show anything: the glasses run one app at a time and an Even Hub app cannot draw from the background (section 7). The glasses app talks only to its own backend (same origin through the Vite proxy, or `VITE_GLINT_API_BASE`, which must then be added to the `app.json` whitelist). No secret is ever in the client bundle. Without glasses, the Even Hub simulator and the browser twin run the same HUD code.
 
 ---
 
@@ -388,7 +399,7 @@ Enable developer mode in the Even Realities app and run `npm run qr`. The glasse
 | Speech to text | **Real**, needs `GROQ_API_KEY` (or `OPENAI_API_KEY`) | `503 STT_NOT_CONFIGURED`, no canned transcript |
 | Sender track record | **Real**: each LONG/SHORT call is graded 4 h later against Hyperliquid **mainnet** public candles (read-only); 30-day window | works (calls are recorded as messages arrive; import a chat export to backfill) |
 | Second opinion and size by record | **Rules, no model**: computed from the live values on the card; a factor whose input is not live is `n/a`, never guessed | works; with no record the caller counts as unproven |
-| Ask Glint and thread summary | **Real model** with `ANTHROPIC_API_KEY` (Claude) or `GROQ_API_KEY` (Groq); read-only | **Rules**: keyword router over the same data, labelled `RULES` |
+| Ask Glint and thread summary | **Real model** with `ANTHROPIC_API_KEY` (Claude), `ZEROG_API_KEY` (0G Compute) or `GROQ_API_KEY` (Groq); read-only | **Rules**: keyword router over the same data, labelled `RULES` |
 | Voice price alerts | **Real**: checked against Hyperliquid **testnet** mids every 10 s; saved to `data/price_alerts.json` | works (public mids; no account needed) |
 | Busy mode | **Client state** on the glasses, saved through the bridge's local storage | works |
 | Polymarket trades | **Paper only**: logged with the live odds, labelled `PAPER ONLY`; nothing is sent to Polymarket | works |
@@ -399,18 +410,18 @@ Enable developer mode in the Even Realities app and run `npm run qr`. The glasse
 
 ## 6. What has been verified, and how
 
-**Automated tests.** `npx vitest run` on 2026-11-25: **19 test files, 752 tests: 751 passed, 1 skipped.** The skipped one is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). Every external call in the other tests is mocked: Telegram, Hyperliquid, Polymarket, Groq and OpenAI Whisper, the Anthropic Messages API (an injected `fetch` under the official SDK), Groq chat completions and toncenter. So the tests prove the logic and the request shapes, not the upstream services.
+**Automated tests.** `npx vitest run` on 2026-11-26: **19 test files, 769 tests: 768 passed, 1 skipped.** The skipped one is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). Every external call in the other tests is mocked: Telegram, Hyperliquid, Polymarket, Groq and OpenAI Whisper, the Anthropic Messages API (an injected `fetch` under the official SDK), Groq chat completions and toncenter. So the tests prove the logic and the request shapes, not the upstream services.
 
 | Area | Test file | Tests |
 |---|---|---|
 | Voice routing (question, alert, wallet, busy, thread, trade, reply) | `tests/voice_intent.test.ts` | 150 |
 | Price alert parsing, evaluation and store | `tests/price_alerts.test.ts` | 62 |
-| Assistant: provider selection, tool loop, fallbacks, prompt-injection handling, thread validation | `tests/assistant.test.ts` | 53 |
+| Assistant: provider selection, tool loop, fallbacks, prompt-injection handling, thread validation | `tests/assistant.test.ts` | 55 |
+| HUD: wallet, ask, thread, price alert, busy mode frames and gestures, the reserved double tap on the feed, the 5-item menu, the text write limiter | `tests/hud_plus.test.ts` | 53 |
 | Second opinion | `tests/second_opinion.test.ts` | 51 |
-| HUD: wallet, ask, thread, price alert, busy mode frames and gestures | `tests/hud_plus.test.ts` | 48 |
+| Wallet, ask, thread and alert routes, the alert loop, sizing and second opinion on the server | `tests/server_plus.test.ts` | 50 |
 | Telegram bot and pairing | `tests/telegram.test.ts` | 46 |
 | Wallet view and liquidation meter | `tests/wallet_view.test.ts` | 41 |
-| Wallet, ask, thread and alert routes, the alert loop, sizing and second opinion on the server | `tests/server_plus.test.ts` | 41 |
 | Core server: pairing, execute, gate, guardian, Mini App | `tests/server.test.ts` | 32 |
 | HUD core loop on the Even SDK test bridge, pixel fit, backend client | `tests/glint.test.ts` | 32 |
 | Hyperliquid venue (1 live test skipped) | `tests/hyperliquid.test.ts` | 31 |
@@ -418,20 +429,22 @@ Enable developer mode in the Even Realities app and run `npm run qr`. The glasse
 | Size by record | `tests/record_sizing.test.ts` | 25 |
 | TON balance reader | `tests/ton_balance.test.ts` | 24 |
 | Position guardian | `tests/position_guardian.test.ts` | 23 |
-| Mini App `initData` validation | `tests/init_data.test.ts` | 21 |
+| Mini App `initData` validation | `tests/init_data.test.ts` | 22 |
 | Busy mode rules | `tests/busy_mode.test.ts` | 14 |
 | Speech to text | `tests/stt.test.ts` | 14 |
 | Polymarket | `tests/polymarket.test.ts` | 13 |
 
-**Checked live with no keys (demo mode, 2026-11-25).** Against a running backend: `GET /api/health?probe=1` reported Hyperliquid testnet market data and Polymarket as live and the assistant provider as `RULES`; `GET /api/signals` returned the 4 demo cards with live marks, live odds, a second opinion line and a `SIZE $60 = 0.25x` draft (the card in section 2.2 is copied from that response); `GET /api/wallet` returned `NOT_CONFIGURED` instead of a balance.
+**Checked live with no keys (demo mode, 2026-11-25).** Against a running backend: `GET /api/health?probe=1` reported Hyperliquid testnet market data and Polymarket as live and the assistant provider as `RULES`; `GET /api/signals` returned the 4 demo cards with live marks, live odds, a second opinion line and a `SIZE $60 = 0.25x` draft (the card in section 2.2 shows the data of that response); `GET /api/wallet` returned `NOT_CONFIGURED` instead of a balance.
+
+**Checked in the browser twin (2026-11-26).** Every frame the HUD can draw (feed card, idle, drafts, listening, transcribing, safety gate, undo countdown, sending, receipts and notices, guardian alert, price alert, digest, wallet, asking, answer, thread, busy, catch-up) was rendered by the real controller into the twin's 576 x 288 display in headless Chrome and read for crowding and cut-off lines. This checks the text and its fit in the twin's monospace font, not the glasses' own font.
 
 **Not yet verified with real keys.** These paths have only run against mocks:
-- Ask Glint and the thread summary with Claude or Groq. No `ANTHROPIC_API_KEY` or `GROQ_API_KEY` has been set on the development machine, so only the rule-based path and mocked model responses have run. Answer quality and latency on the glasses are unmeasured.
+- Ask Glint through the Anthropic API directly (no `ANTHROPIC_API_KEY` has been set). On 2026-11-26 Ask Glint was run live through the 0G Compute router (`claude-haiku-5.5`, about 5.6 s per answer) and through Groq (`openai/gpt-oss-120b`, 1.7 to 4.2 s) on two questions against the running server's market data; both called the right tools and stayed within three lines. That is a spot check, not a measurement, and the thread summary has only run with mocked model responses.
 - A Hyperliquid testnet order with a real agent key (signing, TP/SL legs, fill hash, explorer link).
 - The Telegram round trip with a real bot (message in, card out, threaded reply back) and the Mini App behind a tunnel.
 - Speech to text with a real Groq or OpenAI key.
 - The TON balance against toncenter with a real address.
-- Physical G2 glasses. The HUD is tested through `@maticsh/testing`'s `FakeBridge` and runs in the Even Hub simulator and the browser twin; behaviour on the device itself (gesture timing, microphone audio, font rendering) is unconfirmed here.
+- Physical G2 glasses. The HUD is tested through `@maticsh/testing`'s `FakeBridge` and runs in the Even Hub simulator and the browser twin; behaviour on the device itself (gesture timing, microphone audio, font rendering) is unconfirmed here. Two things in particular follow what the Even team said and were not measured on a device: that the system takes a double tap on the app's first page for its exit dialog (Glint leaves that gesture alone on the feed), and that about 4 to 5 display updates per second is the ceiling over Bluetooth (Glint limits its text writes to about 4 per second).
 
 No latency or accuracy figures are claimed anywhere in this repository, because none have been measured end to end.
 
@@ -441,6 +454,7 @@ No latency or accuracy figures are claimed anywhere in this repository, because 
 
 - **Testnet and paper.** Hyperliquid orders are testnet only; Polymarket trades are paper; TON payments are links you sign yourself.
 - **Testnet prices are not mainnet prices.** The card, the second opinion's funding and momentum, the liquidation meter and price alerts use Hyperliquid testnet values. The track record is graded on mainnet candles and Polymarket odds are real markets. A coin without a testnet market (TON at times) gets a read-only card.
+- **Glint must be open on the glasses.** The G2 runs one app at a time and an app that is not open cannot draw. Signals, guardian alerts and price alerts reach the display only while Glint is the open app. The server keeps watching positions and prices either way, and the Telegram bot and the Mini App work from the phone, but nothing appears on the glasses until Glint is opened again.
 - **Four coins.** ETH, SOL, BTC and TON.
 - **Memory.** Signals, executions, the pairing session, guardian state and chat history (last 40 messages per followed chat) are in memory and reset on restart. Settings, followed chats, the track record and price alerts are saved under `data/`.
 - **Undo is client-side.** The 3-second window runs on the glasses before anything is sent. There is no exchange-side cancel of a filled order; after that the only undo is a close. A guardian alert's one-tap close has no undo countdown.
@@ -452,6 +466,7 @@ No latency or accuracy figures are claimed anywhere in this repository, because 
 - **Wallet scope.** One Hyperliquid testnet account and the TON coin balance of one address. No other chains or tokens (a USDT balance on TON is not shown).
 - **One wearer.** One paired device at a time.
 - **Voice.** 10 s per capture, English commands, and only as accurate as the transcription.
+- **Fixed font.** The SDK's text containers have no font size setting (SDK 0.0.16), so the app cannot make the text larger. Glint keeps frames readable with fewer and shorter lines instead.
 
 ---
 

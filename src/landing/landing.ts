@@ -31,24 +31,18 @@ const UNDO_MS = 3000;
 /** ETH mark price history from the default ETH signal (src/domain/default_signals.ts). */
 const ETH_SPARK = [3310, 3342, 3335, 3380, 3405, 3398, 3429, 3452.4];
 
-function undoBar(remainingMs: number, width = 24): string {
-  const clamped = Math.max(0, Math.min(UNDO_MS, remainingMs));
-  const filled = Math.round((clamped / UNDO_MS) * width);
-  return `[${'#'.repeat(filled)}${'-'.repeat(width - filled)}] ${(clamped / 1000).toFixed(1)}s`;
-}
-
+/** The undo countdown as the HUD draws it: the seconds are in the header, the order stays in the body. */
 function undoFrame(remainingMs: number): FullFrame {
   const secs = Math.max(0, Math.ceil(remainingMs / 1000));
   return {
     kind: 'full',
-    hdr: `SENDING IN ${secs}s | 2x TAP TO UNDO`,
+    hdr: `SENDING IN ${secs}..`,
     main: [
-      'LONG $250 ETH @ ~$3,452.40 + SL/TP',
-      { t: 'Reply to @MacroDesk queued', l: 3 },
-      { t: '', l: 4 },
-      undoBar(remainingMs),
+      'HL TESTNET BUY $250 ETH ~$3461.0 2x ISO',
+      { t: 'AUTO TP +3% (~$3556.0) / SL -1.5% (~$3400.6)', l: 3 },
+      { t: 'TG: reply to @MacroDesk in the chat', l: 3 },
     ],
-    ftr: '[2x TAP] Undo (nothing sent yet)',
+    ftr: '2x TAP UNDO (nothing sent yet)',
     caption: 'Three seconds to change your mind. A double tap cancels everything.',
     duration: UNDO_MS + 600,
   };
@@ -57,43 +51,42 @@ function undoFrame(remainingMs: number): FullFrame {
 const FRAMES: Record<string, Frame> = {
   glance: {
     kind: 'full',
-    hdr: 'TG @MacroDesk | Daos Hub Macro Desk 1/4',
+    hdr: '@MacroDesk | Daos Hub Macro Desk 1/4',
     main: [
       '"ETH breaking 3,450 on ETF inflow - adding 2x long"',
-      'HL ETH $3,452.40 +4.8%  |  POS +$312 2x LONG',
-      'POLY "ETH > $4k Dec 2026" 68c  +9c 1h',
-      { t: '@MacroDesk 7/10 green 30d', l: 3 },
-      '2ND: SUPPORTS | caller 70% | odds 68c | 24h +4.8%',
+      'ETH $3452.4 +4.8% | You: LONG 0.18 +$312',
+      'Odds 68c (+9c 1h): ETH > $4k Dec 2026',
+      { t: '2nd opinion on LONG: SUPPORTS (caller 70%, odds 68c)', l: 3 },
     ],
-    ftr: '[TAP] Drafts  [2x] Wallet  [HOLD] Voice  [SWIPE] Next',
-    caption: "The message, the live price, your position, the odds, the sender's record and a second opinion, in one frame.",
+    ftr: 'TAP drafts  SWIPE next  HOLD voice',
+    caption: "The message, the live price, your position, the odds and a second opinion that carries the sender's record, in four lines.",
     duration: 4600,
   },
   drafts: {
     kind: 'full',
-    hdr: 'ACT ON @MacroDesk | R1 SILENT DRAFTS',
+    hdr: 'DRAFTS | @MacroDesk',
     main: [
-      '> 1. HL TESTNET: LONG $250 ETH @ $3,452.40 + Reply',
+      '> 1. HL TESTNET: LONG $250 ETH @ $3452 TP/SL + Reply',
       { t: '  2. HL TESTNET: Close 50% ETH (+$156) + Reply', l: 2 },
-      { t: '  3. TG REPLY: "Watching ETH @ $3,452 key level"', l: 2 },
+      { t: '  3. TG REPLY: "Watching ETH @ $3452 key level"', l: 2 },
       { t: 'SIZE $250 = 1x | proven caller 70% (7/10)', l: 3 },
-      { t: 'REPLY: "In ETH long @ $3,452"', l: 3 },
+      { t: 'Reply: "Glint: going LONG $250 ETH-PERP on..."', l: 3 },
     ],
-    ftr: '[SWIPE] Cycle     [TAP] Check     [2x TAP] Back',
+    ftr: 'SWIPE pick  TAP safety gate  2x TAP back',
     caption: "Three ready-made actions, the entry sized by the sender's record. Swipe to pick one, or hold and say it.",
     duration: 3800,
   },
   gate: {
     kind: 'full',
-    hdr: 'CONFIRM | TESTNET SAFETY GATE',
+    hdr: 'CONFIRM | SERVER CHECKED',
     main: [
-      '1. HL TESTNET: BUY $250 ETH @ ~$3,452.40 (2.0x)',
-      { t: '   SL $3,400.61   TP $3,555.97   attached', l: 3 },
-      { t: '   2ND: SUPPORTS | caller 70% | odds 68c | 24h +4.8%', l: 3 },
-      '2. TG: reply @MacroDesk "In ETH long @ $3,452"',
-      { t: '3. 9/9 CHECKS PASS | $250<=$500 | 2.0x<=3.0x', l: 3 },
+      'HL TESTNET BUY $250 ETH ~$3461.0 2x ISO',
+      { t: 'AUTO TP +3% (~$3556.0) / SL -1.5% (~$3400.6)', l: 3 },
+      { t: '2nd opinion on LONG: SUPPORTS (caller 70%, odds 68c)', l: 3 },
+      'TG: reply to @MacroDesk in the chat',
+      { t: 'SERVER: RISK PASS: 9/9 CHECKS', l: 3 },
     ],
-    ftr: '[TAP] Execute both         [2x TAP] Cancel',
+    ftr: 'TAP send (3s undo)  2x TAP cancel',
     caption: 'Exactly what will be sent, with stop-loss, take-profit, the second opinion and the result of every check.',
     duration: 4200,
   },
@@ -101,34 +94,34 @@ const FRAMES: Record<string, Frame> = {
   'undo-mid': undoFrame(1800),
   receipt: {
     kind: 'full',
-    hdr: '● FILLED | 0xhl7e57a1c3',
+    hdr: 'FILLED LONG ETH | oid 123456789',
     main: [
-      '1. HL TESTNET: LONG $250 ETH filled @ $3,452.10',
-      { t: '   SL $3,400.61 / TP $3,555.97 resting', l: 3 },
-      '2. TG SENT -> Daos Hub Macro Desk',
-      { t: '   "In ETH long @ $3,452 [tx:0xhl7e57a1c3]"', l: 3 },
+      'LONG 0.0724 ETH @ $3452.1 (mark $3452.4)',
+      { t: 'Explorer: tx 0x7e57...c3d4', l: 3 },
+      { t: 'TP $3556.0 / SL $3400.6 attached', l: 3 },
+      'TG: reply sent to Daos Hub Macro Desk (msg 77)',
     ],
-    ftr: '[TAP] Back to feed',
+    ftr: 'TAP back to feed',
     caption: 'Order placed on testnet and a threaded reply posted, with the order id as proof.',
     duration: 4600,
   },
 
   'strip-track': {
     kind: 'strip',
-    lines: [{ t: 'TG @MacroDesk | Daos Hub Macro Desk', l: 2 }, '@MacroDesk 7/10 green 30d'],
+    lines: [{ t: '@MacroDesk | Daos Hub Macro Desk 1/4', l: 2 }, 'Call LONG | caller 7/10 green 30d'],
   },
   'strip-guardian': {
     kind: 'strip',
-    lines: [{ t: 'GUARDIAN | LIQ $3,120', l: 2 }, 'ETH LONG 4.2% to liq - TAP CLOSE'],
+    lines: [{ t: 'GUARDIAN CRITICAL | ETH NEAR LIQUIDATION', l: 2 }, 'ETH LONG 4.2% from liq $3,120 - TAP CLOSE'],
   },
   'strip-voice': {
     kind: 'strip',
-    lines: [{ t: 'G2 MIC LIVE | COMMAND OR QUESTION', l: 2 }, '"Long ETH 250"'],
+    lines: [{ t: 'LISTENING | max 10 seconds', l: 2 }, 'Trade: "Long ETH 250", "Close half"'],
   },
-  // Second opinion: 3 of 8 green is under the 45% line, and funding at or above 0.5 bp/h is paid by longs.
+  // Second opinion: 3 of 8 green is under the 45% line, which speaks against following the call.
   'strip-opinion': {
     kind: 'strip',
-    lines: [{ t: 'TRACK @FastCalls 3/8 green 30d | CALL LONG', l: 2 }, '2ND: AGAINST | caller 38% | funding vs you'],
+    lines: [{ t: '@FastCalls | Alpha Desk 1/4', l: 2 }, '2nd opinion on LONG: AGAINST (caller 38%)'],
   },
   // Size by record: $250 default at 1x, and at 0.25x rounded down to a multiple of $5.
   'strip-size': {
@@ -156,7 +149,7 @@ const FRAMES: Record<string, Frame> = {
     kind: 'strip',
     lines: [
       { t: 'WHILE YOU WERE BUSY', l: 2 },
-      '2 signals | 1 price alert',
+      '2 signals, 1 price alert',
       { t: 'SOL SHORT @SolanaFlow: SOL losing support', l: 3 },
     ],
   },
@@ -173,30 +166,31 @@ const FRAMES: Record<string, Frame> = {
   'strip-thread': {
     kind: 'strip',
     lines: [
-      { t: 'THREAD | Alpha Desk | 14 msgs | RULES', l: 2 },
+      { t: 'THREAD Alpha Desk, 14 msgs | RULES', l: 2 },
       '> Thanks, watching ETH for the long.',
       { t: '  What is your stop on this one?', l: 3 },
     ],
   },
   'strip-digest': {
     kind: 'strip',
-    lines: [{ t: 'DIGEST | 3 CHATS', l: 2 }, 'Daos Hub: 12 msgs | ETH x4'],
+    lines: [{ t: 'DIGEST | 12 low-signal messages', l: 2 }, 'Daos Hub: 12 msgs | ETH x4'],
   },
   'strip-ton': {
     kind: 'strip',
-    lines: [{ t: 'TG @TVMPartner | TVM Ventures', l: 2 }, 'Pay 180 USDT to UQBx...k3Tz'],
+    lines: [{ t: '@TVMPartner | TVM Ventures 1/4', l: 2 }, 'Pay 180 USDT to UQBx...k3Tz'],
   },
   'strip-poly': {
     kind: 'strip',
-    lines: [{ t: 'POLY "ETH > $4k Dec 2026" 68c', l: 2 }, 'POLY PAPER: $100 YES @ 68c logged'],
+    lines: [{ t: 'PAPER ONLY | POLYMARKET (no real bet)', l: 2 }, 'YES $100 @ 68c (live odds)'],
   },
   'strip-pass': {
     kind: 'strip',
-    lines: [{ t: 'RISK PASS: 9/9 CHECKS', l: 3 }, '2.0x <= 3.0x | $250 | SERVER MARK'],
+    lines: [{ t: 'CONFIRM | SERVER CHECKED', l: 3 }, 'SERVER: RISK PASS: 9/9 CHECKS'],
   },
   'strip-block': {
     kind: 'strip',
-    lines: [{ t: 'RISK BLOCK: MAX_LEVERAGE_CAP', l: 4 }, { t: '(4.0x exceeds 3.0x cap)', l: 3 }],
+    // The strip is a crop: the full safety line reads "SERVER: RISK BLOCK: MAX_LEVERAGE_CAP (4.0x exceeds 3.0x cap)".
+    lines: [{ t: 'SAFETY VETO | MAX_LEVERAGE_CAP', l: 4 }, { t: '(4.0x exceeds 3.0x cap)', l: 3 }],
   },
 };
 

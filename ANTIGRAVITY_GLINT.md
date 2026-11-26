@@ -24,7 +24,7 @@
    - **Read-only assistant:** Ask Glint and the thread summary (`server/assistant/`) may only read through `AssistantDataPort`. Never give the model a tool that places, changes, cancels or sends anything. A suggested reply is sent only after the wearer picks it and it passes the safety gate and the 3-second undo. Telegram text is passed to the model as delimited untrusted data.
    - **Server-side utilities (not integrated apps):** Groq / OpenAI Whisper for speech to text; the Anthropic Messages API or Groq chat completions for the assistant; toncenter for the read-only TON balance; Hyperliquid mainnet candles for grading the track record.
    - **Honest labels:** anything computed without a language model is labelled `RULES`; a value that is not live is shown as `n/a` or `UNAVAILABLE`, never guessed. Document only what the code does and keep README section 6 ("What has been verified, and how") current.
-   - **One tap or one sentence:** ring input is slow. Double tap on the feed opens the wallet; swipe moves between signals; hold talks. `src/domain/voice_intent.ts` routes every transcript (question, price alert, wallet, busy mode, thread summary, or trade / reply).
+   - **One tap or one sentence:** ring input is slow. Swipe moves between signals; hold talks; the wallet opens from the menu or the word "wallet" (double tap on the feed is left to the glasses for the exit dialog). `src/domain/voice_intent.ts` routes every transcript (question, price alert, wallet, busy mode, thread summary, or trade / reply).
 
 3. **Submission Requirements Checklist:**
    - Public GitHub repository (`mrnetwork0001/Glint`) with setup instructions and pre-Nov 23 open-source attribution in `README.md`.

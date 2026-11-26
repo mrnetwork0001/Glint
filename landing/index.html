@@ -6,7 +6,7 @@
     <title>Glint operating manual: act on a Telegram trade call from your G2 glasses</title>
     <meta
       name="description"
-      content="Glint puts a Telegram trade call on your Even Realities G2 glasses with the live Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record and a second opinion. Act with one tap or one spoken sentence; nine server-side checks and a three-second undo run before a testnet order is placed. Double tap for your wallet, or ask about your own positions."
+      content="Glint puts a Telegram trade call on your Even Realities G2 glasses with the live Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record and a second opinion. Act with one tap or one spoken sentence; nine server-side checks and a three-second undo run before a testnet order is placed. Say the word wallet to see your wallet, or ask about your own positions."
     />
     <meta name="theme-color" content="#f2efe8" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%23f2efe8'/%3E%3Crect x='2.5' y='6' width='15' height='8' fill='none' stroke='%231b1a17' stroke-width='1.4'/%3E%3Crect x='11' y='8.4' width='4' height='3.2' fill='%23d2440f'/%3E%3C/svg%3E" />
@@ -110,7 +110,7 @@
               testnet price, your position, the Polymarket odds, the sender's track record and a one-line
               second opinion. Pick a draft with the ring or say one sentence. Nine checks run on the
               server, you get three seconds to undo, and one tap places the order and replies in the
-              thread. Double tap for your wallet. Hold to ask what you missed.
+              thread. Say &ldquo;wallet&rdquo; for your wallet. Hold to ask what you missed.
             </p>
             <div class="cover__ctas">
               <a class="btn btn--primary" href="/">Launch app<svg class="btn__arw" viewBox="0 0 14 10" aria-hidden="true"><path d="M0 5 H12 M8 1 L12.5 5 L8 9" /></svg></a>
@@ -269,7 +269,7 @@
             </div>
             <ol class="sub__body rules" style="--rules-n: '1.1.'">
               <li><h4>Reply without the phone</h4><p>Say &ldquo;reply I'm in&rdquo;, or ask for a summary of the thread and pick one of three suggested replies. It goes out as a threaded Telegram reply, after the checks and the undo.</p></li>
-              <li><h4>Check the wallet at a glance</h4><p>Double tap on the feed. Account value, each position with its profit or loss and a meter of the distance to liquidation, and your TON balance.</p></li>
+              <li><h4>Check the wallet at a glance</h4><p>Say &ldquo;wallet&rdquo;, or pick Wallet in the glasses menu. Account value, each position with its profit or loss and a meter of the distance to liquidation, and your TON balance.</p></li>
               <li><h4>Catch up on what you missed</h4><p>Ask &ldquo;what did I miss?&rdquo;, or turn busy mode on and read one frame afterwards. Chatter is counted in a digest instead of shown.</p></li>
             </ol>
           </div>
@@ -616,7 +616,7 @@
                       <text x="112" y="16" class="t-dim">2&times;</text>
                     </svg>
                     <p class="gestures__name"><span class="gestures__n">b</span>Double tap</p>
-                    <p class="gestures__does">Wallet from the feed. Elsewhere: back, cancel, undo</p>
+                    <p class="gestures__does">Back, cancel, undo. Not used on the feed: the glasses keep it for exit</p>
                   </li>
                   <li>
                     <svg class="drawing gestures__fig" viewBox="0 0 160 64" aria-hidden="true">
@@ -660,8 +660,8 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap</th><td>Show drafts</td><td>Check this draft</td><td>Execute, after 3 s</td><td class="nil">&mdash;</td><td>Back to feed</td></tr>
-                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-dtap" /></svg>Double tap</th><td>Wallet</td><td>Back</td><td>Cancel</td><td>Undo</td><td>Back to feed</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-tap" /></svg>Tap</th><td>Show drafts</td><td>Check this draft</td><td>Send, after 3 s</td><td class="nil">&mdash;</td><td>Back to feed</td></tr>
+                    <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-dtap" /></svg>Double tap</th><td>Not used (glasses: exit)</td><td>Back</td><td>Cancel</td><td>Undo</td><td>Back to feed</td></tr>
                     <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-swipe" /></svg>Swipe</th><td>Next message</td><td>Next draft</td><td class="nil">&mdash;</td><td class="nil">&mdash;</td><td>Back to feed</td></tr>
                     <tr><th scope="row"><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><use href="#g-hold" /></svg>Hold</th><td>Voice</td><td>Voice</td><td>Voice</td><td class="nil">&mdash;</td><td>Voice</td></tr>
                   </tbody>
@@ -725,9 +725,9 @@
                 <li><b>c</b>The message, quoted.</li>
                 <li><b>d</b>Live Hyperliquid testnet price, 24 h change, your position.</li>
                 <li><b>e</b>The closest Polymarket question and its odds.</li>
-                <li><b>f</b>The sender's record: calls that finished green over 30 days.</li>
-                <li><b>g</b>Second opinion: the call checked against record, funding, odds, 24 h move and your position.</li>
-                <li><b>h</b>Gestures this frame accepts.</li>
+                <li><b>f</b>Second opinion: the call checked against the sender's record, funding, odds, 24 h move and your position.</li>
+                <li><b>g</b>Left empty on this card. The fifth line is used only when needed: the sender's record when the second opinion does not carry it, or a payment request.</li>
+                <li><b>h</b>The gestures that do something in this frame. Double tap is not one of them on the feed.</li>
               </ol>
               <figcaption class="figcap" id="fig6-cap">
                 <span class="figcap__n">Fig. 6</span>
@@ -833,7 +833,7 @@
               <div class="func">
                 <dt><span class="func__n">2.4.1</span>Sender track record</dt>
                 <dd>
-                  <p>Every directional call from a followed chat is graded four hours later: green if the price moved the caller's way. The card shows the last 30 days. A new name says so.</p>
+                  <p>Every directional call from a followed chat is graded four hours later: green if the price moved the caller's way. The card shows the last 30 days, once: inside the second opinion when there is one, on its own line when there is not. A new name says so.</p>
                   <div class="g2 g2--strip" data-g2 data-frame="strip-track" role="img"></div>
                 </dd>
               </div>
@@ -863,7 +863,7 @@
               <div class="func">
                 <dt><span class="func__n">2.5.1</span>Wallet glance</dt>
                 <dd>
-                  <p>Double tap on the feed. Account value, then each testnet position with its profit or loss and a ten-cell meter of the distance to liquidation, most at risk first. Inside your warning distance the line is marked <code>!!</code> and blinks. Your own TON balance is read from the public chain; no key for that wallet is asked for.</p>
+                  <p>Say &ldquo;wallet&rdquo;, or pick Wallet in the glasses menu. Account value, then each testnet position with its profit or loss and a ten-cell meter of the distance to liquidation, most at risk first. Inside your warning distance the line is marked <code>!!</code> and blinks. Your own TON balance is read from the public chain; no key for that wallet is asked for.</p>
                   <div class="g2 g2--strip" data-g2 data-frame="strip-wallet" role="img"></div>
                 </dd>
               </div>
@@ -914,7 +914,7 @@
               <div class="func">
                 <dt><span class="func__n">2.6.3</span>Voice</dt>
                 <dd>
-                  <p>Hold and speak for up to 10 seconds. The audio is transcribed on the server. Fixed rules then decide what the sentence is: a question, an alert, the wallet, busy mode, a thread summary, or a trade or reply, which goes through the same checks and confirm step as a ring choice.</p>
+                  <p>Hold and speak for up to 10 seconds, then release or tap. The glasses menu has Voice command as well. The audio is transcribed on the server. Fixed rules then decide what the sentence is: a question, an alert, the wallet, busy mode, a thread summary, or a trade or reply, which goes through the same checks and confirm step as a ring choice.</p>
                   <div class="g2 g2--strip" data-g2 data-frame="strip-voice" role="img"></div>
                 </dd>
               </div>
@@ -1047,7 +1047,7 @@
             <div class="sub__body verdicts">
               <p>
                 Nothing is sent: no order, no reply. The glasses name the first check that failed and why.
-                Double tap to go back to the drafts.
+                Double tap to go back to the feed.
               </p>
               <figure class="verdicts__fig">
                 <div class="g2 g2--strip" data-g2 data-frame="strip-pass" role="img"></div>
@@ -1100,12 +1100,15 @@
                 <tr><th scope="row">Resolution</th><td class="num">576 &times; 288 px</td></tr>
                 <tr><th scope="row">Colour</th><td>Green monochrome, 16 levels</td></tr>
                 <tr><th scope="row">Layout</th><td class="num">Header 420 &times; 34, sparkline 120 &times; 36, body 552 &times; 182, footer 552 &times; 42</td></tr>
+                <tr><th scope="row">Text writes</th><td class="num">about 4 per second; the latest frame wins</td></tr>
                 <tr><th scope="row">SDK</th><td>Even Hub SDK 0.0.16, Pretext 0.1.4</td></tr>
               </tbody>
               <tbody>
                 <tr class="spec__group"><th colspan="2" scope="colgroup"><span>4.2</span>Input</th></tr>
                 <tr><th scope="row">Ring</th><td>R1: tap, double tap, swipe, hold</td></tr>
                 <tr><th scope="row">Glasses</th><td>Temple touch, same gestures</td></tr>
+                <tr><th scope="row">Double tap</th><td>Not used on the feed: the glasses reserve it there for their exit dialog</td></tr>
+                <tr><th scope="row">Glasses menu</th><td>5 items: Voice command, Wallet, Thread summary, Busy mode, Digest</td></tr>
                 <tr><th scope="row">Voice</th><td>Glasses microphone, up to 10 s per command or question</td></tr>
                 <tr><th scope="row">Speech to text</th><td>Groq Whisper <code>whisper-large-v3-turbo</code>; OpenAI <code>whisper-1</code> fallback</td></tr>
               </tbody>
@@ -1264,7 +1267,7 @@ GLINT_TON_WALLET_ADDRESS=</code></pre>
             <details>
               <summary><span class="faq__q">Q</span>Which glasses does it work with?</summary>
               <div class="faq__a">
-                <p>Even Realities G2, optionally with the R1 ring. Glint runs as an Even Hub app inside the Even Realities phone app. Without glasses, you can run the full flow in the browser, where a 1:1 copy of the display and a ring simulator stand in.</p>
+                <p>Even Realities G2, optionally with the R1 ring. Glint runs as an Even Hub app inside the Even Realities phone app. It has to be the open app on the glasses to show anything: the glasses run one app at a time. Without glasses, you can run the full flow in the browser, where a 1:1 copy of the display and a ring simulator stand in.</p>
               </div>
             </details>
             <details>
