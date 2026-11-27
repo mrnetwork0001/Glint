@@ -310,3 +310,25 @@ describe('classifyVoiceIntent: robustness', () => {
     expect(classifyVoiceIntent('long eth 250')).not.toBe(classifyVoiceIntent('long eth 250'));
   });
 });
+
+describe('classifyVoiceIntent: Trust Wallet phrases', () => {
+  it.each(['trust wallet', 'Trust Wallet.', 'trust balance', 'trust balances', 'my trust wallet', 'show my trust wallet', 'open trust', 'check trust wallet', 'trust', 'Glint, trust wallet please'])(
+    '"%s" opens the wallet frame',
+    (text) => {
+      expect(classifyVoiceIntent(text)).toEqual({ kind: 'WALLET' });
+    },
+  );
+
+  it.each([`send 50 usdc to 0x1234567890AbcdEF1234567890aBcdef12345678`, 'pay 50 usdc on arbitrum', 'send 0.05 eth on base', 'settle 180 usdt on arbitrum', 'trust me long eth 250', 'i trust this call'])(
+    '"%s" keeps its meaning (TRADE)',
+    (text) => {
+      expect(classifyVoiceIntent(text)).toEqual({ kind: 'TRADE' });
+    },
+  );
+
+  it('questions about it are answered by the assistant', () => {
+    expect(kind('how much usdc do I have in my trust wallet?')).toBe('ASK');
+    expect(kind('what is my trust balance?')).toBe('ASK');
+    expect(kind('can I trust this caller?')).toBe('ASK');
+  });
+});

@@ -17,5 +17,9 @@ export function draftFingerprint(d: Pick<SmartDraft, 'actionType' | 'orderSpec'>
     return `${d.actionType}|${o.venue}|${o.coin}|${side}|close=${o.closeFraction ?? 1}`;
   }
   const notional = Number.isFinite(o.notionalUsd) ? Math.round(o.notionalUsd * 100) / 100 : 'NaN';
-  return `${d.actionType}|${o.venue}|${o.coin}|${side}|$${notional}|${o.leverage}x`;
+  const base = `${d.actionType}|${o.venue}|${o.coin}|${side}|$${notional}|${o.leverage}x`;
+  // A Trust Wallet payment is also defined by its chain, token, exact amount and recipient: a
+  // changed recipient (e.g. GLINT_TRUST_RECIPIENT_ADDRESS set in between) must be confirmed again.
+  const p = o.payment;
+  return p ? `${base}|pay=${p.chain}:${p.asset}:${p.amount}:${(p.recipient ?? 'none').toLowerCase()}` : base;
 }

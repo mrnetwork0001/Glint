@@ -216,6 +216,8 @@ function polyDraft(
 }
 
 function gramDraft(id: 1 | 2 | 3, gram: GramWalletContext, amount: number, source: SmartDraft['source']): SmartDraft {
+  // A Trust Wallet card has no TON link: its payment is always the Trust Wallet one.
+  if (gram.trust) return trustDraft(id, gram, Number.isFinite(amount) && amount > 0 ? String(amount) : trustAmountText(gram), source);
   const asset = gram.asset ?? 'USDT';
   const needsAddr = gram.linkStatus === 'NO_RECIPIENT' ? ' (no wallet addr)' : '';
   const prefix = source === 'VOICE_STT' ? 'VOICE: ' : '';
@@ -238,6 +240,56 @@ function gramDraft(id: 1 | 2 | 3, gram: GramWalletContext, amount: number, sourc
     telegramReplyText: `Glint: settling ${amount} ${asset} via TON wallet link (signing on my phone)`,
     source,
   };
+}
+
+/**
+ * Trust Wallet payment draft. Everything it pays (chain, token, recipient) comes from the card's
+ * server-built context; only the amount can come from the wearer's sentence.
+ */
+function trustDraft(id: 1 | 2 | 3, gram: GramWalletContext, amountText: string, source: SmartDraft['source']): SmartDraft {
+  const t = gram.trust!;
+  const amount = Number(amountText);
+  const pfx = source === 'VOICE_STT' ? 'VOICE:' : `${id}.`;
+  const to = t.recipientAddress ? `${t.recipientAddress.slice(0, 6)}...${t.recipientAddress.slice(-4)}` : null;
+  const candidates = to
+    ? [
+        `${pfx} PAY ${amountText} ${t.asset} (${t.chainShort}) to ${to} via Trust`,
+        `${pfx} PAY ${amountText} ${t.asset} (${t.chainShort}) to ${to}`,
+        `${pfx} TRUST PAY ${amountText} ${t.asset} (${t.chainShort})`,
+      ]
+    : [`${pfx} TRUST PAY ${amountText} ${t.asset} (${t.chainShort}) (no wallet addr)`, `${pfx} TRUST PAY ${amountText} ${t.asset} (no addr)`];
+  return {
+    id,
+    label: `${source === 'VOICE_STT' ? 'VOICE: ' : ''}Trust Wallet link ${amountText} ${t.asset} on ${t.chainLabel} + TG Reply`,
+    hudLine: candidates.find((c) => c.length <= 50) ?? candidates[candidates.length - 1].slice(0, 50),
+    actionType: 'GRAM_TRANSFER_AND_TG_REPLY',
+    orderSpec: {
+      venue: 'TRUST_WALLET',
+      coin: 'ETH',
+      isBuy: true,
+      notionalUsd: Number.isFinite(amount) ? amount : 0,
+      limitPx: 1.0,
+      markPx: 1.0,
+      leverage: 1.0,
+      reduceOnly: false,
+      estimatedSlippageBps: 0,
+      payment: { chain: t.chain, chainLabel: t.chainLabel, asset: t.asset, amount: amountText, recipient: t.recipientAddress, recipientSource: t.recipientSource },
+    },
+    telegramReplyText: `Glint: settling ${amountText} ${t.asset} on ${t.chainLabel} via a Trust Wallet link (signing on my phone)`,
+    source,
+  };
+}
+
+/** Amount text of a Trust card: the link's own text, else the context number. */
+function trustAmountText(gram: GramWalletContext): string {
+  return gram.trust?.amount || String(gram.suggestedUsdt);
+}
+
+/** "pay 50 usdc", "send 0.05 eth": the first plain decimal number in the sentence, as text. */
+function spokenAmountText(clean: string): string | null {
+  const m = clean.replace(/,/g, '').match(/(?<![\d.])(\d{1,9}(?:\.\d{1,18})?)(?![\d.])/);
+  if (!m || !(Number(m[1]) > 0)) return null;
+  return m[1].includes('.') ? m[1].replace(/0+$/, '').replace(/\.$/, '') : m[1];
 }
 
 function replyDraft(id: 1 | 2 | 3, label: string, hudLine: string, text: string, source: SmartDraft['source']): SmartDraft {
@@ -283,8 +335,12 @@ export function buildSmartDraftsForSignal(
         );
 
   // Draft 3: TON wallet settlement link when the message asks for a payment, else a reply
+  // A Trust Wallet payment card always offers its link (the server only builds `trust` for one).
+  const isTrustSignal = Boolean(gram.trust) && gram.linkStatus !== 'NO_INVOICE';
   const isGramSignal = gram.linkStatus !== 'NO_INVOICE' && (signal.detectedTicker === 'TON' || /invoice|settle|usdt|gram|pay/i.test(signal.rawText));
-  const draft3: SmartDraft = isGramSignal
+  const draft3: SmartDraft = isTrustSignal
+    ? trustDraft(3, gram, trustAmountText(gram), 'AI_PRESET')
+    : isGramSignal
     ? gramDraft(3, gram, gram.suggestedUsdt, 'AI_PRESET')
     : replyDraft(
         3,
@@ -352,6 +408,12 @@ export function compileVoiceCommand(
   // Case 2: Polymarket paper ("bet 100 yes", "polymarket no 150")
   if (/\b(bet|poly|polymarket|odds|yes|no)\b/.test(lower) && !/\b(long|short)\b/.test(lower)) {
     return polyDraft(1, hl, poly, /\bno\b/.test(lower), spokenAmount, 'VOICE_STT');
+  }
+
+  // Case 3a: on a Trust Wallet payment card, "pay 50 usdc on arbitrum" / "send 0.05 eth" / "settle"
+  // is that card's payment (its chain, token and recipient), with the spoken amount if one was said.
+  if (gram.trust && gram.linkStatus !== 'NO_INVOICE' && /\b(pay|send|transfer|settle|usdc|usdt)\b/.test(lower)) {
+    return trustDraft(1, gram, spokenAmountText(clean) ?? trustAmountText(gram), 'VOICE_STT');
   }
 
   // Case 3: TON wallet transfer ("send 100 usdt", "pay 150", "settle")

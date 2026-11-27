@@ -12,7 +12,8 @@
  *      Then commands that START with a trade verb stay TRADE ("long eth 250", "close half",
  *      "bet 100 yes", "send 100 usdt", "buy 300"), even with a "?" added by speech-to-text.
  *   3. THREAD       "summarize", "sum up", "what are they saying", "catch me up", "suggest a reply".
- *   4. WALLET       <= 4 words containing wallet / portfolio / balance / positions.
+ *   4. WALLET       <= 4 words containing wallet / portfolio / balance / positions, or a Trust
+ *                   Wallet phrase ("trust", "open trust", "my trust wallet", "trust balance").
  *   5. ASK          ends with "?", or starts with a question word or "ask".
  *   6. TRADE        everything else: the existing compileVoiceCommand path.
  *
@@ -78,6 +79,11 @@ const THREAD_COMMAND = new RegExp(
   ].join('|'),
 );
 const WALLET_TOPIC = /\b(?:wallet|portfolio|balances?|positions)\b/;
+/**
+ * The Trust Wallet section of the wallet frame, by name. Whole utterance only: "i trust this call"
+ * or "trust me, long eth" must keep meaning what they meant before.
+ */
+const TRUST_WALLET_PHRASE = /^(?:(?:open|show|check)(?: me)? )?(?:my )?trust(?: wallet)?(?: balances?| holdings| funds)?$/;
 const QUESTION_HEAD = new RegExp(
   '^(?:' +
     "(?:how|what|why|who|is|are|should|can|could|would|will|do|does|did|where|when|which|am|was|were|has|have|any|whats|hows)\\b" +
@@ -188,6 +194,7 @@ export function classifyVoiceIntent(text: string): VoiceIntent {
   if (ALERT_TOPIC.test(t)) return askIntent(tidied);
 
   if (TRADE_HEAD.test(t)) return { kind: 'TRADE' };
+  if (TRUST_WALLET_PHRASE.test(t)) return { kind: 'WALLET' };
 
   const walletTopic = WALLET_TOPIC.test(t);
   const threadCommand = THREAD_COMMAND.test(t);

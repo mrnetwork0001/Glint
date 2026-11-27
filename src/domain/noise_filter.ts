@@ -2,7 +2,8 @@
  * Pure noise filter: decides what deserves a slot on the 576x288 G2 HUD.
  *
  * Rule (deterministic, explainable):
- *   HUD    if the message is a payment/invoice request ("settle 180 USDT"), OR
+ *   HUD    if the message is a payment/invoice request ("settle 180 USDT", or an EVM one for
+ *          Trust Wallet: "send 50 USDC on Arbitrum to 0x..."), OR
  *          it names a supported ticker AND has (a clear LONG/SHORT direction
  *          OR urgency words OR a price level).
  *   DIGEST otherwise (chatter, questions without a ticker, GMs, links...).
@@ -13,6 +14,7 @@
 
 import { parseSignal, type ParsedSignal, type SignalTicker } from './signal_parser.ts';
 import { detectInvoiceRequest, type InvoiceRequest } from './ton_links.ts';
+import { detectTrustPayment, type TrustPaymentRequest } from './trust_links.ts';
 
 export type NoiseDecision = 'HUD' | 'DIGEST';
 
@@ -24,6 +26,8 @@ export interface NoiseFilterResult {
   reasons: string[];
   parsed: ParsedSignal;
   invoice: InvoiceRequest | null;
+  /** An EVM payment request (an EVM address or chain was named): drives the Trust Wallet draft. */
+  trustPayment: TrustPaymentRequest | null;
 }
 
 export const SCORE_WEIGHTS = {
@@ -41,7 +45,11 @@ export function scoreMessage(text: string, parsed: ParsedSignal = parseSignal(te
   let score = 0;
 
   const invoice = detectInvoiceRequest(text);
-  if (invoice) {
+  const trustPayment = detectTrustPayment(text);
+  if (trustPayment) {
+    score += SCORE_WEIGHTS.invoice;
+    reasons.push(`invoice:${trustPayment.amountText} ${trustPayment.asset} ${trustPayment.chain}`);
+  } else if (invoice) {
     score += SCORE_WEIGHTS.invoice;
     reasons.push(`invoice:${invoice.amountText} ${invoice.asset}`);
   }
@@ -76,11 +84,12 @@ export function scoreMessage(text: string, parsed: ParsedSignal = parseSignal(te
   if (hasTicker && !actionableSignal) reasons.push('no-direction-urgency-or-level');
 
   return {
-    decision: invoice || actionableSignal ? 'HUD' : 'DIGEST',
+    decision: invoice || trustPayment || actionableSignal ? 'HUD' : 'DIGEST',
     score: Math.min(100, score),
     reasons,
     parsed,
     invoice,
+    trustPayment,
   };
 }
 
