@@ -8,7 +8,7 @@
  *    Nothing in the server ever synthesizes an order hash.
  */
 
-import type { RecordSizing, SecondOpinion } from './glint_plus.ts';
+import type { RecordSizing, SecondOpinion, TrustAssetSymbol, TrustChainId, TrustPayContext } from './glint_plus.ts';
 
 export type HudPhase =
   | 'GLANCE_READ'
@@ -21,6 +21,8 @@ export type VenueKind =
   | 'HYPERLIQUID_TESTNET'
   | 'POLYMARKET_PAPER'
   | 'GRAM_WALLET_TON'
+  /** A Trust Wallet send link on an EVM chain; the user reviews and signs it in Trust Wallet. */
+  | 'TRUST_WALLET'
   | 'TELEGRAM_ONLY';
 
 export type GlintCoin = 'ETH' | 'SOL' | 'BTC' | 'TON';
@@ -111,6 +113,11 @@ export interface GramWalletContext {
   /** HUD-ready summary line from ton_links (<= ~74 chars). */
   hudLine?: string | null;
   error?: string | null;
+  /**
+   * Set when the payment goes through Trust Wallet (an EVM address or chain was named) instead of
+   * a TON wallet. `deepLink` is then the https://link.trustwallet.com/send link and `asset` is unset.
+   */
+  trust?: TrustPayContext | null;
 }
 
 /** Sender track record attached to the glance card (computed from real candles). */
@@ -142,8 +149,16 @@ export interface HydratedSignal {
   trackRecord?: SenderTrackRecord | null;
   /** Why the noise filter put this message on the HUD. */
   noise?: { score: number; reasons: string[] } | null;
-  /** Invoice detected in the message (drives the Gram/TON draft). */
-  invoice?: { amount: number; asset: 'TON' | 'USDT'; matched: string } | null;
+  /**
+   * Payment request detected in the message. Without `trust` it drives the Gram/TON draft; with
+   * `trust` (an EVM address or chain was named) it drives the Trust Wallet draft.
+   */
+  invoice?: {
+    amount: number;
+    asset: 'TON' | 'USDT' | TrustAssetSymbol;
+    matched: string;
+    trust?: { chain: TrustChainId; chainAssumed: boolean; address: string | null; amountText: string };
+  } | null;
   /** Epoch ms of the last server hydration. */
   hydratedAt?: number;
   /** Second opinion for the signal's own direction (null when the call is NEUTRAL). */
@@ -168,6 +183,24 @@ export interface OrderSpec {
   stopLossPct?: number;
   /** For reduce-only closes: fraction of the position to close (0 < f <= 1). */
   closeFraction?: number;
+  /**
+   * Trust Wallet payments only (venue TRUST_WALLET): what the link pays. `notionalUsd` then holds
+   * the amount in token units, like the TON draft; the server converts it to USD for the cap.
+   */
+  payment?: TrustDraftPayment;
+}
+
+/** The payment a Trust Wallet draft describes (part of its fingerprint). */
+export interface TrustDraftPayment {
+  chain: TrustChainId;
+  chainLabel: string;
+  asset: TrustAssetSymbol;
+  /** Amount in token units, as text ("50", "0.05"). */
+  amount: string;
+  /** Recipient (EIP-55), or null when none is configured or found. */
+  recipient: string | null;
+  /** CONFIG = GLINT_TRUST_RECIPIENT_ADDRESS; MESSAGE = typed in the chat (flagged on the gate). */
+  recipientSource?: 'CONFIG' | 'MESSAGE' | null;
 }
 
 export interface SmartDraft {
@@ -178,6 +211,7 @@ export interface SmartDraft {
     | 'HL_ORDER_AND_TG_REPLY'
     | 'HL_CLOSE_AND_TG_REPLY'
     | 'POLY_PAPER_AND_TG_REPLY'
+    /** A wallet payment link the user signs: TON wallet, or Trust Wallet when orderSpec.venue is TRUST_WALLET. */
     | 'GRAM_TRANSFER_AND_TG_REPLY'
     | 'TG_REPLY_ONLY';
   orderSpec?: OrderSpec;
@@ -257,7 +291,7 @@ export type ExecutionStatus =
   | 'PROTECTION_FAILED'
   /** HL entry FILLED, TP/SL rejected, and the server closed the new position again (reduce-only). */
   | 'PROTECTION_FAILED_CLOSED'
-  /** TON/Gram wallet link built; the user still has to sign in their wallet. */
+  /** TON/Gram or Trust Wallet link built; the user still has to sign in their wallet. */
   | 'LINK_READY'
   /** Polymarket paper trade logged with real odds (no real bet). */
   | 'PAPER_LOGGED'
@@ -351,6 +385,29 @@ export interface ExecutionReceipt {
     tonkeeperUrl: string;
     hudLine: string;
     /** The link was also sent to the paired user's Telegram DM. */
+    dmDelivered: boolean;
+    note: string;
+  } | null;
+  /** Trust Wallet payment link (venue TRUST_WALLET); null / absent for every other action. */
+  trust?: {
+    chain: TrustChainId;
+    chainLabel: string;
+    asset: TrustAssetSymbol;
+    assetId: string;
+    /** Amount in token units, as text (exactly what the link carries). */
+    amount: string;
+    /** USD value the cap was checked against (stablecoins at 1, ETH / BNB at the server mark). */
+    usdValue: number;
+    recipientAddress: string;
+    recipientSource: 'CONFIG' | 'MESSAGE';
+    chainAssumed: boolean;
+    /** https://link.trustwallet.com/send?... */
+    trustLink: string;
+    /** trust://send?... */
+    trustUri: string;
+    hudLine: string;
+    /** The wearer's balance of that token on that chain when the gate ran: text, or null = not checked. */
+    balanceChecked: string | null;
     dmDelivered: boolean;
     note: string;
   } | null;

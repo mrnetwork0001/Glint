@@ -8,6 +8,8 @@
  *   5. Size by record      -> RecordSizing
  *   6. Busy mode           -> BusyState, HeldSummary
  *   7. Thread summary      -> ThreadAssist
+ *   8. Trust Wallet        -> WalletTrust (multi-chain read), TrustPayContext (payment link),
+ *                             WalletReceivedEvent (incoming stablecoin notice)
  *
  * Honesty rules (same as ./glint.ts): a value is only reported as LIVE when it came from the
  * upstream API on this request; anything computed without a language model is labelled RULES.
@@ -98,6 +100,140 @@ export interface WalletTon {
   error: string | null;
 }
 
+/* ------------------------------------------------------------------------ */
+/* 8. Trust Wallet: multi-chain read, payment link, incoming notice         */
+/* ------------------------------------------------------------------------ */
+
+/** The EVM chains Glint reads for the wearer's Trust Wallet address. */
+export type TrustChainId = 'ethereum' | 'arbitrum' | 'base' | 'bsc';
+export type TrustAssetSymbol = 'ETH' | 'BNB' | 'USDC' | 'USDT';
+
+/** One balance of the wearer's address, exactly as the chain returned it. */
+export interface TrustHolding {
+  chain: TrustChainId;
+  asset: TrustAssetSymbol;
+  /** True for the chain's native coin (ETH / BNB), false for an ERC-20 / BEP-20 token. */
+  native: boolean;
+  /** Token contract (EIP-55), or null for the native coin. */
+  contract: string | null;
+  /** The token's real decimals (6 for USDC / USDT on Ethereum, Arbitrum and Base, 18 on BNB Smart Chain). */
+  decimals: number;
+  /**
+   * CONTRACT = `decimals()` was read from the token in the same Multicall3 call as the balance;
+   * KNOWN = that call failed and the value from Trust Wallet's token list was used (native coins
+   * are always 18 and say KNOWN).
+   */
+  decimalsSource: 'CONTRACT' | 'KNOWN';
+  /** Raw balance in base units, as a decimal string (exact; the number below is for display). */
+  balanceUnits: string;
+  balance: number;
+  /** Stablecoins at 1; ETH / BNB at the mark the server passed in; null when that mark is unknown. */
+  usdValue: number | null;
+}
+
+/** One chain's read. A dead RPC only blanks its own chain. */
+export interface TrustChainBalances {
+  chain: TrustChainId;
+  /** "Ethereum", "Arbitrum", "Base", "BNB Chain". */
+  label: string;
+  /** EIP-155 chain id (1, 42161, 8453, 56). */
+  chainId: number;
+  status: 'LIVE' | 'UNAVAILABLE';
+  /** Block the balances were read at (one Multicall3 call = one block), or null. */
+  blockNumber: number | null;
+  holdings: TrustHolding[];
+  /** Tokens of this chain that could not be read on a chain that otherwise answered. */
+  missing: TrustAssetSymbol[];
+  /** Plain notes about this read, e.g. a decimals() call that failed and the fallback used. */
+  notes: string[];
+  /** Host of the RPC that was asked (never the path or query: a keyed RPC URL keeps its key). */
+  rpcHost: string | null;
+  /** When the chain answered (epoch ms); null when UNAVAILABLE. */
+  fetchedAt: number | null;
+  error: string | null;
+}
+
+/** What the multi-chain reader returns (no display fields). */
+export interface TrustWalletRead {
+  /**
+   * LIVE = every chain answered; PARTIAL = at least one did and at least one did not;
+   * UNAVAILABLE = none did (or the address is invalid); NOT_CONFIGURED = no GLINT_TRUST_WALLET_ADDRESS.
+   */
+  status: 'LIVE' | 'PARTIAL' | 'NOT_CONFIGURED' | 'UNAVAILABLE';
+  /** The wearer's public address (EIP-55), or null. */
+  address: string | null;
+  chains: TrustChainBalances[];
+  error: string | null;
+}
+
+/** `wallet_received` realtime event: a stablecoin balance of the wearer's Trust Wallet address went up. */
+export interface WalletReceivedEvent {
+  /** Stable id: chain, asset and the new raw balance. */
+  id: string;
+  chain: TrustChainId;
+  chainLabel: string;
+  asset: TrustAssetSymbol;
+  /** The increase since the previous read, in token units. */
+  amount: number;
+  newBalance: number;
+  at: number;
+  /** <= 50 ASCII chars, e.g. "RECEIVED 180 USDC on Arbitrum (Trust)". */
+  hudLine: string;
+  telegramDm?: AlertTelegramDm;
+}
+
+/** The Trust Wallet section of the wallet glance. */
+export interface WalletTrust extends TrustWalletRead {
+  /** Sum of every known USD value on the chains that answered; null when nothing is known. */
+  totalUsd: number | null;
+  /** False when a chain is missing or a held coin has no price: the total is then a lower bound. */
+  totalUsdComplete: boolean;
+  /** Non-zero holdings, largest USD value first (unpriced ones last). */
+  top: TrustHolding[];
+  /** 1-2 ASCII lines for the glasses, each <= 50 chars, e.g. "Trust $412: 310 USDC arb, 0.04 ETH base". */
+  hudLines: string[];
+  /** Incoming stablecoin notices since the server started, newest first (at most 20). */
+  received: WalletReceivedEvent[];
+}
+
+/**
+ * A payment the wearer signs in Trust Wallet (carried on GramWalletContext.trust and on the
+ * receipt). Glint only builds the documented deep link; it never holds a key or sends anything.
+ */
+export interface TrustPayContext {
+  chain: TrustChainId;
+  chainLabel: string;
+  /** Short HUD tag of the chain: "eth", "arb", "base", "bsc". */
+  chainShort: string;
+  /** Amount in token units, as text, exactly as the link carries it ("50", "0.05"). */
+  amount: string;
+  asset: TrustAssetSymbol;
+  /** Universal Asset ID used in the link, e.g. "c10042221_t0xaf88...5831". */
+  assetId: string;
+  /** Recipient (EIP-55), or null when none is configured or found. */
+  recipientAddress: string | null;
+  /** CONFIG = GLINT_TRUST_RECIPIENT_ADDRESS; MESSAGE = an address typed in the chat. */
+  recipientSource: 'CONFIG' | 'MESSAGE' | null;
+  /** True when the message named no chain and the asset's default chain was used. */
+  chainAssumed: boolean;
+  /** trust://send?... (opens the installed app directly), or null. */
+  trustUri: string | null;
+}
+
+/** Server-side balance evidence for the payment-only safety check (see safety_gate.ts). */
+export interface WalletPaymentCheck {
+  asset: string;
+  chainLabel: string;
+  /** Amount to pay, in token units as text ("180"). */
+  amountText: string;
+  amountUnits: bigint;
+  /** The wearer's LIVE balance in base units, or null when it could not be read. */
+  balanceUnits: bigint | null;
+  balanceText: string | null;
+  /** Why the balance is unknown, e.g. "GLINT_TRUST_WALLET_ADDRESS not set". */
+  unknownReason: string | null;
+}
+
 export interface WalletView {
   /** NOT_CONFIGURED = no HL_TESTNET_ACCOUNT_ADDRESS; UNAVAILABLE = the HL request failed. */
   status: 'LIVE' | 'NOT_CONFIGURED' | 'UNAVAILABLE';
@@ -111,9 +247,11 @@ export interface WalletView {
   /** Worst liquidation level across positions (NA when flat). */
   worstLiqLevel: LiqLevel;
   ton: WalletTon;
+  /** The wearer's Trust Wallet address on Ethereum, Arbitrum, Base and BNB Chain. Absent on older servers. */
+  trust?: WalletTrust;
   /** HUD header, <= 50 ASCII chars, e.g. "WALLET | HL testnet $1,234.56 | uPnL +$12". */
   headerLine: string;
-  /** HUD body: one line per position, then the TON line. Each <= 50 ASCII chars. */
+  /** HUD body: one line per position, then the TON line, then the Trust Wallet lines. Each <= 50 ASCII chars. */
   hudLines: string[];
   fetchedAt: number;
   error: string | null;
@@ -204,8 +342,8 @@ export interface AlertTelegramDm {
 
 /** `alert_dm` realtime event: the outcome of the Telegram message for an alert pushed earlier. */
 export interface AlertDmResultEvent {
-  source: 'guardian' | 'price_alert';
-  /** The guardian `alertId`, or the price alert `alert.id`. */
+  source: 'guardian' | 'price_alert' | 'wallet_received';
+  /** The guardian `alertId`, the price alert `alert.id`, or the wallet notice `id`. */
   alertId: string;
   telegramDm: AlertTelegramDm;
 }

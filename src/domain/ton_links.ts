@@ -311,8 +311,8 @@ export interface InvoiceRequest {
   matched: string;
 }
 
-const PAY_VERBS = '(?:settle|send|pay|transfer|tip|invoice|owe|request|requesting|wire|reimburse|split)';
-const AMOUNT = '\\$?(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)';
+export const PAY_VERBS = '(?:settle|send|pay|transfer|tip|invoice|owe|request|requesting|wire|reimburse|split)';
+export const AMOUNT = '\\$?(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)';
 const ASSET = '(usdt|usd₮|usdt0|ton|toncoin|grams?)';
 
 /** "settle 180 USDT", "send me 50 TON", "pay the 180 usdt tranche", "invoice: 25 USDT". */
