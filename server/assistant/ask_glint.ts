@@ -23,7 +23,8 @@ import { truncateAtWord } from '../../src/domain/signal_parser.ts';
 import { normalizeSenderHandle } from '../../src/domain/track_record.ts';
 import { spokenCoin } from '../../src/domain/voice_compiler.ts';
 import type { GlintCoin } from '../../src/types/glint.ts';
-import type { AskAnswer, WalletPosition, WalletTon } from '../../src/types/glint_plus.ts';
+import type { AskAnswer, TrustAssetSymbol, WalletPosition, WalletTon, WalletTrust } from '../../src/types/glint_plus.ts';
+import { formatTokenAmount, TRUST_CHAIN_SHORT } from '../../src/domain/wallet_view.ts';
 import { DEFAULT_MAX_TOOL_ROUNDS, describeLlmFailure, providerName, type LlmClient, type LlmTool } from './llm.ts';
 import type { AssistantDataPort, AssistantSignalRow } from './ports.ts';
 
@@ -145,7 +146,7 @@ export const ASK_SYSTEM_PROMPT = [
   '- The display only renders basic Latin characters. Always answer in plain English, also when the question or the Telegram messages are in another language; translate what they say, do not copy non-Latin text.',
   '',
   'Facts:',
-  "- The tools read live data: the wearer's Hyperliquid TESTNET wallet and positions, recent Telegram signals, a sender's graded track record, mark price and funding, Polymarket odds, the message digest, price alerts and recent executions.",
+  "- The tools read live data: the wearer's Hyperliquid TESTNET wallet and positions, the wearer's Trust Wallet balances on Ethereum, Arbitrum, Base and BNB Chain (read from the chains; a chain marked UNAVAILABLE has no number), recent Telegram signals, a sender's graded track record, mark price and funding, Polymarket odds, the message digest, price alerts and recent executions.",
   '- Every number in your answer must come from a tool result or from the data block in this conversation. Do not estimate a value and do not recall prices from memory.',
   '- When a tool returns null, an empty list, an error, or a status other than LIVE, say "no data" for that part instead of guessing.',
   `- You have at most ${DEFAULT_MAX_TOOL_ROUNDS} rounds of tool calls. Ask for everything you need in one round when you can.`,
@@ -232,7 +233,7 @@ export function buildAskTools(data: AssistantDataPort, now: () => number = Date.
     {
       name: 'get_wallet',
       description:
-        "Read the wearer's own Hyperliquid TESTNET wallet: account value, margin used, unrealized PnL, each open position with entry, mark, PnL and distance to liquidation, and the TON balance. Call this for any question about the wearer's money, positions, PnL or liquidation risk.",
+        "Read the wearer's own Hyperliquid TESTNET wallet: account value, margin used, unrealized PnL, each open position with entry, mark, PnL and distance to liquidation, the TON balance, and the `trust` section: the wearer's Trust Wallet address read on Ethereum, Arbitrum, Base and BNB Chain (ETH / BNB / USDC / USDT per chain, the block it was read at, per-chain status, USD values where known, and incoming payments seen). Call this for any question about the wearer's money, balances (\"how much USDC do I have?\"), positions, PnL or liquidation risk.",
       inputSchema: noInput(),
       run: async () => trusted(await data.getWallet()),
     },
@@ -352,6 +353,8 @@ export const RULES_HELP_LINE = 'Ask: wallet, missed, caller, price, odds, alerts
 export function routeQuestion(question: string): RulesRoute {
   const q = toAscii(question).toLowerCase();
   if (/\b(wallet|portfolio|balance|positions?|pnl|margin|equity|liquidat\w*)\b|p&l/.test(q)) return 'WALLET';
+  // Trust Wallet holdings: "how much USDC do I have?", "my stablecoins", "how much eth do i hold".
+  if (/\b(usdc|usdt|stablecoins?|stables|bnb|holdings?)\b/.test(q) || /\bhow much\b.*\b(have|hold|got|own)\b/.test(q)) return 'WALLET';
   if (/\b(miss|missed|news|happened|digest|recap|catch me up|what'?s new)\b/.test(q)) return 'MISSED';
   if (/@[a-z0-9_]{3,}|\b(caller|sender|any good|trust\w*|track record|reliable|legit)\b/.test(q)) return 'CALLER';
   if (/\balerts?\b/.test(q)) return 'ALERTS';
@@ -415,18 +418,60 @@ async function findFocus(data: AssistantDataPort, focusSignalId: string | null |
   }
 }
 
-async function walletLines(port: AssistantDataPort): Promise<string[]> {
+/** The Trust Wallet asset a question is about ("how much USDC do I have?"), or null. */
+function askedTrustAsset(question: string): TrustAssetSymbol | null {
+  const q = toAscii(question).toLowerCase();
+  if (/\busdc\b/.test(q)) return 'USDC';
+  if (/\busdt\b|\btether\b/.test(q)) return 'USDT';
+  if (/\bbnb\b/.test(q)) return 'BNB';
+  if (/\b(eth|ether)\b/.test(q) && /\b(have|hold|got|own|trust)\b/.test(q)) return 'ETH';
+  return null;
+}
+
+/**
+ * Trust Wallet lines for a rules answer: the asked asset summed over the chains that answered
+ * ("Trust USDC 2,558.83: 2,534.09 arb, 24.74 base"), else the section's own HUD lines. A chain
+ * that did not answer is named; nothing is filled in for it.
+ */
+function trustLines(t: WalletTrust | undefined, asset: TrustAssetSymbol | null): string[] {
+  if (!t) return [];
+  if (t.status === 'NOT_CONFIGURED') return asset ? ['Trust Wallet not configured: no data.'] : [];
+  if (t.status === 'UNAVAILABLE') return ['Trust Wallet unavailable: no data.'];
+  const down = t.chains.filter((c) => c.status !== 'LIVE').map((c) => c.label);
+  const downLine = down.length > 0 ? [`Not read: ${down.join(', ')}`] : [];
+  if (!asset) return [...t.hudLines].slice(0, 2);
+  const held = t.chains
+    .filter((c) => c.status === 'LIVE')
+    .flatMap((c) => c.holdings.filter((h) => h.asset === asset && h.balance > 0));
+  const read = t.chains.filter((c) => c.status === 'LIVE' && c.holdings.some((h) => h.asset === asset)).length;
+  if (held.length === 0) return [`Trust ${asset}: 0 on ${plural(read, 'chain')} read`, ...downLine];
+  const total = held.reduce((sum, h) => sum + h.balance, 0);
+  const parts = held.map((h) => `${formatTokenAmount(h.balance)} ${TRUST_CHAIN_SHORT[h.chain]}`).join(', ');
+  return [`Trust ${asset} ${formatTokenAmount(total)}: ${parts}`, ...downLine];
+}
+
+async function walletLines(port: AssistantDataPort, question = ''): Promise<string[]> {
   const w = await port.getWallet();
-  if (w.status === 'NOT_CONFIGURED') return ['Wallet not configured: no data.'];
-  if (w.status !== 'LIVE') return ['Wallet unavailable: no data.'];
-  const value = w.accountValueUsd === null ? 'n/a' : formatUsdPx(w.accountValueUsd);
-  const pnl = w.totalUnrealizedPnlUsd === null ? 'n/a' : formatSignedUsd(w.totalUnrealizedPnlUsd);
-  const head = `HL testnet ${value} | uPnL ${pnl}`;
-  const ton = tonLine(w.ton);
-  if (w.positions.length === 0) return [head, 'No open positions.', ...(ton ? [ton] : [])];
-  // Positions arrive most dangerous first; show the top two and say how many there are.
-  const count = w.positions.length > 2 ? ` | ${w.positions.length} positions` : '';
-  return [head + count, ...w.positions.slice(0, 2).map(positionLine), ...(ton ? [ton] : [])];
+  const asset = askedTrustAsset(question);
+  const trust = trustLines(w.trust, asset);
+  // A question about a Trust Wallet token answers with that first; the Hyperliquid summary follows.
+  const trustFirst = asset !== null || /\btrust\b/i.test(question);
+  const hl = (() => {
+    if (w.status === 'NOT_CONFIGURED') return ['Wallet not configured: no data.'];
+    if (w.status !== 'LIVE') return ['Wallet unavailable: no data.'];
+    const value = w.accountValueUsd === null ? 'n/a' : formatUsdPx(w.accountValueUsd);
+    const pnl = w.totalUnrealizedPnlUsd === null ? 'n/a' : formatSignedUsd(w.totalUnrealizedPnlUsd);
+    const head = `HL testnet ${value} | uPnL ${pnl}`;
+    const ton = tonLine(w.ton);
+    if (w.positions.length === 0) return [head, 'No open positions.', ...(ton ? [ton] : [])];
+    // Positions arrive most dangerous first; show the top two and say how many there are.
+    const count = w.positions.length > 2 ? ` | ${w.positions.length} positions` : '';
+    return [head + count, ...w.positions.slice(0, 2).map(positionLine), ...(ton ? [ton] : [])];
+  })();
+  if (trust.length === 0) return hl;
+  if (trustFirst) return [...trust, ...hl.filter((l) => !/not configured: no data/.test(l))];
+  // Hyperliquid first; the Trust line takes the last of the three answer lines.
+  return [...hl.slice(0, ASK_LIMITS.maxLines - 1), trust[0]];
 }
 
 async function missedLines(port: AssistantDataPort): Promise<string[]> {
@@ -535,7 +580,7 @@ export async function rulesAnswer(
   const route = routeQuestion(question);
   let lines: string[];
   try {
-    if (route === 'WALLET') lines = await walletLines(port);
+    if (route === 'WALLET') lines = await walletLines(port, question);
     else if (route === 'MISSED') lines = await missedLines(port);
     else if (route === 'CALLER') lines = await callerLines(port, question, focusSignalId);
     else if (route === 'ALERTS') lines = await alertLines(port);

@@ -51,7 +51,18 @@ import { sizeForRecord } from '../src/domain/record_sizing.ts';
 import { buildSecondOpinion, secondOpinionForSignal } from '../src/domain/second_opinion.ts';
 import { buildWalletView } from '../src/domain/wallet_view.ts';
 import { appendDigest, scoreMessage, summarizeDigest, type DigestItem } from '../src/domain/noise_filter.ts';
-import { buildTonTransferLinks, detectInvoiceRequest, validateTonAddress, type InvoiceRequest } from '../src/domain/ton_links.ts';
+import { amountToUnits, buildTonTransferLinks, detectInvoiceRequest, formatUnits as unitsText, validateTonAddress, type InvoiceRequest } from '../src/domain/ton_links.ts';
+import {
+  buildTrustSendLinks,
+  detectTrustPayment,
+  findEvmAddressInText,
+  shortEvmAddress,
+  TRUST_CHAINS,
+  trustAsset,
+  validateEvmAddress,
+  type TrustPaymentRequest,
+} from '../src/domain/trust_links.ts';
+import { formatTokenAmount, receivedHudLine } from '../src/domain/wallet_view.ts';
 import { isUrgentAlert } from '../src/domain/busy_mode.ts';
 import {
   evaluatePositions,
@@ -96,6 +107,11 @@ import type {
   PriceAlertEvent,
   RecordSizing,
   SecondOpinion,
+  TrustAssetSymbol,
+  TrustChainId,
+  TrustWalletRead,
+  WalletPaymentCheck,
+  WalletReceivedEvent,
   WalletTon,
   WalletView,
 } from '../src/types/glint_plus.ts';
@@ -113,6 +129,7 @@ import type { HlCloseResult, HlOrderResult, HyperliquidVenue } from './venues/hy
 import { HL_TESTNET_API_URL } from './venues/hyperliquid.ts';
 import type { PolymarketResult } from './venues/polymarket.ts';
 import { createTonBalance, type TonBalance } from './venues/ton_balance.ts';
+import { createTrustWallet, type TrustNativeMarks, type TrustWalletReader } from './venues/trust_wallet.ts';
 import type { TranscribePcmRequest, TranscribePcmResult } from './voice/stt.ts';
 import { configuredEngines } from './voice/stt.ts';
 
@@ -166,6 +183,8 @@ export interface GlintDeps {
   createAssistant?: (data: AssistantDataPort) => Assistant;
   /** Read-only TON mainnet balance of the wearer's own wallet. Absent: NOT_CONFIGURED. */
   tonBalance?: TonBalance;
+  /** Read-only multi-chain balances of the wearer's Trust Wallet address. Absent: NOT_CONFIGURED. */
+  trustWallet?: TrustWalletReader;
   /** Voice price alerts. Absent: an in-memory store (nothing is written to disk). */
   priceAlerts?: PriceAlertStore;
   /** Calls the wearer acted on, waiting for their grade. Absent: an in-memory store (nothing is written to disk). */
@@ -190,6 +209,13 @@ export interface GlintServer {
    * reads grades that already exist; it never fetches prices itself.
    */
   runCallOutcomesOnce(): Promise<CallOutcomeEvent[]>;
+  /**
+   * One incoming-payment check of the wearer's Trust Wallet address (what the guardian-cadence
+   * timer runs): emits `wallet_received` for every stablecoin balance that went up since the
+   * previous read of that chain. Never on the first read, an RPC error, a chain that was
+   * UNAVAILABLE in either read, or a decrease.
+   */
+  runWalletWatchOnce(): Promise<WalletReceivedEvent[]>;
   getPairing(): PairingSession;
   getSignals(): HydratedSignal[];
 }
@@ -223,6 +249,46 @@ const ALERT_DM_CLOSE_HINT = 'Open Glint on your glasses to close.';
 export const RECORD_RESOLVE_TIMEOUT_MS = 2_500;
 /** Longest `hudLine` of a call outcome (G2 line budget). */
 const CALL_OUTCOME_HUD_MAX = 50;
+/** Incoming Trust Wallet notices kept for GET /api/wallet. */
+const WALLET_RECEIVED_KEEP = 20;
+
+/**
+ * A payment request found in a message. Without `trust` it is a TON request (InvoiceRequest);
+ * with `trust` (an EVM address or chain was named) it is paid through a Trust Wallet link.
+ */
+type PaymentRequest =
+  | InvoiceRequest
+  | {
+      amount: number;
+      amountText: string;
+      asset: TrustAssetSymbol;
+      matched: string;
+      trust: { chain: TrustChainId; chainAssumed: boolean; address: string | null; amountText: string; addressError?: string | null };
+    };
+
+function trustPaymentRequest(t: TrustPaymentRequest): PaymentRequest {
+  return {
+    amount: t.amount,
+    amountText: t.amountText,
+    asset: t.asset,
+    matched: t.matched,
+    trust: { chain: t.chain, chainAssumed: t.chainAssumed, address: t.address, amountText: t.amountText, addressError: t.addressError },
+  };
+}
+
+/** The Trust Wallet request when the text names an EVM address or chain, else the TON one (unchanged). */
+function detectPaymentRequest(text: string): PaymentRequest | null {
+  const t = detectTrustPayment(text);
+  return t ? trustPaymentRequest(t) : detectInvoiceRequest(text);
+}
+
+/** Telegram text for an incoming Trust Wallet payment, e.g. "Glint: received 180 USDC on Arbitrum ...". */
+function walletReceivedDmText(e: WalletReceivedEvent, address: string, blockNumber: number | null): string {
+  return asciiLine(
+    `Glint: your Trust Wallet ${shortEvmAddress(address)} received ${formatTokenAmount(e.amount)} ${e.asset} on ${e.chainLabel}` +
+      `${blockNumber !== null ? ` (block ${blockNumber})` : ''}. New balance ${formatTokenAmount(e.newBalance)} ${e.asset}. Read from the chain; Glint never moves funds.`,
+  );
+}
 
 /** One line of printable ASCII. */
 function asciiLine(text: string): string {
@@ -430,6 +496,18 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     const a = env.GLINT_TON_RECIPIENT_ADDRESS?.trim();
     return a && validateTonAddress(a).valid ? a : null;
   })();
+  /**
+   * Trust Wallet payee (GLINT_TRUST_RECIPIENT_ADDRESS). Like the TON rule: a configured address wins
+   * over one typed in the chat. A set but invalid value (bad EIP-55 checksum, zero address) is never
+   * used: the server says why in /api/health and the payment card.
+   */
+  const trustRecipientCheck = (() => {
+    const a = env.GLINT_TRUST_RECIPIENT_ADDRESS?.trim();
+    if (!a) return { address: null as string | null, error: null as string | null };
+    const v = validateEvmAddress(a);
+    return v.valid ? { address: v.address as string, error: null } : { address: null, error: `GLINT_TRUST_RECIPIENT_ADDRESS is invalid: ${v.reason}` };
+  })();
+  const trustRecipientEnv = trustRecipientCheck.address;
   const accountAddress = accountAddressFromEnv(env);
   const agentAddress = agentAddressFromEnv(env);
   /** Telegram user ids allowed to pair and to use the Mini App. Empty = nobody (deny by default). */
@@ -445,6 +523,16 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   /** Operator switch for alert Telegram messages: on unless GLINT_ALERT_TELEGRAM_DM is 0 / false / no / off. */
   const alertDmOperator = !/^(0|false|no|off)$/i.test((env.GLINT_ALERT_TELEGRAM_DM ?? '').trim());
   const tonBalance: TonBalance = deps.tonBalance ?? createTonBalance({ address: null });
+  const trustWallet: TrustWalletReader = deps.trustWallet ?? createTrustWallet({ address: null });
+  /** The last multi-chain read (for /api/health), whoever asked for it. */
+  let trustLastRead: (TrustWalletRead & { at: number }) | null = null;
+  /** Incoming stablecoin notices since start, newest first (at most WALLET_RECEIVED_KEEP). */
+  const walletReceived: WalletReceivedEvent[] = [];
+  /** Per chain: the stablecoin balances of the previous read, only for chains that were LIVE in it. */
+  let walletWatchPrev: Map<TrustChainId, { blockNumber: number | null; units: Partial<Record<'USDC' | 'USDT', { units: bigint; decimals: number }>> }> | null = null;
+  let walletWatchRunning = false;
+  let walletWatchLastAt: number | null = null;
+  let walletWatchLastError: string | null = null;
   const priceAlerts: PriceAlertStore = deps.priceAlerts ?? createPriceAlertStore({ persist: false, now });
   const actedCalls: ActedCallsStore = deps.actedCalls ?? createActedCallsStore({ persist: false });
   let callOutcomesRunning = false;
@@ -701,7 +789,74 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     };
   }
 
-  function buildGramContext(signal: TelegramSignal, invoice: InvoiceRequest | null): GramWalletContext {
+  /**
+   * Trust Wallet payment context: the documented send link for the named chain and token. The
+   * configured payee (GLINT_TRUST_RECIPIENT_ADDRESS) wins over an address typed in the chat, which
+   * is only a fallback and is flagged (recipientSource MESSAGE) on the card, the gate and the receipt.
+   */
+  function buildTrustContext(signal: TelegramSignal, invoice: Extract<PaymentRequest, { trust: object }>): GramWalletContext {
+    const t = invoice.trust;
+    const info = TRUST_CHAINS[t.chain];
+    const asset = invoice.asset;
+    const a = trustAsset(t.chain, asset);
+    const base: GramWalletContext = {
+      recipientHandle: signal.senderHandle,
+      suggestedUsdt: invoice.amount,
+      deepLink: '',
+      tonUri: null,
+      recipientAddress: null,
+      linkStatus: 'NO_RECIPIENT',
+      hudLine: null,
+      error: null,
+      trust: {
+        chain: t.chain,
+        chainLabel: info.label,
+        chainShort: info.short,
+        amount: t.amountText,
+        asset,
+        assetId: a?.assetId ?? '',
+        recipientAddress: null,
+        recipientSource: null,
+        chainAssumed: t.chainAssumed,
+        trustUri: null,
+      },
+    };
+    if (!a) {
+      base.error = `${asset} is not available on ${info.label} in Glint`;
+      base.hudLine = `No Trust link: ${asset} not on ${info.label}`;
+      return base;
+    }
+    const recipient = trustRecipientEnv ?? t.address;
+    if (!recipient) {
+      const why = trustRecipientCheck.error ?? t.addressError ?? null;
+      base.error = `No EVM recipient: set GLINT_TRUST_RECIPIENT_ADDRESS or include a 0x address in the message${why ? ` (${why})` : ''}`;
+      base.hudLine = `No EVM wallet address for ${t.amountText} ${asset}`;
+      return base;
+    }
+    const links = buildTrustSendLinks({ chain: t.chain, asset, address: recipient, amount: t.amountText });
+    if (!links.ok) {
+      base.error = links.error;
+      return base;
+    }
+    return {
+      ...base,
+      suggestedUsdt: Number(links.amount),
+      deepLink: links.trustLink,
+      recipientAddress: links.address,
+      linkStatus: 'READY',
+      hudLine: links.hudLine,
+      trust: {
+        ...base.trust!,
+        amount: links.amount,
+        recipientAddress: links.address,
+        recipientSource: trustRecipientEnv ? 'CONFIG' : 'MESSAGE',
+        trustUri: links.trustUri,
+      },
+    };
+  }
+
+  function buildGramContext(signal: TelegramSignal, invoice: PaymentRequest | null): GramWalletContext {
+    if (invoice && 'trust' in invoice) return buildTrustContext(signal, invoice);
     const base: GramWalletContext = {
       recipientHandle: signal.senderHandle,
       suggestedUsdt: invoice?.amount ?? 0,
@@ -751,7 +906,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     source: SignalSource;
     demo: boolean;
     noise: HydratedSignal['noise'];
-    invoice: InvoiceRequest | null;
+    invoice: PaymentRequest | null;
   }
 
   async function hydrate(signal: TelegramSignal, meta: HydrateMeta): Promise<HydratedSignal> {
@@ -774,7 +929,14 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         source: meta.source,
         trackRecord: track,
         noise: meta.noise,
-        invoice: meta.invoice ? { amount: meta.invoice.amount, asset: meta.invoice.asset, matched: meta.invoice.matched } : null,
+        invoice: meta.invoice
+          ? {
+              amount: meta.invoice.amount,
+              asset: meta.invoice.asset,
+              matched: meta.invoice.matched,
+              ...('trust' in meta.invoice ? { trust: { ...meta.invoice.trust } } : {}),
+            }
+          : null,
         hydratedAt: now(),
         sizing,
       },
@@ -783,12 +945,23 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return { ...h, secondOpinion: opinionForSignal(h) };
   }
 
+  /** The payment request stored on a signal, as hydrate() needs it again. */
+  function invoiceOf(h: HydratedSignal): PaymentRequest | null {
+    const inv = h.invoice;
+    if (!inv) return null;
+    if (inv.trust && inv.asset !== 'TON') {
+      return { amount: inv.amount, amountText: inv.trust.amountText, asset: inv.asset, matched: inv.matched, trust: { ...inv.trust } };
+    }
+    if (inv.asset !== 'TON' && inv.asset !== 'USDT') return null;
+    return { amount: inv.amount, amountText: String(inv.amount), asset: inv.asset, matched: inv.matched };
+  }
+
   function metaOf(h: HydratedSignal): HydrateMeta {
     return {
       source: h.source ?? 'DEMO_SEED',
       demo: h.demo ?? true,
       noise: h.noise ?? null,
-      invoice: h.invoice ? { amount: h.invoice.amount, amountText: String(h.invoice.amount), asset: h.invoice.asset, matched: h.invoice.matched } : null,
+      invoice: invoiceOf(h),
     };
   }
 
@@ -826,7 +999,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     const seeds = getDemoSeedMessages(now());
     const hydrated = await Promise.all(
       seeds.map((s) => {
-        const invoice = detectInvoiceRequest(s.rawText);
+        const invoice = detectPaymentRequest(s.rawText);
         return hydrate({ ...s, chatId: DEMO_CHAT_ID, polymarketQuery: s.detectedTicker }, { source: 'DEMO_SEED', demo: true, noise: null, invoice });
       }),
     );
@@ -848,7 +1021,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
     const f = scoreMessage(m.text);
     const noiseOn = deps.settings.get().settings.noiseFilter.enabled;
-    const ticker: GlintCoin | null = f.parsed.ticker ?? (f.invoice ? 'TON' : null);
+    // An EVM payment request has no ticker of its own: its card uses the ETH market context.
+    const ticker: GlintCoin | null = f.parsed.ticker ?? (f.trustPayment ? 'ETH' : f.invoice ? 'TON' : null);
     const toHud = ticker !== null && (noiseOn ? f.decision === 'HUD' : true);
 
     if (deps.trackRecord && f.parsed.ticker && f.parsed.direction !== 'NEUTRAL') {
@@ -887,7 +1061,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       source: 'LIVE_TELEGRAM',
       demo: false,
       noise: { score: f.score, reasons: f.reasons },
-      invoice: f.invoice,
+      invoice: f.trustPayment ? trustPaymentRequest(f.trustPayment) : f.invoice,
     });
     upsertSignal(hydrated);
     broadcast('signal', hydrated);
@@ -1031,6 +1205,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     sizing: RecordSizing;
     /** Second opinion for the direction this draft actually takes; null unless it is an entry. */
     secondOpinion: SecondOpinion | null;
+    /** Trust Wallet payments only: the USD value the cap was checked against, and the balance evidence. */
+    trustPay: { usdValue: number; usdPx: number; walletPayment: WalletPaymentCheck } | null;
   }
 
   function findSignal(body: ExecRequest): HydratedSignal | ApiError {
@@ -1214,6 +1390,33 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       gateDraft = { ...draft, orderSpec: { ...draft.orderSpec, notionalUsd: Math.round(draft.orderSpec.notionalUsd * tonPx * 100) / 100, markPx: tonPx } };
     }
 
+    // 4b) Trust Wallet payments: the USD cap uses 1 for USDC / USDT and the server's own Hyperliquid
+    //     testnet mark for ETH / BNB (no mark = refused, never guessed), and the gate gets the
+    //     wearer's balance of that token on that chain, read from the chain by this server.
+    let trustPay: Prepared['trustPay'] = null;
+    if (draft.actionType === 'GRAM_TRANSFER_AND_TG_REPLY' && draft.orderSpec?.venue === 'TRUST_WALLET') {
+      const pay = draft.orderSpec.payment;
+      if (!pay || !rebuilt.gramWallet.trust) {
+        return apiError(409, 'DRAFT_CHANGED', 'This card has no Trust Wallet payment any more. Review it again.');
+      }
+      const amount = Number(pay.amount);
+      if (!(amount > 0) || !Number.isFinite(amount)) return apiError(400, 'BAD_REQUEST', `Invalid payment amount ${pay.amount}`);
+      let usdPx = 1;
+      if (pay.asset === 'ETH' || pay.asset === 'BNB') {
+        const coin = pay.asset;
+        usdPx = await deps.marketData
+          .getAssetContexts(true)
+          .then((all) => (all[coin] && !all[coin].isDelisted ? all[coin].markPx : 0))
+          .catch(() => 0);
+        if (!(usdPx > 0)) {
+          return apiError(502, 'TRUST_PRICE_UNAVAILABLE', `No ${coin} price from Hyperliquid testnet to check the payment against the USD cap. Nothing was sent.`);
+        }
+      }
+      const usdValue = Math.round(amount * usdPx * 100) / 100;
+      gateDraft = { ...draft, orderSpec: { ...draft.orderSpec, notionalUsd: usdValue, markPx: usdPx } };
+      trustPay = { usdValue, usdPx, walletPayment: await trustPaymentCheck(pay.chain, pay.asset, pay.amount) };
+    }
+
     const replayKey = serverReplayKey(signalId, draft);
     const isEntry = draft.actionType === 'HL_ORDER_AND_TG_REPLY';
     const safety = evaluateSafetyGate({
@@ -1227,8 +1430,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       replayKey,
       now: now(),
       openPositionLeverage: isEntry && hlCtx.coin === draft.orderSpec?.coin && hlCtx.openPosition.side !== 'FLAT' ? hlCtx.openPosition.leverage : 0,
+      walletPayment: trustPay?.walletPayment ?? null,
     });
-    return { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx, fingerprint, sizing, secondOpinion: opinionForDraft(rebuilt, draft, hlByCoin) };
+    return { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx, fingerprint, sizing, secondOpinion: opinionForDraft(rebuilt, draft, hlByCoin), trustPay };
   }
 
   function canReplyTo(h: HydratedSignal): { ok: true } | { ok: false; reason: string } {
@@ -1284,7 +1488,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   async function execute(body: ExecRequest, gatePairing: PairingSession): Promise<{ status: number; json: unknown }> {
     const prep = await prepare(body, 'execute', gatePairing);
     if (isApiError(prep)) return { status: prep.status, json: { ok: false, error: prep.error, message: prep.message, ...(prep.extra ?? {}) } };
-    const { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx } = prep;
+    const { stored, rebuilt, draft, serverMark, safety, replayKey, hlCtx, trustPay } = prep;
     const signalId = stored.signalId ?? signalIdOf(stored.signal);
 
     if (!safety.passed) {
@@ -1308,6 +1512,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     let replyText = draft.telegramReplyText;
     let paper: ExecutionReceipt['paper'] = null;
     let ton: ExecutionReceipt['ton'] = null;
+    let trust: ExecutionReceipt['trust'] = null;
     let protectionClose: HlExecutionDetail | null = null;
 
     try {
@@ -1410,6 +1615,54 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         };
         status = 'PAPER_LOGGED';
         if (poly.url) replyText = `${draft.telegramReplyText}\n${poly.url}`;
+      } else if (draft.actionType === 'GRAM_TRANSFER_AND_TG_REPLY' && order?.venue === 'TRUST_WALLET') {
+        // Trust Wallet: build the documented send link again from the confirmed payment. Nothing
+        // is sent from here; the transfer only happens if the wearer signs it in Trust Wallet.
+        const pay = order.payment!;
+        const tctx = rebuilt.gramWallet.trust!;
+        const fromMessage = trustRecipientEnv ? null : findEvmAddressInText(stored.signal.rawText).address;
+        const recipient = trustRecipientEnv ?? fromMessage;
+        if (!recipient) {
+          replayKeys.delete(replayKey);
+          return {
+            status: 409,
+            json: { ok: false, error: 'TRUST_RECIPIENT_MISSING', message: 'No EVM recipient address: set GLINT_TRUST_RECIPIENT_ADDRESS or include a 0x address in the message', safety, draft },
+          };
+        }
+        const links = buildTrustSendLinks({ chain: pay.chain, asset: pay.asset, address: recipient, amount: pay.amount });
+        if (!links.ok) {
+          replayKeys.delete(replayKey);
+          return { status: 422, json: { ok: false, error: 'TRUST_LINK_INVALID', message: links.error, safety, draft } };
+        }
+        let dmDelivered = false;
+        if (telegram && !pairingSession.demo && pairingSession.telegramUserId) {
+          const dm = await telegram.sendReply(pairingSession.telegramUserId, `Glint payment link (Trust Wallet): ${links.hudLine}\n${links.trustLink}`);
+          dmDelivered = dm.ok;
+          if (!dm.ok) warnings.push(`Trust Wallet link DM failed: ${dm.error}`);
+        }
+        const check = trustPay?.walletPayment ?? null;
+        trust = {
+          chain: links.chain,
+          chainLabel: links.chainLabel,
+          asset: links.asset,
+          assetId: links.assetId,
+          amount: links.amount,
+          usdValue: trustPay?.usdValue ?? 0,
+          recipientAddress: links.address,
+          recipientSource: trustRecipientEnv ? 'CONFIG' : 'MESSAGE',
+          chainAssumed: tctx.chainAssumed,
+          trustLink: links.trustLink,
+          trustUri: links.trustUri,
+          hudLine: links.hudLine,
+          balanceChecked: check && check.balanceText !== null ? `${check.balanceText} ${check.asset}` : null,
+          dmDelivered,
+          note: 'Non-custodial: the transfer only happens when you sign it in Trust Wallet. Glint never holds a key or sends a transaction.',
+        };
+        warnings.push(...links.warnings);
+        if (!trustRecipientEnv) warnings.push(`RECIPIENT_FROM_MESSAGE: the address came from the Telegram message (${shortEvmAddress(links.address)}); check it before signing.`);
+        if (tctx.chainAssumed) warnings.push(`CHAIN_ASSUMED: the message named no chain, so the link pays on ${links.chainLabel}; check it before signing.`);
+        if (check && check.balanceUnits === null) warnings.push(`BALANCE_NOT_CHECKED: ${check.unknownReason ?? 'balance unavailable'}`);
+        status = 'LINK_READY';
       } else if (draft.actionType === 'GRAM_TRANSFER_AND_TG_REPLY') {
         const gram = rebuilt.gramWallet;
         const recipient = gram.recipientAddress ?? tonRecipientEnv ?? findTonAddressInText(stored.signal.rawText);
@@ -1501,6 +1754,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         protectionClose,
         paper,
         ton,
+        ...(trust ? { trust } : {}),
         telegram: tg,
         telegramDeliveredLive: tg.delivered,
         telegramReplySent: replyText,
@@ -1894,6 +2148,131 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     }
   }
 
+  /** ETH / BNB marks for the Trust Wallet USD values: the Hyperliquid testnet marks, or null. */
+  async function trustMarks(): Promise<TrustNativeMarks> {
+    const all = await deps.marketData.getAssetContexts().catch(() => ({}) as Record<string, { markPx: number; isDelisted?: boolean }>);
+    const px = (coin: string) => {
+      const c = all[coin];
+      return c && !c.isDelisted && c.markPx > 0 ? c.markPx : null;
+    };
+    return { ETH: px('ETH'), BNB: px('BNB') };
+  }
+
+  /** The wearer's Trust Wallet read (cached 30 s by the reader). Never throws. */
+  async function readTrust(marks?: TrustNativeMarks): Promise<TrustWalletRead> {
+    let r: TrustWalletRead;
+    try {
+      r = await trustWallet.read(marks ?? (trustWallet.configured ? await trustMarks() : { ETH: null, BNB: null }));
+    } catch (err) {
+      // The reader reports its own failures per chain; this only guards an injected one.
+      r = { status: 'UNAVAILABLE', address: trustWallet.address, chains: [], error: (err as Error).message };
+    }
+    trustLastRead = { ...r, at: now() };
+    return r;
+  }
+
+  /**
+   * Balance evidence for the payment-only safety check: the wearer's LIVE balance of `asset` on
+   * `chain`, compared in base units with the decimals the contract returned. Unknown = null + why.
+   */
+  async function trustPaymentCheck(chain: TrustChainId, asset: TrustAssetSymbol, amountText: string): Promise<WalletPaymentCheck> {
+    const info = TRUST_CHAINS[chain];
+    const known = trustAsset(chain, asset);
+    const unknown = (reason: string): WalletPaymentCheck => {
+      let amountUnits = 0n;
+      try {
+        amountUnits = amountToUnits(amountText, known?.decimals ?? 18);
+      } catch {
+        /* the link build reports a bad amount itself */
+      }
+      return { asset, chainLabel: info.label, amountText, amountUnits, balanceUnits: null, balanceText: null, unknownReason: reason };
+    };
+    if (!trustWallet.configured) return unknown('GLINT_TRUST_WALLET_ADDRESS not set');
+    const read = await readTrust({ ETH: null, BNB: null });
+    if (read.status === 'UNAVAILABLE' && read.chains.length === 0) return unknown(read.error ?? 'Trust Wallet read unavailable');
+    const c = read.chains.find((x) => x.chain === chain);
+    if (!c || c.status !== 'LIVE') return unknown(`${info.label} RPC unavailable${c?.error ? `: ${c.error}` : ''}`);
+    const h = c.holdings.find((x) => x.asset === asset);
+    if (!h) return unknown(`${asset} balance could not be read on ${info.label}`);
+    let amountUnits: bigint;
+    try {
+      amountUnits = amountToUnits(amountText, h.decimals);
+    } catch (err) {
+      return unknown((err as Error).message);
+    }
+    const balanceUnits = BigInt(h.balanceUnits);
+    return {
+      asset,
+      chainLabel: info.label,
+      amountText,
+      amountUnits,
+      balanceUnits,
+      balanceText: unitsText(balanceUnits, h.decimals),
+      unknownReason: null,
+    };
+  }
+
+  /**
+   * One incoming-payment check: per chain that was LIVE in this read AND the previous one, every
+   * stablecoin whose base-unit balance went up is one `wallet_received` (glasses first, then the
+   * alert Telegram message through the usual gate and cap). The first read after start only sets
+   * the baseline; an UNAVAILABLE chain drops out of the baseline, so it never fires on recovery.
+   */
+  async function runWalletWatchOnce(): Promise<WalletReceivedEvent[]> {
+    if (!trustWallet.configured || !trustWallet.address || walletWatchRunning) return [];
+    walletWatchRunning = true;
+    const dmSends: Array<Promise<void>> = [];
+    const emitted: WalletReceivedEvent[] = [];
+    try {
+      const read = await readTrust({ ETH: null, BNB: null });
+      walletWatchLastAt = now();
+      walletWatchLastError = read.error;
+      const next: NonNullable<typeof walletWatchPrev> = new Map();
+      for (const c of read.chains) {
+        if (c.status !== 'LIVE') continue;
+        const units: Partial<Record<'USDC' | 'USDT', { units: bigint; decimals: number }>> = {};
+        for (const h of c.holdings) {
+          if (h.asset === 'USDC' || h.asset === 'USDT') units[h.asset] = { units: BigInt(h.balanceUnits), decimals: h.decimals };
+        }
+        next.set(c.chain, { blockNumber: c.blockNumber, units });
+        const prev = walletWatchPrev?.get(c.chain);
+        if (!prev) continue;
+        for (const asset of ['USDC', 'USDT'] as const) {
+          const a = prev.units[asset];
+          const b = units[asset];
+          if (!a || !b || a.decimals !== b.decimals || b.units <= a.units) continue;
+          const amount = Number(unitsText(b.units - a.units, b.decimals));
+          const newBalance = Number(unitsText(b.units, b.decimals));
+          const ev: WalletReceivedEvent = {
+            id: `wr_${c.chain}_${asset}_${b.units.toString()}`,
+            chain: c.chain,
+            chainLabel: c.label,
+            asset,
+            amount,
+            newBalance,
+            at: now(),
+            hudLine: receivedHudLine(amount, asset, c.chain),
+          };
+          const plan = planAlertDm(`wallet:${ev.id}`, true);
+          ev.telegramDm = plan.dm;
+          walletReceived.unshift(ev);
+          if (walletReceived.length > WALLET_RECEIVED_KEEP) walletReceived.length = WALLET_RECEIVED_KEEP;
+          emitted.push(ev);
+          // The glasses first; the Telegram message is sent after and can never hold this up.
+          broadcast('wallet_received', ev);
+          if (plan.chatId !== null) dmSends.push(deliverAlertDm('wallet_received', ev.id, ev, plan, walletReceivedDmText(ev, trustWallet.address, c.blockNumber)));
+        }
+      }
+      walletWatchPrev = next;
+    } catch (err) {
+      walletWatchLastError = (err as Error).message;
+    } finally {
+      walletWatchRunning = false;
+    }
+    await Promise.allSettled(dmSends);
+    return emitted;
+  }
+
   /**
    * Wallet glance: the account's clearinghouseState + mids, read on this request, and the TON
    * balance. Never throws: a failed upstream is a status inside the view (UNAVAILABLE), not a 5xx.
@@ -1901,9 +2280,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   async function walletView(): Promise<WalletView> {
     const dangerPct = deps.settings.get().settings.guardian.liqDistancePct;
     if (!accountAddress) {
-      return buildWalletView({ account: null, state: null, mids: {}, ton: await readTonBalance(), dangerPct, now: now() });
+      const [ton, trust] = await Promise.all([readTonBalance(), readTrust()]);
+      return buildWalletView({ account: null, state: null, mids: {}, ton, trust, received: walletReceived, dangerPct, now: now() });
     }
-    const [stateR, midsR, ton] = await Promise.all([
+    const [stateR, midsR, ton, trust] = await Promise.all([
       deps.marketData.getClearinghouseState(accountAddress, true).then(
         (state) => ({ state, error: null as string | null }),
         (err: Error) => ({ state: null, error: err.message }),
@@ -1913,12 +2293,15 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         (err: Error) => ({ mids: {} as Record<string, number>, error: err.message }),
       ),
       readTonBalance(),
+      readTrust(),
     ]);
     return buildWalletView({
       account: accountAddress,
       state: stateR.state,
       mids: midsR.mids,
       ton,
+      trust,
+      received: walletReceived,
       dangerPct,
       now: now(),
       // Without the state there is no view (UNAVAILABLE). Without mids the view stays LIVE and the
@@ -2094,6 +2477,20 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     // `configured` = a language model is selected; RULES means answers are deterministic.
     const assistantHealth = { provider: assistant.provider, model: assistant.model, configured: assistant.provider !== 'RULES' };
     const tonWalletHealth = { configured: tonBalance.configured };
+    if (req.query.probe === '1' && trustWallet.configured) await readTrust();
+    const trustChains: Record<string, string> = {};
+    for (const c of trustLastRead?.chains ?? []) trustChains[c.chain] = c.status;
+    const trustWalletHealth = {
+      configured: trustWallet.configured,
+      // The last read's status; NOT_READ until the wallet, the watch or ?probe=1 has read it.
+      status: !trustWallet.configured ? 'NOT_CONFIGURED' : (trustLastRead?.status ?? 'NOT_READ'),
+      chains: trustChains,
+      lastReadAt: trustLastRead?.at ?? null,
+      lastError: trustLastRead?.error ?? null,
+      recipientConfigured: Boolean(trustRecipientEnv),
+      recipientError: trustRecipientCheck.error,
+      watch: { lastCheckAt: walletWatchLastAt, lastError: walletWatchLastError, received: walletReceived.length },
+    };
     const priceAlertsHealth = {
       active: priceAlerts.active().length,
       pollMs: guardianPollMs,
@@ -2124,6 +2521,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       alertDm: alertDmHealth,
       assistant: assistantHealth,
       tonWallet: tonWalletHealth,
+      trustWallet: trustWalletHealth,
       priceAlerts: priceAlertsHealth,
       integrations: {
         telegram: {
@@ -2164,6 +2562,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         // Same objects as the top-level keys, listed with the other integrations too.
         assistant: assistantHealth,
         tonWallet: tonWalletHealth,
+        trustWallet: trustWalletHealth,
         priceAlerts: priceAlertsHealth,
         trackRecord: { enabled: Boolean(deps.trackRecord), filePath: deps.trackRecord?.filePath ?? null },
         guardian: {
@@ -2214,8 +2613,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     const rawText = typeof body.rawText === 'string' ? body.rawText.trim() : '';
     if (rawText.length < 2 || rawText.length > 1000) return sendError(res, apiError(400, 'BAD_REQUEST', 'rawText (2-1000 chars) is required'));
     const parsed = parseSignal(rawText);
-    const invoice = detectInvoiceRequest(rawText);
-    const ticker: GlintCoin | null = isGlintCoin(body.coin) ? (String(body.coin).toUpperCase() as GlintCoin) : (parsed.ticker ?? (invoice ? 'TON' : null));
+    const invoice = detectPaymentRequest(rawText);
+    const ticker: GlintCoin | null = isGlintCoin(body.coin)
+      ? (String(body.coin).toUpperCase() as GlintCoin)
+      : (parsed.ticker ?? (invoice ? ('trust' in invoice ? 'ETH' : 'TON') : null));
     if (!ticker) return sendError(res, apiError(400, 'NO_TICKER', 'No ETH/SOL/BTC/TON ticker found; pass coin'));
     const direction = body.direction === 'LONG' || body.direction === 'SHORT' ? body.direction : parsed.direction;
     const signal: TelegramSignal = {
@@ -2671,7 +3072,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       // Never the keys: only which provider / model answers and whether a wallet address is set.
       log(
         `[glint] assistant=${assistant.provider}${assistant.model ? ` (${assistant.model})` : ' (no model: rule-based answers)'} ` +
-          `ton-wallet=${tonBalance.configured ? 'configured' : 'not set'} size-by-record=${sizeByRecordOperator ? 'on' : 'off (GLINT_SIZE_BY_RECORD)'} ` +
+          `ton-wallet=${tonBalance.configured ? 'configured' : 'not set'} trust-wallet=${trustWallet.configured ? 'configured' : 'not set'} size-by-record=${sizeByRecordOperator ? 'on' : 'off (GLINT_SIZE_BY_RECORD)'} ` +
           `alert-dm=${alertDmOperator ? 'on' : 'off (GLINT_ALERT_TELEGRAM_DM)'}`,
       );
       telegram?.start();
@@ -2679,6 +3080,13 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       if (accountAddress) {
         void runGuardianOnce();
         timers.push(setInterval(() => void runGuardianOnce(), guardianPollMs));
+      }
+      if (trustRecipientCheck.error) log(`[trust-wallet] ${trustRecipientCheck.error}: it is not used`);
+      // Incoming Trust Wallet payments: same cadence as the guardian, only with an address set.
+      if (trustWallet.configured && trustWallet.address) {
+        const watch = () => runWalletWatchOnce().catch((err: Error) => log(`[trust-wallet] watch failed: ${err.message}`));
+        void watch();
+        timers.push(setInterval(watch, guardianPollMs));
       }
       // Price alerts only need public mids, so they run without a Hyperliquid account too.
       const checkAlerts = () => runPriceAlertsOnce().catch((err: Error) => log(`[price-alerts] check failed: ${err.message}`));
@@ -2712,6 +3120,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     runGuardianOnce,
     runPriceAlertsOnce,
     runCallOutcomesOnce,
+    runWalletWatchOnce,
     getPairing: () => {
       syncPairingFromManager();
       return pairingSession;

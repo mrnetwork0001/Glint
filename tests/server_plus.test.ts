@@ -24,13 +24,14 @@ import { PairingManager } from '../server/telegram/pairing.ts';
 import type { HlCloseResult, HlOrderResult, PlaceOrderParams } from '../server/venues/hyperliquid.ts';
 import type { PolymarketResult } from '../server/venues/polymarket.ts';
 import { createTonBalance } from '../server/venues/ton_balance.ts';
+import type { TrustNativeMarks, TrustWalletReader } from '../server/venues/trust_wallet.ts';
 import { transcribePcm } from '../server/voice/stt.ts';
 import { PRICE_ALERT_LIMITS } from '../src/domain/price_alerts.ts';
 import { encodeFriendlyAddress } from '../src/domain/ton_links.ts';
 import { DEFAULT_MINIAPP_SETTINGS, resolveCeilings } from '../src/miniapp/settings.ts';
 import type { MiniAppSettings } from '../src/miniapp/api_types.ts';
 import type { ExecutionReceipt, HydratedSignal, SmartDraft } from '../src/types/glint.ts';
-import type { AlertDmResultEvent, AlertTelegramDm, AskAnswer, CallOutcomeEvent, PriceAlert, PriceAlertEvent, RecordSizing, SecondOpinion, ThreadAssist, WalletView } from '../src/types/glint_plus.ts';
+import type { AlertDmResultEvent, AlertTelegramDm, AskAnswer, CallOutcomeEvent, PriceAlert, PriceAlertEvent, RecordSizing, SecondOpinion, ThreadAssist, TrustChainBalances, WalletView } from '../src/types/glint_plus.ts';
 
 const BOT_TOKEN = '123456:TEST_TOKEN_abcdefghijklmnopqrstuvwxyz';
 const ACCOUNT = '0x1111111111111111111111111111111111111111';
@@ -227,6 +228,8 @@ interface HarnessOptions {
   dataDir?: string;
   /** Persist acted calls to <dataDir>/acted_calls.json instead of keeping them in memory. */
   persistActedCalls?: boolean;
+  /** The wearer's Trust Wallet reader (default: not configured). */
+  trustWallet?: TrustWalletReader;
 }
 
 interface Harness {
@@ -313,6 +316,7 @@ async function startHarness(opts: HarnessOptions = {}): Promise<Harness> {
       return opts.wrapAssistant ? opts.wrapAssistant(real) : real;
     },
     tonBalance: opts.tonReply ? createTonBalance({ address: TON_WALLET, fetchImpl: tonFetch as never, now }) : undefined,
+    trustWallet: opts.trustWallet,
     now,
     log: (m) => void logs.push(m),
   });
@@ -476,7 +480,9 @@ describe('GET /api/wallet', () => {
     expect(w.hudLines[0]).toContain('LIQ [#---------] 2.6%');
     // 12.5 TON at the testnet TON mark (1.8) = $22.50.
     expect(w.ton).toEqual({ status: 'LIVE', address: TON_WALLET, balanceTon: 12.5, usdValue: 22.5, error: null });
-    expect(w.hudLines.at(-1)).toBe('TON 12.50 ($22.50)');
+    // The TON line, then the Trust Wallet line (not configured in this server: an honest state).
+    expect(w.hudLines.at(-2)).toBe('TON 12.50 ($22.50)');
+    expect(w.hudLines.at(-1)).toBe('Trust Wallet: not set (GLINT_TRUST_WALLET_ADDRESS)');
     for (const line of [w.headerLine, ...w.hudLines]) expect(line).toMatch(/^[\x20-\x7E]{1,50}$/);
     expect(String(h.tonFetch.mock.calls[0][0])).toContain(`address=${encodeURIComponent(TON_WALLET)}`);
   });
@@ -487,7 +493,8 @@ describe('GET /api/wallet', () => {
     expect(r.status).toBe(200);
     expect(r.data.wallet).toMatchObject({ status: 'NOT_CONFIGURED', account: null, accountValueUsd: null, positions: [], worstLiqLevel: 'NA' });
     expect(r.data.wallet.ton).toEqual({ status: 'NOT_CONFIGURED', address: null, balanceTon: null, usdValue: null, error: null });
-    expect(r.data.wallet.hudLines).toEqual(['Hyperliquid: set HL_TESTNET_ACCOUNT_ADDRESS', 'TON wallet: not set (GLINT_TON_WALLET_ADDRESS)']);
+    expect(r.data.wallet.hudLines).toEqual(['Hyperliquid: set HL_TESTNET_ACCOUNT_ADDRESS', 'TON wallet: not set (GLINT_TON_WALLET_ADDRESS)', 'Trust Wallet: not set (GLINT_TRUST_WALLET_ADDRESS)']);
+    expect(r.data.wallet.trust).toMatchObject({ status: 'NOT_CONFIGURED', address: null, chains: [], totalUsd: null });
     // Nothing was fetched for an account that is not configured.
     expect(h.infoFetch.mock.calls.some(([, init]) => String(init?.body).includes('clearinghouseState'))).toBe(false);
     expect(h.tonFetch).not.toHaveBeenCalled();
@@ -504,7 +511,7 @@ describe('GET /api/wallet', () => {
     expect(r.data.wallet.headerLine).toBe('WALLET | Hyperliquid data unavailable');
     expect(r.data.wallet.ton).toMatchObject({ status: 'UNAVAILABLE', address: TON_WALLET, balanceTon: null, usdValue: null });
     expect(r.data.wallet.ton.error).toContain('Ratelimit exceed');
-    expect(r.data.wallet.hudLines.at(-1)).toBe('TON balance unavailable');
+    expect(r.data.wallet.hudLines.at(-2)).toBe('TON balance unavailable');
   });
 
   it('stays LIVE when only the mids call fails, and leaves the TON USD value null without a TON price', async () => {
@@ -517,7 +524,7 @@ describe('GET /api/wallet', () => {
     // No mid: the mark is positionValue / size, which the mock sets to the same price.
     expect(w.positions[0].markPx).toBeCloseTo(ETH_MARK, 6);
     expect(w.ton).toMatchObject({ status: 'LIVE', balanceTon: 2, usdValue: null });
-    expect(w.hudLines.at(-1)).toBe('TON 2.00');
+    expect(w.hudLines.at(-2)).toBe('TON 2.00');
   });
 });
 
@@ -1935,5 +1942,327 @@ describe('call outcomes ("how did it go?")', () => {
       expect(text).toMatch(/moved/);
       expect(text).not.toMatch(/profit|gain|earned|made|lost|you are up|you are down/i);
     }
+  });
+});
+
+/* ------------------------------ Trust Wallet ----------------------------- */
+
+describe('Trust Wallet', () => {
+  /** The wearer's own (read-only) address, and two payees. All valid EIP-55, none a real account of ours. */
+  const OWN = '0x650b5E446EdabaD7EBa7FA7BB2F6119B2630bFBB';
+  const CHAT_PAYEE = '0x1234567890AbcdEF1234567890aBcdef12345678';
+  const CONFIG_PAYEE = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
+  const USDC_ARB = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+  type Chain = TrustChainBalances;
+
+  function usdcArb(units: bigint, over: Partial<Chain> = {}): Chain {
+    return {
+      chain: 'arbitrum',
+      label: 'Arbitrum',
+      chainId: 42161,
+      status: 'LIVE',
+      blockNumber: 300_000_000,
+      holdings: [
+        { chain: 'arbitrum', asset: 'ETH', native: true, contract: null, decimals: 18, decimalsSource: 'KNOWN', balanceUnits: String(10n ** 16n), balance: 0.01, usdValue: null },
+        { chain: 'arbitrum', asset: 'USDC', native: false, contract: USDC_ARB, decimals: 6, decimalsSource: 'CONTRACT', balanceUnits: units.toString(), balance: Number(units) / 1e6, usdValue: Number(units) / 1e6 },
+      ],
+      missing: [],
+      notes: [],
+      rpcHost: 'arb1.arbitrum.io',
+      fetchedAt: Date.now(),
+      error: null,
+      ...over,
+    };
+  }
+
+  function downArb(error = 'RPC HTTP 429'): Chain {
+    return { ...usdcArb(0n), status: 'UNAVAILABLE', blockNumber: null, holdings: [], fetchedAt: null, error };
+  }
+
+  /** A stand-in reader: serves `box.chains`, records the marks it was given. */
+  function fakeTrust(chains: Chain[]) {
+    const box = { chains, marks: [] as TrustNativeMarks[] };
+    const reader: TrustWalletReader = {
+      configured: true,
+      address: OWN,
+      read: async (m) => {
+        box.marks.push(m);
+        const live = box.chains.filter((c) => c.status === 'LIVE').length;
+        return {
+          status: live === box.chains.length ? 'LIVE' : live > 0 ? 'PARTIAL' : 'UNAVAILABLE',
+          address: OWN,
+          chains: box.chains.map((c) => ({ ...c, holdings: c.holdings.map((h) => ({ ...h, usdValue: h.asset === 'ETH' ? (m.ETH === null ? null : h.balance * m.ETH) : h.usdValue })) })),
+          error: live === box.chains.length ? null : 'Arbitrum: down',
+        };
+      },
+    };
+    return { box, reader };
+  }
+
+  type Preview = { draft: SmartDraft; draftFingerprint: string; safety: { passed: boolean; rejectCode: string | null; hudSummaryLine: string; checks: Array<{ id: string; passed: boolean; detail: string }> } };
+
+  async function trustCard(h: Harness, text: string): Promise<HydratedSignal> {
+    const s = await liveSignal(h, { text, messageId: 900 + Math.floor(Math.random() * 1000) });
+    await pairViaTelegram(h);
+    return s;
+  }
+
+  it('GET /api/wallet carries the Trust section, valued with the server marks, and its HUD line', async () => {
+    const t = fakeTrust([usdcArb(310_000_000n)]);
+    const h = await startHarness({ trustWallet: t.reader });
+    const r = await api<{ wallet: WalletView }>(h, 'GET', '/api/wallet');
+    expect(r.status).toBe(200);
+    const w = r.data.wallet;
+    expect(t.box.marks.at(-1)).toEqual({ ETH: ETH_MARK, BNB: null }); // no BNB market in the mock: unpriced, not guessed
+    expect(w.trust).toMatchObject({ status: 'LIVE', address: OWN, totalUsd: Math.round((310 + 0.01 * ETH_MARK) * 100) / 100, totalUsdComplete: true });
+    expect(w.trust!.chains[0]).toMatchObject({ chain: 'arbitrum', blockNumber: 300_000_000, status: 'LIVE' });
+    expect(w.hudLines.at(-1)).toBe('Trust $327: 310 USDC arb, 0.01 ETH arb');
+    for (const l of w.hudLines) expect(l).toMatch(/^[\x20-\x7E]{1,50}$/);
+  });
+
+  it('a payment that names an EVM chain and address becomes a Trust Wallet draft, end to end through preview and execute', async () => {
+    const t = fakeTrust([usdcArb(310_000_000n)]);
+    const h = await startHarness({ telegram: true, trustWallet: t.reader });
+    const s = await trustCard(h, `send 50 USDC on Arbitrum to ${CHAT_PAYEE}`);
+    expect(s.invoice).toMatchObject({ amount: 50, asset: 'USDC', trust: { chain: 'arbitrum', chainAssumed: false, address: CHAT_PAYEE } });
+    expect(s.gramWallet).toMatchObject({ linkStatus: 'READY', hudLine: 'PAY 50 USDC (Arbitrum) to 0x1234...5678 via Trust' });
+    expect(s.gramWallet.trust).toMatchObject({ chain: 'arbitrum', assetId: `c10042221_t${USDC_ARB}`, recipientSource: 'MESSAGE', amount: '50' });
+    const d3 = s.smartDrafts[2];
+    expect(d3.hudLine).toBe('3. PAY 50 USDC (arb) to 0x1234...5678 via Trust');
+    expect(d3.orderSpec).toMatchObject({ venue: 'TRUST_WALLET', notionalUsd: 50, payment: { chain: 'arbitrum', asset: 'USDC', amount: '50', recipient: CHAT_PAYEE, recipientSource: 'MESSAGE' } });
+
+    const pv = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 3 });
+    expect(pv.status).toBe(200);
+    expect(pv.data.draftFingerprint).toBe(`GRAM_TRANSFER_AND_TG_REPLY|TRUST_WALLET|ETH|B|$50|1x|pay=arbitrum:USDC:50:${CHAT_PAYEE.toLowerCase()}`);
+    expect(pv.data.safety.passed).toBe(true);
+    expect(pv.data.safety.checks).toHaveLength(10);
+    expect(pv.data.safety.checks.at(-1)).toEqual({ id: 'WALLET_BALANCE_COVERS_PAYMENT', name: 'Wallet Balance Covers Payment', passed: true, detail: 'Trust balance 310 USDC >= 50 USDC on Arbitrum' });
+    expect(pv.data.safety.hudSummaryLine).toMatch(/^RISK PASS: 10\/10 CHECKS/);
+
+    // A confirmed fingerprint for another recipient is not this payment.
+    const stale = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3, draftFingerprint: pv.data.draftFingerprint.replace(CHAT_PAYEE.toLowerCase(), CONFIG_PAYEE.toLowerCase()) });
+    expect(stale.status).toBe(409);
+    expect(stale.data.error).toBe('DRAFT_CHANGED');
+
+    const ex = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3, draftFingerprint: pv.data.draftFingerprint });
+    expect(ex.status).toBe(200);
+    const rc = ex.data.receipt;
+    expect(rc).toMatchObject({ status: 'LINK_READY', venue: 'TRUST_WALLET', sideLabel: 'PAY', ton: null });
+    const link = `https://link.trustwallet.com/send?asset=c10042221_t${USDC_ARB}&address=${CHAT_PAYEE}&amount=50`;
+    expect(rc.trust).toMatchObject({
+      chain: 'arbitrum',
+      asset: 'USDC',
+      amount: '50',
+      usdValue: 50,
+      recipientAddress: CHAT_PAYEE,
+      recipientSource: 'MESSAGE',
+      chainAssumed: false,
+      trustLink: link,
+      trustUri: link.replace('https://link.trustwallet.com/', 'trust://'),
+      balanceChecked: '310 USDC',
+      dmDelivered: true,
+    });
+    expect(rc.warnings.join()).toMatch(/RECIPIENT_FROM_MESSAGE/);
+    // The link went to the paired owner's DM only; the group got the plain reply.
+    const dm = h.tg!.sent.find((m) => m.chatId === 77)!;
+    expect(dm.text).toBe(`Glint payment link (Trust Wallet): PAY 50 USDC (Arbitrum) to 0x1234...5678 via Trust\n${link}`);
+    const group = h.tg!.sent.find((m) => m.chatId === '-1001')!;
+    expect(group.text).toBe('Glint: settling 50 USDC on Arbitrum via a Trust Wallet link (signing on my phone)');
+    expect(group.text).not.toContain('trustwallet');
+    // Nothing was sent anywhere else: Glint only built a link.
+    expect(h.hl.placed).toHaveLength(0);
+  });
+
+  it('the configured recipient wins over an address typed in the chat', async () => {
+    const h = await startHarness({ telegram: true, env: { GLINT_TRUST_RECIPIENT_ADDRESS: CONFIG_PAYEE.toLowerCase() } });
+    const s = await trustCard(h, `pay 20 USDT on base to ${CHAT_PAYEE}`);
+    expect(s.gramWallet.trust).toMatchObject({ recipientAddress: CONFIG_PAYEE, recipientSource: 'CONFIG' });
+    const pv = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 3 });
+    expect(pv.data.draft.orderSpec!.payment).toMatchObject({ recipient: CONFIG_PAYEE, recipientSource: 'CONFIG' });
+    const ex = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3, draftFingerprint: pv.data.draftFingerprint });
+    expect(ex.data.receipt.trust).toMatchObject({ recipientAddress: CONFIG_PAYEE, recipientSource: 'CONFIG' });
+    expect(ex.data.receipt.warnings.join()).not.toMatch(/RECIPIENT_FROM_MESSAGE/);
+  });
+
+  it('an invalid configured recipient is never used, and health says why', async () => {
+    const bad = CONFIG_PAYEE.replace('fB69', 'Fb69');
+    const h = await startHarness({ env: { GLINT_TRUST_RECIPIENT_ADDRESS: bad } });
+    const health = (await api<{ trustWallet: { recipientConfigured: boolean; recipientError: string } }>(h, 'GET', '/api/health')).data;
+    expect(health.trustWallet.recipientConfigured).toBe(false);
+    expect(health.trustWallet.recipientError).toMatch(/checksum/);
+  });
+
+  it('no recipient anywhere: the card says so and execute refuses', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await trustCard(h, 'settle 180 USDT on Arbitrum');
+    expect(s.gramWallet).toMatchObject({ linkStatus: 'NO_RECIPIENT', hudLine: 'No EVM wallet address for 180 USDT' });
+    const pv = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 3 });
+    const ex = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3, draftFingerprint: pv.data.draftFingerprint });
+    expect(ex.status).toBe(409);
+    expect(ex.data.error).toBe('TRUST_RECIPIENT_MISSING');
+    expect(h.tg!.sent.filter((m) => m.chatId === 77)).toHaveLength(0);
+  });
+
+  it('the USD cap uses $1 for stablecoins and the server ETH mark; BNB without a server price is refused', async () => {
+    const h = await startHarness({ telegram: true });
+    const big = await trustCard(h, `pay 0.5 ETH on base to ${CHAT_PAYEE}`);
+    const pvBig = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: big.signalId, draftId: 3 });
+    expect(pvBig.data.safety.passed).toBe(false);
+    expect(pvBig.data.safety.rejectCode).toBe('MAX_NOTIONAL_CAP');
+    // The cap is the harness's effective one (the default notional cap of the settings).
+    const cap = pvBig.data.safety.checks.find((c) => c.id === 'MAX_NOTIONAL_CAP')!;
+    expect(cap.detail.startsWith(`$${(0.5 * ETH_MARK).toFixed(0)} exceeds $`)).toBe(true);
+
+    const small = await trustCard(h, `pay 0.1 ETH on base to ${CHAT_PAYEE}`);
+    const pvSmall = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: small.signalId, draftId: 3 });
+    expect(pvSmall.data.safety.passed).toBe(true);
+    expect(pvSmall.data.safety.checks.find((c) => c.id === 'MAX_NOTIONAL_CAP')!.detail.startsWith(`$${(0.1 * ETH_MARK).toFixed(0)} <= $`)).toBe(true);
+
+    const usdc = await trustCard(h, `send 600 USDC on Arbitrum to ${CHAT_PAYEE}`);
+    expect((await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: usdc.signalId, draftId: 3 })).data.safety.rejectCode).toBe('MAX_NOTIONAL_CAP');
+
+    const bnb = await trustCard(h, `send 0.2 BNB on bsc to ${CHAT_PAYEE}`);
+    const pvBnb = await api<{ error: string; message: string }>(h, 'POST', '/api/execute/preview', { signalId: bnb.signalId, draftId: 3 });
+    expect(pvBnb.status).toBe(502);
+    expect(pvBnb.data.error).toBe('TRUST_PRICE_UNAVAILABLE');
+    expect(pvBnb.data.message).toMatch(/No BNB price/);
+  });
+
+  it('balance check: blocks when the LIVE balance is short, passes "not checked" when it is unknown', async () => {
+    const t = fakeTrust([usdcArb(40_000_000n)]);
+    const h = await startHarness({ telegram: true, trustWallet: t.reader });
+    const s = await trustCard(h, `send 180 USDC on Arbitrum to ${CHAT_PAYEE}`);
+    const pv = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 3 });
+    expect(pv.data.safety.passed).toBe(false);
+    expect(pv.data.safety.rejectCode).toBe('WALLET_BALANCE_COVERS_PAYMENT');
+    expect(pv.data.safety.checks.at(-1)!.detail).toBe('TRUST BALANCE 40 USDC < 180 USDC on Arbitrum');
+    const ex = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3, draftFingerprint: pv.data.draftFingerprint });
+    expect(ex.status).toBe(400);
+    expect(ex.data.error).toBe('WALLET_BALANCE_COVERS_PAYMENT');
+    expect(h.tg!.sent.filter((m) => m.chatId === 77)).toHaveLength(0);
+
+    // The RPC for that chain is down: the check passes and says why (the wallet refuses an overdraft itself).
+    t.box.chains = [downArb('timeout after 3000 ms')];
+    const pv2 = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 3 });
+    expect(pv2.data.safety.passed).toBe(true);
+    expect(pv2.data.safety.checks.at(-1)!.detail).toBe('balance not checked: Arbitrum RPC unavailable: timeout after 3000 ms');
+    const ex2 = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3, draftFingerprint: pv2.data.draftFingerprint });
+    expect(ex2.data.receipt.trust!.balanceChecked).toBeNull();
+    expect(ex2.data.receipt.warnings.join()).toMatch(/BALANCE_NOT_CHECKED/);
+  });
+
+  it('without GLINT_TRUST_WALLET_ADDRESS the balance check passes as not checked', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await trustCard(h, `send 10 USDC on Arbitrum to ${CHAT_PAYEE}`);
+    const pv = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 3 });
+    expect(pv.data.safety.checks.at(-1)).toMatchObject({ id: 'WALLET_BALANCE_COVERS_PAYMENT', passed: true, detail: 'balance not checked: GLINT_TRUST_WALLET_ADDRESS not set' });
+  });
+
+  it('"pay 50 usdc on arbitrum" on a Trust card compiles to the Trust draft with the spoken amount', async () => {
+    const h = await startHarness({ telegram: true, trustWallet: fakeTrust([usdcArb(310_000_000n)]).reader });
+    const s = await trustCard(h, `send 180 USDC on Arbitrum to ${CHAT_PAYEE}`);
+    const pv = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 'voice', voiceTranscript: 'pay 50 usdc on arbitrum' });
+    expect(pv.status).toBe(200);
+    expect(pv.data.draft.orderSpec).toMatchObject({ venue: 'TRUST_WALLET', notionalUsd: 50, payment: { chain: 'arbitrum', asset: 'USDC', amount: '50' } });
+    // 51 characters with "via Trust": the next shorter form keeps the amount, chain and recipient.
+    expect(pv.data.draft.hudLine).toBe('VOICE: PAY 50 USDC (arb) to 0x1234...5678');
+    expect(pv.data.safety.passed).toBe(true);
+  });
+
+  it('the TON path is unchanged: "settle 180 USDT" is still a TON draft with nine checks', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await trustCard(h, 'settle 180 USDT');
+    expect(s.invoice).toEqual({ amount: 180, asset: 'USDT', matched: 'settle 180 USDT' });
+    expect(s.gramWallet.trust).toBeUndefined();
+    expect(s.smartDrafts[2].orderSpec).toMatchObject({ venue: 'GRAM_WALLET_TON', coin: 'TON', notionalUsd: 180 });
+    expect(s.smartDrafts[2].orderSpec!.payment).toBeUndefined();
+    const pv = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 3 });
+    expect(pv.data.safety.checks).toHaveLength(9);
+    expect(pv.data.draftFingerprint).toBe('GRAM_TRANSFER_AND_TG_REPLY|GRAM_WALLET_TON|TON|B|$180|1x');
+  });
+
+  it('wallet_received: fires once on an increase, never on the first read, an error, a down chain or a decrease', async () => {
+    const t = fakeTrust([usdcArb(100_000_000n)]);
+    const h = await startHarness({ telegram: true, trustWallet: t.reader });
+    await pairViaTelegram(h);
+    const stream = await openStream(h);
+
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]); // first read: baseline only
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]); // same balance
+
+    t.box.chains = [usdcArb(280_000_000n, { blockNumber: 300_000_100 })];
+    const fired = await h.glint.runWalletWatchOnce();
+    expect(fired).toHaveLength(1);
+    expect(fired[0]).toMatchObject({ chain: 'arbitrum', chainLabel: 'Arbitrum', asset: 'USDC', amount: 180, newBalance: 280, hudLine: 'RECEIVED 180 USDC on Arbitrum (Trust)', id: 'wr_arbitrum_USDC_280000000' });
+    expect(fired[0].telegramDm).toMatchObject({ attempted: true });
+    expect(await stream.waitFor('wallet_received')).toBe(true);
+    const dm = h.tg!.sent.filter((m) => m.chatId === 77);
+    expect(dm).toHaveLength(1);
+    expect(dm[0].text).toBe(`Glint: your Trust Wallet 0x650b...bFBB received 180 USDC on Arbitrum (block 300000100). New balance 280 USDC. Read from the chain; Glint never moves funds.`);
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]); // no change: nothing again
+
+    // Decrease: nothing.
+    t.box.chains = [usdcArb(200_000_000n)];
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]);
+    // The chain goes down, then comes back higher: not an increase "since the last read" of that chain.
+    t.box.chains = [downArb()];
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]);
+    t.box.chains = [usdcArb(900_000_000n)];
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]);
+    // A reader that throws: nothing, and the next normal increase still fires.
+    const read = t.reader.read;
+    (t.reader as { read: TrustWalletReader['read'] }).read = async () => {
+      throw new Error('boom');
+    };
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]);
+    (t.reader as { read: TrustWalletReader['read'] }).read = read;
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]); // baseline again after the error
+    t.box.chains = [usdcArb(905_000_000n)];
+    expect(await h.glint.runWalletWatchOnce()).toHaveLength(1);
+
+    // Kept on the wallet view, newest first.
+    const w = (await api<{ wallet: WalletView }>(h, 'GET', '/api/wallet')).data.wallet;
+    expect(w.trust!.received.map((e) => e.amount)).toEqual([5, 180]);
+    await stream.close();
+  });
+
+  it('wallet_received respects the alert-message gate: no DM in demo pairing, the event still fires', async () => {
+    const t = fakeTrust([usdcArb(1_000_000n)]);
+    const h = await startHarness({ trustWallet: t.reader });
+    await pairDemo(h);
+    await h.glint.runWalletWatchOnce();
+    t.box.chains = [usdcArb(2_000_000n)];
+    const [e] = await h.glint.runWalletWatchOnce();
+    expect(e.telegramDm).toEqual({ attempted: false, delivered: null, error: null, skippedReason: 'NO_TELEGRAM_BOT' });
+
+    // With a bot but the wearer's setting off: no message either.
+    const t2 = fakeTrust([usdcArb(1_000_000n)]);
+    const h2 = await startHarness({ telegram: true, trustWallet: t2.reader, env: { GLINT_ALERT_TELEGRAM_DM: '0' } });
+    await pairViaTelegram(h2);
+    await h2.glint.runWalletWatchOnce();
+    t2.box.chains = [usdcArb(3_000_000n)];
+    const [e2] = await h2.glint.runWalletWatchOnce();
+    expect(e2.telegramDm!.skippedReason).toBe('OPERATOR_OFF');
+    expect(h2.tg!.sent.filter((m) => m.chatId === 77)).toHaveLength(0);
+  });
+
+  it('runWalletWatchOnce does nothing without an address', async () => {
+    const h = await startHarness();
+    expect(await h.glint.runWalletWatchOnce()).toEqual([]);
+  });
+
+  it('health: trustWallet { configured, status, chains }', async () => {
+    const off = await startHarness();
+    type H = { trustWallet: { configured: boolean; status: string; chains: Record<string, string> }; integrations: { trustWallet: unknown } };
+    const a = (await api<H>(off, 'GET', '/api/health')).data;
+    expect(a.trustWallet).toMatchObject({ configured: false, status: 'NOT_CONFIGURED', chains: {} });
+    expect(a.integrations.trustWallet).toEqual(a.trustWallet);
+
+    const on = await startHarness({ trustWallet: fakeTrust([usdcArb(1n), downArb()].map((c, i) => (i === 1 ? { ...c, chain: 'base', label: 'Base' } : c))).reader });
+    expect((await api<H>(on, 'GET', '/api/health')).data.trustWallet).toMatchObject({ configured: true, status: 'NOT_READ' });
+    const b = (await api<H>(on, 'GET', '/api/health?probe=1')).data;
+    expect(b.trustWallet).toMatchObject({ configured: true, status: 'PARTIAL', chains: { arbitrum: 'LIVE', base: 'UNAVAILABLE' } });
+    on.glint.start();
+    expect(on.logs.find((l) => l.includes('assistant='))).toContain('trust-wallet=configured');
   });
 });

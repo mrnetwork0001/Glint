@@ -22,6 +22,7 @@ const { createPriceAlertStore } = await import('./price_alert_store.ts');
 const { createActedCallsStore } = await import('./acted_calls_store.ts');
 const { createAssistant } = await import('./assistant/index.ts');
 const { createTonBalance } = await import('./venues/ton_balance.ts');
+const { createTrustWallet, rpcUrlsFromEnv } = await import('./venues/trust_wallet.ts');
 const { PairingManager } = await import('./telegram/pairing.ts');
 const { TelegramBot } = await import('./telegram/bot.ts');
 const hl = await import('./venues/hyperliquid.ts');
@@ -60,6 +61,9 @@ const server = createGlintServer({
   createAssistant: (data) => createAssistant({ env, data, log: (m) => console.log(m) }),
   // Read-only balance of the wearer's own TON wallet (mainnet, public toncenter API).
   tonBalance: createTonBalance({ address: env.GLINT_TON_WALLET_ADDRESS, apiKey: env.TONCENTER_API_KEY }),
+  // Read-only balances of the wearer's Trust Wallet address on Ethereum, Arbitrum, Base and BNB
+  // Chain (one Multicall3 call per chain over public RPCs, each overridable with GLINT_RPC_*).
+  trustWallet: createTrustWallet({ address: env.GLINT_TRUST_WALLET_ADDRESS, rpcUrls: rpcUrlsFromEnv(env) }),
   // Voice price alerts, persisted to data/price_alerts.json.
   priceAlerts: createPriceAlertStore(),
   // Calls the wearer acted on, waiting for their 4-hour grade; persisted to data/acted_calls.json.

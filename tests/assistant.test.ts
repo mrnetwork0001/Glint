@@ -1184,3 +1184,71 @@ describe('0G Compute router provider', () => {
     expect(seen[0].body).not.toHaveProperty('response_format');
   });
 });
+
+describe('rules answer: Trust Wallet', () => {
+  const TRUST_ADDR = '0x650b5E446EdabaD7EBa7FA7BB2F6119B2630bFBB';
+  function chain(id: 'arbitrum' | 'base' | 'bsc', label: string, usdc: number, status: 'LIVE' | 'UNAVAILABLE' = 'LIVE') {
+    return {
+      chain: id,
+      label,
+      chainId: id === 'arbitrum' ? 42161 : id === 'base' ? 8453 : 56,
+      status,
+      blockNumber: status === 'LIVE' ? 100 : null,
+      holdings:
+        status === 'LIVE'
+          ? [{ chain: id, asset: 'USDC' as const, native: false, contract: '0x0000000000000000000000000000000000000001', decimals: 6, decimalsSource: 'CONTRACT' as const, balanceUnits: String(usdc * 1e6), balance: usdc, usdValue: usdc }]
+          : [],
+      missing: [],
+      notes: [],
+      rpcHost: 'rpc.example',
+      fetchedAt: status === 'LIVE' ? NOW : null,
+      error: status === 'LIVE' ? null : 'RPC HTTP 429',
+    };
+  }
+  const trust = {
+    status: 'PARTIAL' as const,
+    address: TRUST_ADDR,
+    chains: [chain('arbitrum', 'Arbitrum', 310), chain('base', 'Base', 24.5), chain('bsc', 'BNB Chain', 0, 'UNAVAILABLE')],
+    error: 'BNB Chain: RPC HTTP 429',
+    totalUsd: 334.5,
+    totalUsdComplete: false,
+    top: [],
+    hudLines: ['Trust >=$335: 310 USDC arb, 24.5 USDC base', 'Trust: BNB Chain unavailable'],
+    received: [],
+  };
+
+  it('"how much USDC do I have?" routes to the wallet and answers from the chains that answered', async () => {
+    expect(routeQuestion('how much USDC do I have?')).toBe('WALLET');
+    expect(routeQuestion('my stablecoins')).toBe('WALLET');
+    const data = makePort({ getWallet: vi.fn(async () => ({ ...WALLET, trust })) });
+    const r = await rulesAnswer(data, 'how much USDC do I have?');
+    expect(r.route).toBe('WALLET');
+    expect(r.toolsUsed).toEqual(['get_wallet']);
+    expect(r.lines[0]).toBe('Trust USDC 334.5: 310 arb, 24.5 base');
+    expect(r.lines[1]).toBe('Not read: BNB Chain');
+    for (const l of r.lines) expect(l).toMatch(/^[\x20-\x7E]{1,48}$/);
+  });
+
+  it('a general wallet question keeps the Hyperliquid summary and adds the Trust line', async () => {
+    const data = makePort({ getWallet: vi.fn(async () => ({ ...WALLET, trust })) });
+    const r = await rulesAnswer(data, "how's my wallet?");
+    expect(r.lines).toHaveLength(3);
+    expect(r.lines[0]).toMatch(/^HL testnet /);
+    expect(r.lines[2]).toBe('Trust >=$335: 310 USDC arb, 24.5 USDC base');
+  });
+
+  it('honest when Trust Wallet is not set or not read, and unchanged without a trust section', async () => {
+    const off = makePort({ getWallet: vi.fn(async () => ({ ...WALLET, trust: { ...trust, status: 'NOT_CONFIGURED' as const, address: null, chains: [], hudLines: ['Trust Wallet: not set (GLINT_TRUST_WALLET_ADDRESS)'] } })) });
+    expect((await rulesAnswer(off, 'how much usdc do I have?')).lines[0]).toBe('Trust Wallet not configured: no data.');
+    const down = makePort({ getWallet: vi.fn(async () => ({ ...WALLET, trust: { ...trust, status: 'UNAVAILABLE' as const, chains: [] } })) });
+    expect((await rulesAnswer(down, 'trust balance')).lines[0]).toBe('Trust Wallet unavailable: no data.');
+    const old = makePort();
+    expect((await rulesAnswer(old, "how's my wallet?")).lines.join('|')).not.toMatch(/Trust/);
+  });
+
+  it('the get_wallet tool description names the Trust section; there is still no write tool', () => {
+    const tools = buildAskTools(makePort());
+    expect(tools.find((t) => t.name === 'get_wallet')!.description).toMatch(/Trust Wallet/);
+    expect(tools.map((t) => t.name).filter((n) => /(?:^|_)(?:send|pay|transfer|place|close|cancel)(?:_|$)/.test(n))).toEqual([]);
+  });
+});
