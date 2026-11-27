@@ -4,20 +4,20 @@
 [![Pretext Font Engine](https://img.shields.io/badge/%40evenrealities%2Fpretext-v0.1.4-28c95d?style=flat-square)](https://www.npmjs.com/package/@evenrealities/pretext)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat-square)](./LICENSE)
 
-Glint puts a Telegram trading signal on Even Realities G2 glasses with live market context, and lets the wearer act on it with one tap or one spoken sentence, behind a 9-check safety gate and a 3-second undo.
+Glint puts a Telegram trading signal on Even Realities G2 glasses with live market context, and lets the wearer act on it with one tap or one spoken sentence, behind a 9-check safety gate (plus a balance check on wallet payments) and a 3-second undo.
 
 > **Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon.**
-> - **Tracks:** 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON) and 01 Messaging & News (Telegram)
+> - **Tracks:** 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON, Trust Wallet) and 01 Messaging & News (Telegram)
 > - **Special prize:** Best Telegram Integration
-> - **Integrations:** Hyperliquid (testnet perps), Polymarket (live odds, paper trades), Telegram (bot, threaded replies, Mini App), TON (payment links, read-only balance)
+> - **Integrations:** Hyperliquid (testnet perps), Polymarket (live odds, paper trades), Telegram (bot, threaded replies, Mini App), TON (payment links, read-only balance), Trust Wallet (multi-chain read-only balances, payment links you sign, incoming payment notices)
 > - **Demo script:** [docs/DEMO_SCRIPT.md](./docs/DEMO_SCRIPT.md)
 
-Orders go to Hyperliquid **testnet** only. Polymarket trades are **paper**. TON payments are links you sign in your own wallet. Section 5 lists what is real and what needs your keys; section 6 lists what has been verified and what has not.
+Orders go to Hyperliquid **testnet** only. Polymarket trades are **paper**. TON and Trust Wallet payments are links you sign in your own wallet; Glint never holds a key and never sends a transaction. Section 5 lists what is real and what needs your keys; section 6 lists what has been verified and what has not.
 
 ## Three things you stop pulling your phone out for
 
 1. **Reply on Telegram.** Say "reply I'm in", or ask for a thread summary and pick one of three suggested replies. The reply goes through the safety gate and the undo, then the bot posts it in the thread.
-2. **Check your wallet.** Say "wallet", or pick Wallet in the glasses menu: account value, every open position with its PnL and a 10-cell meter of the distance to liquidation, and your TON balance.
+2. **Check your wallet.** Say "wallet", or pick Wallet in the glasses menu: account value, every open position with its PnL and a 10-cell meter of the distance to liquidation, your TON balance and your Trust Wallet balances on four EVM chains.
 3. **Catch up on what you missed.** Ask "what did I miss?", or turn busy mode on and read the "while you were busy" frame afterwards.
 
 Ring and temple input is slow, so every Glint action is one tap or one sentence. Nothing has to be typed.
@@ -41,7 +41,7 @@ Ring and temple input is slow, so every Glint action is one tap or one sentence.
 - **Caller records in the group.** The bot is useful to everyone in a followed group, not only to the person wearing the glasses. `/record` shows your own graded calls in that group over the last 30 days, `/record @name` (or a reply to someone's message with `/record`) shows theirs, and `/leaderboard` ranks the callers with at least 3 graded calls, best hit rate first. The numbers come only from calls posted in that group. A sender with no graded calls gets "no graded calls yet", never a made-up rate. The commands are read-only and the bot answers at most once every 10 seconds per chat.
 
 ### Stay safe
-- **9 checks on the server.** The server ignores any price or size the glasses send, rebuilds the draft from its own data and runs 9 deterministic checks (section 2.3).
+- **9 checks on the server, plus a balance check on wallet payments.** The server ignores any price or size the glasses send, rebuilds the draft from its own data and runs 9 deterministic checks; a Trust Wallet payment also gets a 10th, against your balance read from the chain (section 2.3).
 - **3-second undo.** Nothing is sent until the countdown ends; a double tap cancels.
 - **Short frames.** A frame is a header, at most 5 body lines and a footer that names only the 2 or 3 gestures that do something in that frame, in plain words (`TAP send (3s undo)  2x TAP cancel`). The safety line, the undo countdown, what a tap will send and every "not sent", "demo" or "no data" statement are never dropped to save room.
 - **Stop-loss and take-profit on every entry.** Default +3% / -1.5%. If the exchange accepts the entry but rejects the protective legs, the server closes that new position again (`PROTECTION_FAILED_CLOSED`, only when the coin was flat before; otherwise the glasses offer a one-tap close).
@@ -58,6 +58,7 @@ Ring and temple input is slow, so every Glint action is one tap or one sentence.
 ### Also
 - **Noise filter and digest.** Only messages with a ticker plus a clear direction, urgency or a price level (or a payment request) reach the glasses. Everything else is counted in a per-chat digest.
 - **TON links.** "Settle 180 USDT" becomes a pre-filled `ton://transfer` / Tonkeeper link. The configured recipient wins over an address typed in the chat; a chat address is only a fallback and is flagged in the receipt.
+- **Trust Wallet.** Set your public 0x address (`GLINT_TRUST_WALLET_ADDRESS`) and the wallet glance reads ETH or BNB, USDC and USDT on Ethereum, Arbitrum One, Base and BNB Chain: one Multicall3 `aggregate3` call per chain, so each chain's numbers come from one block, with the token decimals read from the contract in the same call. A dead RPC only blanks its own chain (`PARTIAL`), and the glasses say which. A message that names an EVM chain or address ("send 50 USDC on Arbitrum to 0x...") becomes a Trust Wallet payment draft: the documented `link.trustwallet.com/send` link with the Universal Asset ID, the EIP-55 recipient and the amount, through the same gate, undo and receipt as the TON link, and sent to your Telegram DM. The gate also blocks when your balance of that token on that chain is too low (`TRUST BALANCE 40 USDC < 180 USDC on Arbitrum`). When USDC or USDT arrives, the glasses show `RECEIVED 180 USDC on Arbitrum (Trust)` (held in busy mode) and your bot sends the same alert message as a price alert. Glint only reads and builds links: you review and sign in Trust Wallet.
 - **Telegram Mini App** (`miniapp/`): pairing code, followed chats, risk limits (they can only tighten the hard ceilings), guardian thresholds, noise filter, the size-by-record toggle and Hyperliquid execution history.
 
 ---
@@ -147,19 +148,20 @@ Lines longer than the display are cut by the pixel fit. Draft 2 becomes `Close 5
 
 ### 2.3 The safety gate (`src/domain/safety_gate.ts`, run on the server)
 
-`/api/execute` reads only `{signalId, draftId, voiceTranscript?, draftFingerprint}`. Any price, size or draft the client sends is ignored. The server looks the signal up in its own store, fetches the Hyperliquid testnet mark itself, rebuilds the draft (with the same record-based size it used for the card), refuses with `409 DRAFT_CHANGED` if the rebuilt draft is not the one the wearer confirmed, and then runs 9 deterministic checks (no LLM):
+`/api/execute` reads only `{signalId, draftId, voiceTranscript?, draftFingerprint}`. Any price, size or draft the client sends is ignored. The server looks the signal up in its own store, fetches the Hyperliquid testnet mark itself, rebuilds the draft (with the same record-based size it used for the card), refuses with `409 DRAFT_CHANGED` if the rebuilt draft is not the one the wearer confirmed, and then runs 9 deterministic checks (no LLM), plus a 10th on a Trust Wallet payment only:
 
 | # | Check | Rule |
 |---|-------|------|
-| 1 | `VENUE_TESTNET_OR_PAPER_ONLY` | Hyperliquid **testnet**, Polymarket **paper**, a TON wallet link, or a Telegram reply. Nothing else. |
+| 1 | `VENUE_TESTNET_OR_PAPER_ONLY` | Hyperliquid **testnet**, Polymarket **paper**, a TON or Trust Wallet link, or a Telegram reply. Nothing else. |
 | 2 | `PAIRING_SESSION_ACTIVE` | The caller holds the session token issued when this device was paired with a 6-digit code. |
-| 3 | `MAX_NOTIONAL_CAP` | <= $500 hard ceiling (lower via env / Mini App); >= Hyperliquid's $10 minimum. TON amounts are converted to USD first. |
+| 3 | `MAX_NOTIONAL_CAP` | <= $500 hard ceiling (lower via env / Mini App); >= Hyperliquid's $10 minimum. TON, ETH and BNB amounts are converted to USD first at the server's Hyperliquid testnet mark (USDC / USDT at 1); without a mark the payment is refused (`502 TON_PRICE_UNAVAILABLE` / `TRUST_PRICE_UNAVAILABLE`), never guessed. |
 | 4 | `MAX_LEVERAGE_CAP` | <= 3x hard ceiling, counting the leverage of a position already open in that coin. |
 | 5 | `PRICE_SANITY_BAND` | Limit price within 1.5% of the **server-fetched** mark (stale marks are refused). |
 | 6 | `SLIPPAGE_GUARD` | <= 35 bps. |
 | 7 | `PROTECTIVE_TPSL_ATTACHED` | Every perp entry carries a take-profit and a stop-loss. |
 | 8 | `DUPLICATE_REPLAY_GUARD` | The same action on the same signal cannot run twice. |
 | 9 | `TELEGRAM_REPLY_SANITY` | Reply is 2 to 280 characters. |
+| 10 | `WALLET_BALANCE_COVERS_PAYMENT` | **Trust Wallet payments only.** Your LIVE balance of that token on that chain, read by the server in base units, must cover the amount (`TRUST BALANCE 40 USDC < 180 USDC on Arbitrum`). When it cannot be read it passes with `balance not checked: <reason>`: the wallet itself refuses an overdraft. |
 
 Limits are the minimum of the hard ceilings, the env values and the Mini App settings: settings can only tighten them. With the default Mini App settings the effective limits are $250, 2x and 25 bps. The client runs the same function as a preview only.
 
@@ -181,8 +183,8 @@ Errors use `{ ok: false, error: CODE, message }`. "Session" means `Authorization
 
 | Route | Auth | Purpose |
 |---|---|---|
-| `GET /api/health` (`?probe=1`) | none | Which integrations are configured and live, effective limits, assistant provider |
-| `GET /api/stream` | none | Server-Sent Events: `hello`, `signal`, `digest`, `execution`, `guardian`, `position_closed`, `pairing`, `price_alert`, `alerts`, `call_outcome` |
+| `GET /api/health` (`?probe=1`) | none | Which integrations are configured and live, effective limits, assistant provider; `trustWallet: { configured, status, chains: { <chain>: LIVE \| UNAVAILABLE } }` from the last read (`?probe=1` reads now) |
+| `GET /api/stream` | none | Server-Sent Events: `hello`, `signal`, `digest`, `execution`, `guardian`, `position_closed`, `pairing`, `price_alert`, `alerts`, `call_outcome`, `wallet_received` (a USDC / USDT balance of your Trust Wallet went up) |
 | `GET /api/signals`, `GET /api/digest`, `GET /api/polymarket?q=` | none | Cards, digest, one odds lookup |
 | `POST /api/signals/inject` | session | Manual test card, labelled `MANUAL`, never replied to |
 | `GET / POST / DELETE /api/pair` | none / code / session | Pairing state, pair with a 6-digit code, unpair |
@@ -191,7 +193,7 @@ Errors use `{ ok: false, error: CODE, message }`. "Session" means `Authorization
 | `POST /api/execute` | gate | Run the confirmed draft |
 | `GET /api/executions`, `GET /api/positions`, `GET /api/guardian` | none | Receipts, positions, guardian state |
 | `POST /api/positions/close`, `POST /api/guardian/close` | gate | Reduce-only close |
-| `GET /api/wallet` | none | `{ ok, wallet: WalletView }`; upstream failures are a status inside the view, never a 5xx |
+| `GET /api/wallet` | none | `{ ok, wallet: WalletView }`, with `wallet.trust` (per chain: status, block, holdings with raw units and decimals, USD where known; the total; the incoming payments seen); upstream failures are a status inside the view, never a 5xx |
 | `POST /api/ask` | session | `{ question (2 to 200 chars), signalId? }` -> `{ ok, answer: AskAnswer }`; `429 ASK_RATE_LIMITED` |
 | `POST /api/assist/thread` | session | `{ signalId }` -> `{ ok, thread: ThreadAssist }`; `404 SIGNAL_NOT_FOUND` |
 | `GET /api/outcomes` | none | The last 20 graded calls you acted on (the `call_outcome` payloads), newest first |
@@ -221,6 +223,7 @@ The same four gestures work on the R1 ring and the temple touch area. The footer
 | Thread | Safety gate for the selected reply | Back | Pick a reply |
 | Guardian alert | Close the position now (reduce-only, no undo countdown) | Dismiss | |
 | Price alert | Dismiss | Dismiss | |
+| Payment received (Trust Wallet) | Dismiss | Dismiss | |
 | Digest | Back | Back | Back |
 | Busy | | End busy mode, show the catch-up | |
 | Catch-up | Back to the feed (held guardian alerts come next) | Same as tap | |
@@ -240,10 +243,12 @@ The wallet opens from the menu, or by saying or typing "wallet".
 | "Close half", "Close" | Reduce-only close of 50% or 100%, to the safety gate |
 | "Bet 100 yes" | Polymarket paper trade at the live odds |
 | "Send 180 USDT", "Settle" | TON payment link |
+| "Pay 50 USDC on Arbitrum" (on a Trust Wallet payment card) | That card's Trust Wallet link at the spoken amount |
 | "Reply I'm in", "Tell him I'm watching" | Telegram reply, never an order |
 | "How is my ETH?", "What did I miss?", "Is this caller any good?" | Ask Glint |
 | "Tell me when ETH hits 1700", "Alert me if bitcoin drops below 60k" | Price alert |
-| "Wallet", "My positions" | Wallet glance (also item 2 of the glasses menu) |
+| "Wallet", "My positions", "Trust wallet", "Trust balance" | Wallet glance (also item 2 of the glasses menu) |
+| "How much USDC do I have?" | Ask Glint, answered from the Trust Wallet read |
 | "Busy mode on", "Quiet for 30 minutes", "I'm back" | Busy mode on, on with auto-off, off |
 | "Summarize", "What are they saying", "Suggest a reply" | Thread summary and replies |
 
@@ -300,6 +305,8 @@ What does not: speech to text (`503 STT_NOT_CONFIGURED`), a Hyperliquid order (`
 | Model-written answers and thread summaries | `ANTHROPIC_API_KEY` (Claude), `ZEROG_API_KEY` (a model on 0G Compute), or `GROQ_API_KEY` alone (Groq) | Rule-based answers labelled `RULES` |
 | TON balance in the wallet | `GLINT_TON_WALLET_ADDRESS` (optional `TONCENTER_API_KEY`) | Wallet line `TON wallet: not set` |
 | TON payment links | `GLINT_TON_RECIPIENT_ADDRESS` | `409 TON_RECIPIENT_MISSING` unless the message carries an address |
+| Trust Wallet balances, the balance check, incoming payment notices | `GLINT_TRUST_WALLET_ADDRESS` (your public 0x address; optional `GLINT_RPC_ETHEREUM`, `GLINT_RPC_ARBITRUM`, `GLINT_RPC_BASE`, `GLINT_RPC_BSC`) | Wallet line `Trust Wallet: not set`; the balance check passes as `balance not checked`; no notices |
+| Trust Wallet payment links | `GLINT_TRUST_RECIPIENT_ADDRESS` | `409 TRUST_RECIPIENT_MISSING` unless the message carries a valid 0x address |
 
 ### 4.4 Hyperliquid testnet (real orders)
 1. Open `https://app.hyperliquid-testnet.xyz` with your wallet and get test USDC from the testnet faucet (Hyperliquid may require the address to have used mainnet before).
@@ -374,6 +381,9 @@ Exports contain display names, so map them to the `@handle` the bot sees. `--dry
 | `GLINT_TON_WALLET_ADDRESS` | Your own TON wallet, for the read-only balance in the wallet glance |
 | `TONCENTER_API_KEY` | Optional toncenter key (higher rate limit) |
 | `GLINT_TON_RECIPIENT_ADDRESS` | Wallet that "settle invoice" links pay |
+| `GLINT_TRUST_WALLET_ADDRESS` | Your own Trust Wallet (public EVM address), read on Ethereum, Arbitrum, Base and BNB Chain |
+| `GLINT_TRUST_RECIPIENT_ADDRESS` | Payee of Trust Wallet links; wins over an address in the chat; must pass EIP-55 |
+| `GLINT_RPC_ETHEREUM`, `GLINT_RPC_ARBITRUM`, `GLINT_RPC_BASE`, `GLINT_RPC_BSC` | Optional RPC per chain (default: public keyless endpoints); only the host is ever shown |
 | `GLINT_MAX_NOTIONAL_USD`, `GLINT_MAX_LEVERAGE`, `GLINT_MAX_SLIPPAGE_BPS` | Lower the hard ceilings ($500 / 3x / 35 bps) |
 | `GLINT_DEFAULT_NOTIONAL_USD`, `GLINT_DEFAULT_LEVERAGE`, `GLINT_DEFAULT_TP_PCT`, `GLINT_DEFAULT_SL_PCT` | One-tap draft defaults (250 / 2x / +3% / -1.5%) |
 | `GLINT_SIZE_BY_RECORD` | Size the one-tap entry by the sender's record (default 1). 0 turns it off for everyone; when on, the wearer can still switch it off in the Mini App |
@@ -407,6 +417,9 @@ Enable developer mode in the Even Realities app and run `npm run qr`. Glint has 
 | Voice price alerts | **Real**: checked against Hyperliquid **testnet** mids every 10 s; saved to `data/price_alerts.json` | works (public mids; no account needed) |
 | Busy mode | **Client state** on the glasses, saved through the bridge's local storage | works |
 | Polymarket trades | **Paper only**: logged with the live odds, labelled `PAPER ONLY`; nothing is sent to Polymarket | works |
+| Trust Wallet balances | **Real, read-only**: one Multicall3 `aggregate3` `eth_call` per chain over public RPCs (chain id, block, native balance, `balanceOf` + `decimals` per token), per-chain `LIVE` / `UNAVAILABLE`, 3 s timeout, 30 s cache; ETH / BNB valued at the Hyperliquid testnet mark or not at all. Needs `GLINT_TRUST_WALLET_ADDRESS` | `Trust Wallet: not set` |
+| Trust Wallet payments | **Wallet link**: the documented `https://link.trustwallet.com/send?asset=<UAI>&address=<EIP-55>&amount=<display units>` and the same `trust://` link, also sent to your Telegram DM. Money moves only when **you** sign in Trust Wallet | needs `GLINT_TRUST_RECIPIENT_ADDRESS` (or an address in the message), else `409 TRUST_RECIPIENT_MISSING` |
+| Incoming Trust Wallet payments | **Real**: USDC / USDT balances compared with the previous read of the same chain on the guardian cadence; never on the first read, an RPC error, a chain that was down, or a decrease | no notices |
 | TON / Gram payments | **Wallet link**: a `ton://transfer` and Tonkeeper link with the amount filled in, also sent to your Telegram DM. Money moves only when **you** sign in your wallet | needs `GLINT_TON_RECIPIENT_ADDRESS` (or an address in the message), else `409 TON_RECIPIENT_MISSING` |
 | Demo cards | **Demo**: 4 cards labelled `DEMO` (chat id `demo`), filled with real market data, shown only when no bot token is set. They never get a Telegram reply | n/a |
 
@@ -418,23 +431,25 @@ Enable developer mode in the Even Realities app and run `npm run qr`. Glint has 
 
 ![Signal card in the Even Hub simulator](./docs/simulator/01-signal-card.png)
 
-**Automated tests.** `npx vitest run` on 2026-11-26: **19 test files, 769 tests: 768 passed, 1 skipped.** The skipped one is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). Every external call in the other tests is mocked: Telegram, Hyperliquid, Polymarket, Groq and OpenAI Whisper, the Anthropic Messages API (an injected `fetch` under the official SDK), Groq chat completions and toncenter. So the tests prove the logic and the request shapes, not the upstream services.
+**Automated tests.** `npx vitest run` on 2026-11-27: **22 test files, 933 tests: 932 passed, 1 skipped.** The skipped one is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). Every external call in the other tests is mocked: Telegram, Hyperliquid, Polymarket, Groq and OpenAI Whisper, the Anthropic Messages API (an injected `fetch` under the official SDK), Groq chat completions, toncenter and the EVM RPCs. So the tests prove the logic and the request shapes, not the upstream services.
 
 | Area | Test file | Tests |
 |---|---|---|
-| Voice routing (question, alert, wallet, busy, thread, trade, reply) | `tests/voice_intent.test.ts` | 150 |
+| Voice routing (question, alert, wallet, busy, thread, trade, reply) | `tests/voice_intent.test.ts` | 167 |
 | Price alert parsing, evaluation and store | `tests/price_alerts.test.ts` | 62 |
-| Assistant: provider selection, tool loop, fallbacks, prompt-injection handling, thread validation | `tests/assistant.test.ts` | 55 |
-| HUD: verdict-first card and gate, call results, wallet, ask, thread, price alert, busy mode frames and gestures, the reserved double tap on the feed, the 5-item menu, the text write limiter | `tests/hud_plus.test.ts` | 59 |
+| Assistant: provider selection, tool loop, fallbacks, prompt-injection handling, thread validation, Trust Wallet answers | `tests/assistant.test.ts` | 59 |
+| HUD: verdict-first card and gate, call results, wallet (with Trust lines), payment received, ask, thread, price alert, busy mode frames and gestures, the reserved double tap on the feed, the 5-item menu, the text write limiter | `tests/hud_plus.test.ts` | 66 |
 | Second opinion | `tests/second_opinion.test.ts` | 51 |
 | Call verdict: every opinion x caller tier, reason order, line length, neutral and payment cards | `tests/call_verdict.test.ts` | 32 |
-| Wallet, ask, thread and alert routes, the alert loop, sizing and second opinion on the server | `tests/server_plus.test.ts` | 50 |
-| Telegram bot and pairing | `tests/telegram.test.ts` | 46 |
-| Wallet view and liquidation meter | `tests/wallet_view.test.ts` | 41 |
-| Core server: pairing, execute, gate, guardian, Mini App | `tests/server.test.ts` | 32 |
+| Wallet, ask, thread and alert routes, the alert loop, sizing and second opinion, Trust Wallet payments, balance check and incoming notices on the server | `tests/server_plus.test.ts` | 72 |
+| Telegram bot and pairing | `tests/telegram.test.ts` | 56 |
+| Wallet view, liquidation meter and Trust section | `tests/wallet_view.test.ts` | 56 |
+| Core server: pairing, execute, gate, guardian, Mini App | `tests/server.test.ts` | 33 |
 | HUD core loop on the Even SDK test bridge, pixel fit, backend client | `tests/glint.test.ts` | 32 |
 | Hyperliquid venue (1 live test skipped) | `tests/hyperliquid.test.ts` | 31 |
-| Track record grading | `tests/track_record.test.ts` | 31 |
+| Track record grading | `tests/track_record.test.ts` | 37 |
+| Trust Wallet links: Universal Asset IDs, link format, EIP-55, payment detection | `tests/trust_links.test.ts` | 26 |
+| Trust Wallet reader: Multicall3 encoding and decoding, decimals, per-chain failure, timeout, cache | `tests/trust_wallet.test.ts` | 18 |
 | Size by record | `tests/record_sizing.test.ts` | 25 |
 | TON balance reader | `tests/ton_balance.test.ts` | 24 |
 | Position guardian | `tests/position_guardian.test.ts` | 23 |
@@ -444,6 +459,8 @@ Enable developer mode in the Even Realities app and run `npm run qr`. Glint has 
 | Polymarket | `tests/polymarket.test.ts` | 13 |
 
 **Checked live with no keys (demo mode, 2026-11-25).** Against a running backend: `GET /api/health?probe=1` reported Hyperliquid testnet market data and Polymarket as live and the assistant provider as `RULES`; `GET /api/signals` returned the 4 demo cards with live marks, live odds, a second opinion line and a `SIZE $60 = 0.25x` draft (the card in section 2.2 shows the data of that response); `GET /api/wallet` returned `NOT_CONFIGURED` instead of a balance.
+
+**Trust Wallet, checked live (2026-11-27).** The reader was run once against the public RPCs for a published exchange hot wallet (Binance 8, `0xF977814e90dA44bFA03b6295A0616a897441aceC`, chosen because it holds USDC and USDT on several of these chains). All four chains answered in one parallel read (284 ms): Ethereum block 26,505,727 (142.297508 USDC, 13,999,999,999.000668 USDT, decimals 6 read from the contracts), Arbitrum block 527,973,459 from ArbSys (0.050059 USDC), Base block 62,911,600 (0 USDC), BNB Chain block 136,016,823 (200,000,215.03 USDT, decimals 18 read from the contract). Arbitrum's `block.number` turned out to be the L1 block, which is why the reader asks ArbSys for the Arbitrum block. One sample send link was built and parsed (`https://link.trustwallet.com/send?asset=c10042221_t0xaf88d065e77c8cC2239327C5EDb3A432268e5831&address=0x650b5E446EdabaD7EBa7FA7BB2F6119B2630bFBB&amount=50`: host and path as documented, the Arbitrum USDC Universal Asset ID, an EIP-55 address, 50 in display units = 50000000 base units); it was not opened in Trust Wallet. Against the running backend, `GET /api/wallet` and `GET /api/health` returned Trust Wallet as `NOT_CONFIGURED` (no address set there). Not verified: how a Trust Wallet build renders the pre-filled send screen, and an incoming payment against a live chain (the notice logic ran against a mocked reader only).
 
 **Checked in the browser twin (2026-11-26).** Every frame the HUD can draw (feed card, idle, drafts, listening, transcribing, safety gate, undo countdown, sending, receipts and notices, guardian alert, price alert, digest, wallet, asking, answer, thread, busy, catch-up) was rendered by the real controller into the twin's 576 x 288 display in headless Chrome and read for crowding and cut-off lines. This checks the text and its fit in the twin's monospace font, not the glasses' own font.
 
@@ -472,7 +489,8 @@ No latency or accuracy figures are claimed anywhere in this repository, because 
 - **Thread summary sees only what the bot saw.** Messages from before the bot joined, or from before the last restart, are not included. Demo cards summarize only the 4 seed messages.
 - **Price alerts are polled.** A level that is crossed and crossed back between two 10 s checks is missed. At most 20 active alerts; an alert expires after 7 days.
 - **Busy mode lives on the glasses.** Held items are kept by the client, not the server. After a WebView reload only signals from the busy window are counted as held. Held price alerts appear in the catch-up summary and are not raised again afterwards; held guardian alerts are.
-- **Wallet scope.** One Hyperliquid testnet account and the TON coin balance of one address. No other chains or tokens (a USDT balance on TON is not shown).
+- **Wallet scope.** One Hyperliquid testnet account, the TON coin balance of one address (a USDT balance on TON is not shown), and one Trust Wallet address on Ethereum, Arbitrum, Base and BNB Chain for ETH / BNB, USDC and USDT only. Other tokens and chains in that Trust Wallet are not read.
+- **Trust Wallet notices are polled.** An incoming payment is seen at the next read after the 30 s cache, and only as a rise of the balance: a payment and a spend between two reads can cancel out. A BNB amount needs a Hyperliquid testnet BNB mark for the USD cap, or the payment is refused.
 - **One wearer.** One paired device at a time.
 - **Voice.** 10 s per capture, English commands, and only as accurate as the transcription.
 - **Fixed font.** The SDK's text containers have no font size setting (SDK 0.0.16), so the app cannot make the text larger. Glint keeps frames readable with fewer and shorter lines instead.
@@ -490,10 +508,10 @@ Per the hackathon rule (*"say in your README what existed before Nov 23"*):
   - `@maticsh/testing` (0.2.0): `FakeBridge`, `lintManifest`, `scanUrls` test harness for Even G2 apps
   - `@nktkas/hyperliquid` (0.33): Hyperliquid TypeScript SDK (signing and API clients)
   - `@anthropic-ai/sdk` (1.x): Anthropic TypeScript SDK (Messages API client for the assistant)
-  - `viem` (2.x): Ethereum accounts and signing used by the Hyperliquid SDK
+  - `viem` (2.x): Ethereum accounts and signing used by the Hyperliquid SDK; Glint uses its ABI encode / decode helpers and EIP-55 checks for Trust Wallet
   - `express`, `cors`, `ws`, `vite`, `typescript`, `tsx`, `vitest`
   - IBM Plex fonts (landing page), SIL Open Font License 1.1
-- **Public APIs:** Telegram Bot API and Telegram Mini Apps (`telegram-web-app.js`); Hyperliquid testnet info and exchange API (`https://api.hyperliquid-testnet.xyz`); Hyperliquid mainnet info API (read-only candles for the track record); Polymarket Gamma (`https://gamma-api.polymarket.com`) and CLOB (`https://clob.polymarket.com`) read APIs; Groq and OpenAI Whisper transcription APIs; the Anthropic Messages API and Groq chat completions (assistant); toncenter `getAddressBalance` (read-only TON balance); TON `ton://transfer` and Tonkeeper link formats.
+- **Public APIs:** Telegram Bot API and Telegram Mini Apps (`telegram-web-app.js`); Hyperliquid testnet info and exchange API (`https://api.hyperliquid-testnet.xyz`); Hyperliquid mainnet info API (read-only candles for the track record); Polymarket Gamma (`https://gamma-api.polymarket.com`) and CLOB (`https://clob.polymarket.com`) read APIs; Groq and OpenAI Whisper transcription APIs; the Anthropic Messages API and Groq chat completions (assistant); toncenter `getAddressBalance` (read-only TON balance); TON `ton://transfer` and Tonkeeper link formats; Trust Wallet deep links (`link.trustwallet.com/send`, `trust://`) and Universal Asset IDs as documented by Trust Wallet; public JSON-RPC endpoints of Ethereum (publicnode), Arbitrum One, Base and BNB Chain, and the Multicall3 contract deployed on each.
 
 ---
 
@@ -525,7 +543,8 @@ Glint/
 │   ├── hud/bridge_adapter.ts     Even bridge + browser bridge
 │   ├── hud/browser_mic.ts        Browser mic fallback (16 kHz PCM)
 │   ├── hud/pretext_layout.ts     Pixel measurement, glyph sanitizer, sparkline bitmap
-│   ├── domain/safety_gate.ts     9-check deterministic safety gate (shared client/server)
+│   ├── domain/safety_gate.ts     9-check deterministic safety gate, plus the wallet balance check
+│   │                             on Trust Wallet payments (shared client/server)
 │   ├── domain/draft_fingerprint.ts  What-the-wearer-confirmed fingerprint
 │   ├── domain/voice_intent.ts    Voice router: question, alert, wallet, busy, thread or trade
 │   ├── domain/voice_compiler.ts  Smart drafts + trade / reply command compiler
@@ -540,6 +559,7 @@ Glint/
 │   ├── domain/track_record.ts    Call grading (pure)
 │   ├── domain/position_guardian.ts  Guardian alert rules (pure)
 │   ├── domain/ton_links.ts       ton:// and Tonkeeper links, TON address validation
+│   ├── domain/trust_links.ts     Trust Wallet send links, Universal Asset IDs, EIP-55, EVM payment detection
 │   ├── domain/default_signals.ts Demo seeds + hydrated signal builder
 │   ├── miniapp/                  Mini App UI, API types, settings clamping
 │   ├── landing/                  Landing page styles and display renders
@@ -557,6 +577,7 @@ Glint/
 │   ├── venues/hyperliquid.ts     Testnet-only orders, TP/SL, closes, explorer links
 │   ├── venues/polymarket.ts      Gamma search + CLOB price
 │   ├── venues/ton_balance.ts     Read-only TON mainnet balance (toncenter)
+│   ├── venues/trust_wallet.ts    Read-only Trust Wallet balances, one Multicall3 call per EVM chain
 │   ├── market_data.ts            Read-only testnet market data and positions
 │   ├── price_alert_store.ts      Price alerts, data/price_alerts.json
 │   ├── telegram/bot.ts           Long-poll bot: /pair, /follow, threaded replies
@@ -566,7 +587,7 @@ Glint/
 │   ├── track_record_store.ts     Track record storage and grading
 │   └── settings_store.ts         data/settings.json
 ├── scripts/import_telegram_export.ts   Track record backfill
-├── tests/                        19 vitest suites (all network mocked)
+├── tests/                        22 vitest suites (all network mocked)
 └── docs/
     ├── DEMO_SCRIPT.md            3-minute demo script
     └── FEATURE_REQUESTS.md       Partner feature requests

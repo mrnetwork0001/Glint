@@ -157,13 +157,14 @@ const STRIPS: Record<string, StripFrame> = {
     kind: 'strip',
     lines: [{ t: 'SIZE $250 = 1x | proven caller 70% (7/10)', l: 2 }, 'SIZE $60 = 0.25x | weak caller 38% (3/8)'],
   },
-  // The foot of the same wallet frame: last position (28.4% away fills the meter, full at 25%),
-  // the TON line and the footer legend (src/domain/wallet_view.ts, walletFrame in src/hud/glint_hud.ts).
+  // The foot of the same wallet frame: the TON line, the Trust Wallet line (buildWalletTrust: the
+  // USD total over what the chains returned, top holdings with their chain) and the footer legend
+  // (src/domain/wallet_view.ts, walletFrame in src/hud/glint_hud.ts).
   'strip-meter': {
     kind: 'strip',
     lines: [
-      'SOL SHORT 4 +$8 LIQ [##########] 28.4%',
-      { t: 'TON 12.50 ($41.25)', l: 3 },
+      'TON 12.50 ($41.25)',
+      { t: 'Trust $412: 310 USDC arb, 0.04 ETH base', l: 3 },
       { t: 'TAP back  !! = near liquidation', l: 2 },
     ],
   },
