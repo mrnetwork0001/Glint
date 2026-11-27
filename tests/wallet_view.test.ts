@@ -3,15 +3,26 @@ import type { ClearinghousePosition, ClearinghouseState } from '../server/market
 import { HUD_LINE_MAX } from '../src/domain/position_guardian.ts';
 import {
   buildWalletView,
+  formatTokenAmount,
   LIQ_METER,
   LIQ_METER_GLYPHS,
   liqLevelFor,
   liquidationMeter,
+  receivedHudLine,
   type WalletViewInput,
 } from '../src/domain/wallet_view.ts';
 import { encodeFriendlyAddress } from '../src/domain/ton_links.ts';
 import { fitG2Line, G2_DISPLAY, hasFirmwareGlyph } from '../src/hud/pretext_layout.ts';
-import type { WalletTon, WalletView } from '../src/types/glint_plus.ts';
+import type {
+  TrustAssetSymbol,
+  TrustChainBalances,
+  TrustChainId,
+  TrustHolding,
+  TrustWalletRead,
+  WalletReceivedEvent,
+  WalletTon,
+  WalletView,
+} from '../src/types/glint_plus.ts';
 
 const T0 = 1_800_000_000_000;
 const ACCOUNT = '0x1111111111111111111111111111111111111111';
@@ -541,5 +552,179 @@ describe('buildWalletView: TON line', () => {
       'Hyperliquid unavailable: HL testnet info HTTP 502',
       'TON wallet: not set (GLINT_TON_WALLET_ADDRESS)',
     ]);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Trust Wallet section                                                     */
+/* ------------------------------------------------------------------------ */
+
+const TRUST_ADDR = '0x650b5E446EdabaD7EBa7FA7BB2F6119B2630bFBB';
+const LABELS: Record<TrustChainId, string> = { ethereum: 'Ethereum', arbitrum: 'Arbitrum', base: 'Base', bsc: 'BNB Chain' };
+const CHAIN_IDS: Record<TrustChainId, number> = { ethereum: 1, arbitrum: 42161, base: 8453, bsc: 56 };
+
+function holding(chain: TrustChainId, asset: TrustAssetSymbol, balance: number, usdValue: number | null | 'auto' = 'auto'): TrustHolding {
+  const native = asset === 'ETH' || asset === 'BNB';
+  const decimals = native || chain === 'bsc' ? 18 : 6;
+  return {
+    chain,
+    asset,
+    native,
+    contract: native ? null : '0x0000000000000000000000000000000000000001',
+    decimals,
+    decimalsSource: native ? 'KNOWN' : 'CONTRACT',
+    balanceUnits: balance === 0 ? '0' : String(BigInt(Math.round(balance * 1e6)) * 10n ** BigInt(decimals - 6)),
+    balance,
+    usdValue: usdValue === 'auto' ? (native ? null : balance) : usdValue,
+  };
+}
+
+function chainRead(chain: TrustChainId, holdings: TrustHolding[], over: Partial<TrustChainBalances> = {}): TrustChainBalances {
+  return {
+    chain,
+    label: LABELS[chain],
+    chainId: CHAIN_IDS[chain],
+    status: 'LIVE',
+    blockNumber: 1000,
+    holdings,
+    missing: [],
+    notes: [],
+    rpcHost: 'rpc.example',
+    fetchedAt: T0,
+    error: null,
+    ...over,
+  };
+}
+
+function downChain(chain: TrustChainId, error = 'RPC HTTP 429'): TrustChainBalances {
+  return chainRead(chain, [], { status: 'UNAVAILABLE', blockNumber: null, fetchedAt: null, error });
+}
+
+function trustRead(chains: TrustChainBalances[]): TrustWalletRead {
+  const live = chains.filter((c) => c.status === 'LIVE').length;
+  return { status: live === chains.length ? 'LIVE' : live > 0 ? 'PARTIAL' : 'UNAVAILABLE', address: TRUST_ADDR, chains, error: live === chains.length ? null : 'some chains down' };
+}
+
+function received(amount: number): WalletReceivedEvent {
+  return { id: `wr_${amount}`, chain: 'arbitrum', chainLabel: 'Arbitrum', asset: 'USDC', amount, newBalance: amount, at: T0, hudLine: receivedHudLine(amount, 'USDC', 'arbitrum') };
+}
+
+const ascii50 = /^[\x20-\x7E]{1,50}$/;
+
+describe('buildWalletView: Trust Wallet section', () => {
+  it('no trust input: no section and the old lines (older servers / callers)', () => {
+    const w = view();
+    expect(w.trust).toBeUndefined();
+    expect(w.hudLines.at(-1)).toMatch(/^TON /);
+  });
+
+  it('NOT_CONFIGURED: one honest line after the TON line', () => {
+    const w = view({ trust: { status: 'NOT_CONFIGURED', address: null, chains: [], error: null } });
+    expect(w.trust).toMatchObject({ status: 'NOT_CONFIGURED', totalUsd: null, totalUsdComplete: false, top: [] });
+    expect(w.hudLines.slice(-2)).toEqual(['TON 12.34 ($41.20)', 'Trust Wallet: not set (GLINT_TRUST_WALLET_ADDRESS)']);
+  });
+
+  it('LIVE: total over known values, top holdings by USD, the brief line shape', () => {
+    const t = trustRead([
+      chainRead('ethereum', [holding('ethereum', 'ETH', 0), holding('ethereum', 'USDC', 0), holding('ethereum', 'USDT', 0)]),
+      chainRead('arbitrum', [holding('arbitrum', 'ETH', 0), holding('arbitrum', 'USDC', 310), holding('arbitrum', 'USDT', 0)]),
+      chainRead('base', [holding('base', 'ETH', 0.04, 102), holding('base', 'USDC', 0), holding('base', 'USDT', 0)]),
+      chainRead('bsc', [holding('bsc', 'BNB', 0), holding('bsc', 'USDC', 0), holding('bsc', 'USDT', 0)]),
+    ]);
+    const w = view({ trust: t });
+    expect(w.trust).toMatchObject({ status: 'LIVE', totalUsd: 412, totalUsdComplete: true });
+    expect(w.trust!.top.map((h) => `${h.asset}:${h.chain}`)).toEqual(['USDC:arbitrum', 'ETH:base']);
+    expect(w.trust!.hudLines).toEqual(['Trust $412: 310 USDC arb, 0.04 ETH base']);
+    expect(w.hudLines.at(-1)).toBe('Trust $412: 310 USDC arb, 0.04 ETH base');
+  });
+
+  it('an unpriced coin makes the total a lower bound (>=) and is listed last', () => {
+    const t = trustRead([chainRead('bsc', [holding('bsc', 'BNB', 0.5, null), holding('bsc', 'USDT', 3)])]);
+    const w = view({ trust: t });
+    expect(w.trust).toMatchObject({ totalUsd: 3, totalUsdComplete: false });
+    expect(w.trust!.hudLines[0]).toBe('Trust >=$3: 3 USDT bsc, 0.5 BNB bsc');
+  });
+
+  it('only unpriced holdings: no dollar figure at all, never a guessed one', () => {
+    const t = trustRead([chainRead('ethereum', [holding('ethereum', 'ETH', 1.5, null)])]);
+    const w = view({ trust: t });
+    expect(w.trust!.totalUsd).toBeNull();
+    expect(w.trust!.hudLines[0]).toBe('Trust: 1.5 ETH eth');
+  });
+
+  it('an empty wallet says so', () => {
+    const w = view({ trust: trustRead([chainRead('base', [holding('base', 'ETH', 0, 0), holding('base', 'USDC', 0)])]) });
+    expect(w.trust!.hudLines).toEqual(['Trust $0: no USDC, USDT, ETH or BNB']);
+  });
+
+  it('PARTIAL: the chains that answered, and a line naming the ones that did not', () => {
+    const t = trustRead([chainRead('arbitrum', [holding('arbitrum', 'USDC', 310)]), downChain('base'), downChain('bsc')]);
+    const w = view({ trust: t });
+    expect(w.trust).toMatchObject({ status: 'PARTIAL', totalUsd: 310, totalUsdComplete: false });
+    expect(w.trust!.hudLines).toEqual(['Trust >=$310: 310 USDC arb', 'Trust: Base, BNB Chain unavailable']);
+  });
+
+  it('a token that could not be read is named, and the total is a lower bound', () => {
+    const t = trustRead([chainRead('ethereum', [holding('ethereum', 'USDC', 5)], { missing: ['USDT'] })]);
+    const w = view({ trust: t });
+    expect(w.trust!.totalUsdComplete).toBe(false);
+    expect(w.trust!.hudLines).toEqual(['Trust >=$5: 5 USDC eth', 'Trust: not read: USDT eth']);
+  });
+
+  it('UNAVAILABLE: the reason, clipped to the line', () => {
+    const w = view({ trust: { status: 'UNAVAILABLE', address: null, chains: [], error: `invalid GLINT_TRUST_WALLET_ADDRESS: ${'x'.repeat(80)}` } });
+    expect(w.trust!.hudLines).toHaveLength(1);
+    expect(w.trust!.hudLines[0]).toMatch(/^Trust Wallet unavailable: invalid/);
+    expect(w.trust!.hudLines[0]).toMatch(ascii50);
+  });
+
+  it('many holdings spill onto a second line; never more than two Trust lines', () => {
+    const chains = (['ethereum', 'arbitrum', 'base'] as const).map((c) =>
+      chainRead(c, [holding(c, 'ETH', 1.2345, 4000), holding(c, 'USDC', 1234.56), holding(c, 'USDT', 98.7)]),
+    );
+    const w = view({ trust: trustRead([...chains, chainRead('bsc', [holding('bsc', 'BNB', 2, 1200), holding('bsc', 'USDT', 7)])]) });
+    expect(w.trust!.hudLines).toHaveLength(2);
+    expect(w.trust!.hudLines[1]).toMatch(/^\+ /);
+    for (const l of w.trust!.hudLines) expect(l).toMatch(ascii50);
+  });
+
+  it('extreme values stay within 50 ASCII characters', () => {
+    for (const n of [1e-12, 0.00009, 0.123456789, 999.99, 12_345.678, 9.87e8, 1.5e15, 4.2e30]) {
+      const t = trustRead([chainRead('bsc', [holding('bsc', 'USDT', n, n), holding('bsc', 'BNB', n, null)])]);
+      const w = view({ trust: t });
+      for (const l of [...w.trust!.hudLines, ...w.hudLines]) expect(l).toMatch(ascii50);
+      expect(receivedHudLine(n, 'USDT', 'bsc')).toMatch(ascii50);
+    }
+  });
+
+  it('keeps the received list (newest first, at most 20)', () => {
+    const list = Array.from({ length: 25 }, (_, i) => received(25 - i));
+    const w = view({ trust: trustRead([chainRead('arbitrum', [holding('arbitrum', 'USDC', 1)])]), received: list });
+    expect(w.trust!.received).toHaveLength(20);
+    expect(w.trust!.received[0].amount).toBe(25);
+  });
+
+  it('the Trust lines follow the TON line in every Hyperliquid state', () => {
+    const t = trustRead([chainRead('arbitrum', [holding('arbitrum', 'USDC', 310)])]);
+    expect(view({ account: null, trust: t }).hudLines).toEqual(['Hyperliquid: set HL_TESTNET_ACCOUNT_ADDRESS', 'TON 12.34 ($41.20)', 'Trust $310: 310 USDC arb']);
+    expect(view({ state: null, error: 'down', trust: t }).hudLines.slice(-2)).toEqual(['TON 12.34 ($41.20)', 'Trust $310: 310 USDC arb']);
+  });
+});
+
+describe('receivedHudLine / formatTokenAmount', () => {
+  it('reads "RECEIVED 180 USDC on Arbitrum (Trust)" and shortens in steps', () => {
+    expect(receivedHudLine(180, 'USDC', 'arbitrum')).toBe('RECEIVED 180 USDC on Arbitrum (Trust)');
+    expect(receivedHudLine(1_234_567, 'USDT', 'bsc')).toBe('RECEIVED 1.23M USDT on BNB Chain (Trust)');
+  });
+
+  it('formats token amounts for the HUD', () => {
+    expect(formatTokenAmount(0)).toBe('0');
+    expect(formatTokenAmount(310)).toBe('310');
+    expect(formatTokenAmount(310.56)).toBe('310.6');
+    expect(formatTokenAmount(1.2345)).toBe('1.23');
+    expect(formatTokenAmount(0.04)).toBe('0.04');
+    expect(formatTokenAmount(0.00002)).toBe('<0.0001');
+    expect(formatTokenAmount(12_345)).toBe('12.3k');
+    expect(formatTokenAmount(Number.NaN)).toBe('?');
   });
 });

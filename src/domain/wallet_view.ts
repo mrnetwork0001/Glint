@@ -10,7 +10,9 @@
  *   - no usable state       -> status UNAVAILABLE with the upstream error;
  *   - Hyperliquid reports no liquidation price (or there is no usable mark) -> "LIQ n/a",
  *     level NA, never a made-up distance;
- *   - the TON line repeats exactly what the balance reader reported.
+ *   - the TON line repeats exactly what the balance reader reported;
+ *   - the Trust Wallet lines repeat exactly what the chains returned (server/venues/trust_wallet.ts):
+ *     a USD total only over values that are known, marked ">=" when a chain or a price is missing.
  *
  * Meter: `[####------]`, 10 cells. Filled cells = how far the mark is from the liquidation price:
  * full at >= 25 % away, empty at or past liquidation, rounded DOWN in between so the meter never
@@ -18,7 +20,18 @@
  * The danger levels use the same distance and the same threshold as the position guardian's
  * LIQ_NEAR alert, so the meter and the alert never disagree.
  */
-import type { LiqLevel, WalletPosition, WalletTon, WalletView } from '../types/glint_plus.ts';
+import type {
+  LiqLevel,
+  TrustAssetSymbol,
+  TrustChainId,
+  TrustHolding,
+  TrustWalletRead,
+  WalletPosition,
+  WalletReceivedEvent,
+  WalletTon,
+  WalletTrust,
+  WalletView,
+} from '../types/glint_plus.ts';
 import {
   formatSignedUsd,
   formatUsdPx,
@@ -52,6 +65,10 @@ export interface WalletViewInput {
   /** `allMids` marks by coin. A missing coin falls back to positionValue / size. */
   mids: Record<string, number>;
   ton: WalletTon;
+  /** The wearer's Trust Wallet read (multi-chain). Absent: the view has no Trust section. */
+  trust?: TrustWalletRead | null;
+  /** Incoming Trust Wallet notices, newest first (kept by the server). */
+  received?: WalletReceivedEvent[];
   /** The guardian's liqDistancePct setting: DANGER at or below it, WATCH up to twice it. */
   dangerPct: number;
   now: number;
@@ -230,6 +247,119 @@ function tonHudLine(ton: WalletTon): string {
 }
 
 /* ------------------------------------------------------------------------ */
+/* Trust Wallet                                                             */
+/* ------------------------------------------------------------------------ */
+
+/** Short chain tags for the HUD; the same as TRUST_CHAINS[chain].short in trust_links.ts (tested). */
+export const TRUST_CHAIN_SHORT: Readonly<Record<TrustChainId, string>> = { ethereum: 'eth', arbitrum: 'arb', base: 'base', bsc: 'bsc' };
+/** Chain names; the same as TRUST_CHAINS[chain].label (tested). */
+export const TRUST_CHAIN_LABEL: Readonly<Record<TrustChainId, string>> = { ethereum: 'Ethereum', arbitrum: 'Arbitrum', base: 'Base', bsc: 'BNB Chain' };
+
+/** Token amount for the HUD: "310", "310.5", "1.25", "0.0412", "12.3k", "<0.0001". */
+export function formatTokenAmount(n: number): string {
+  if (!Number.isFinite(n)) return '?';
+  const abs = Math.abs(n);
+  const sign = n < 0 ? '-' : '';
+  if (abs === 0) return '0';
+  const big = compactMagnitude(abs);
+  if (big) return `${sign}${big}`;
+  if (abs >= 100) return `${sign}${trimDecimals(abs, 1)}`;
+  if (abs >= 1) return `${sign}${trimDecimals(abs, 2)}`;
+  if (abs >= 0.0001) return `${sign}${trimDecimals(abs, 4)}`;
+  return `${sign}<0.0001`;
+}
+
+/** Whole dollars for the Trust total: "$412", "$1,234", "$12.3k". */
+function formatUsdWhole(usd: number): string {
+  const big = compactMagnitude(Math.abs(usd));
+  return big ? `$${big}` : `$${Math.round(usd).toLocaleString('en-US')}`;
+}
+
+/** "RECEIVED 180 USDC on Arbitrum (Trust)", shortened in steps so it is never over 50 chars. */
+export function receivedHudLine(amount: number, asset: TrustAssetSymbol, chain: TrustChainId): string {
+  const a = formatTokenAmount(amount);
+  return fitLine([
+    `RECEIVED ${a} ${asset} on ${TRUST_CHAIN_LABEL[chain]} (Trust)`,
+    `RECEIVED ${a} ${asset} ${TRUST_CHAIN_SHORT[chain]} (Trust)`,
+    `RECEIVED ${a} ${asset} ${TRUST_CHAIN_SHORT[chain]}`,
+  ]);
+}
+
+function holdingTag(h: TrustHolding): string {
+  return `${formatTokenAmount(h.balance)} ${h.asset} ${TRUST_CHAIN_SHORT[h.chain]}`;
+}
+
+/** Non-zero holdings, largest USD value first; unpriced ones last (in read order). */
+function topHoldings(holdings: TrustHolding[]): TrustHolding[] {
+  return holdings
+    .filter((h) => h.balanceUnits !== '0' && h.balance > 0)
+    .map((h, i) => ({ h, i }))
+    .sort((a, b) => {
+      if (a.h.usdValue === null) return b.h.usdValue === null ? a.i - b.i : 1;
+      if (b.h.usdValue === null) return -1;
+      return b.h.usdValue - a.h.usdValue || a.i - b.i;
+    })
+    .map((x) => x.h);
+}
+
+/** Packs "a, b, c" after `head` into at most 50 chars; returns the line and how many items fit. */
+function packLine(head: string, items: string[]): { line: string; used: number } {
+  let line = head;
+  let used = 0;
+  for (const item of items) {
+    const next = used === 0 ? `${line} ${item}` : `${line}, ${item}`;
+    if (next.length > HUD_LINE_MAX) break;
+    line = next;
+    used += 1;
+  }
+  return { line: toAscii(line), used };
+}
+
+/**
+ * The Trust Wallet section: totals over what the chains returned, and 1-2 HUD lines, e.g.
+ * "Trust $412: 310 USDC arb, 0.04 ETH base". A chain that did not answer is named, never zeroed.
+ */
+export function buildWalletTrust(read: TrustWalletRead, received: WalletReceivedEvent[] = []): WalletTrust {
+  const keep = received.slice(0, 20);
+  if (read.status === 'NOT_CONFIGURED') {
+    return { ...read, totalUsd: null, totalUsdComplete: false, top: [], hudLines: ['Trust Wallet: not set (GLINT_TRUST_WALLET_ADDRESS)'], received: keep };
+  }
+  const live = read.chains.filter((c) => c.status === 'LIVE');
+  if (read.status === 'UNAVAILABLE' || live.length === 0) {
+    const reason = read.error ?? 'no chain answered';
+    return { ...read, totalUsd: null, totalUsdComplete: false, top: [], hudLines: [clipLine(`Trust Wallet unavailable: ${reason}`)], received: keep };
+  }
+  const holdings = live.flatMap((c) => c.holdings);
+  const priced = holdings.filter((h) => h.usdValue !== null && Number.isFinite(h.usdValue));
+  const totalUsd = priced.length > 0 ? Math.round(priced.reduce((s, h) => s + (h.usdValue as number), 0) * 100) / 100 : null;
+  const top = topHoldings(holdings);
+  const anyMissing = live.some((c) => c.missing.length > 0);
+  const unpricedHeld = top.some((h) => h.usdValue === null);
+  const totalUsdComplete = read.status === 'LIVE' && !anyMissing && !unpricedHeld && totalUsd !== null;
+
+  const head = totalUsd === null ? 'Trust:' : `Trust ${totalUsdComplete ? '' : '>='}${formatUsdWhole(totalUsd)}:`;
+  const tags = top.map(holdingTag);
+  const hudLines: string[] = [];
+  if (tags.length === 0) {
+    hudLines.push(fitLine([`${head} no USDC, USDT, ETH or BNB`, `${head} empty`]));
+  } else {
+    const first = packLine(head, tags);
+    // A single tag longer than the line (never with real numbers) is clipped rather than dropped.
+    hudLines.push(first.used > 0 ? first.line : clipLine(`${head} ${tags[0]}`));
+    const rest = tags.slice(Math.max(1, first.used));
+    if (read.status === 'LIVE' && !anyMissing && rest.length > 0) hudLines.push(packLine('+', rest).line);
+  }
+  const down = read.chains.filter((c) => c.status !== 'LIVE').map((c) => c.label);
+  if (down.length > 0) {
+    hudLines.push(fitLine([`Trust: ${down.join(', ')} unavailable`, `Trust: ${down.length} chains unavailable`]));
+  } else if (anyMissing) {
+    const miss = live.flatMap((c) => c.missing.map((a) => `${a} ${TRUST_CHAIN_SHORT[c.chain]}`));
+    hudLines.push(fitLine([`Trust: not read: ${miss.join(', ')}`, `Trust: ${miss.length} balances not read`]));
+  }
+  return { ...read, totalUsd, totalUsdComplete, top, hudLines: hudLines.slice(0, 2), received: keep };
+}
+
+/* ------------------------------------------------------------------------ */
 /* View                                                                     */
 /* ------------------------------------------------------------------------ */
 
@@ -290,7 +420,9 @@ export function buildWalletView(input: WalletViewInput): WalletView {
   const account = typeof input.account === 'string' && input.account.trim() ? input.account.trim() : null;
   const error = typeof input.error === 'string' && input.error.trim() ? input.error.trim() : null;
   const tonLine = tonHudLine(input.ton);
-  const shared = { network: 'HYPERLIQUID_TESTNET' as const, account, ton: input.ton, fetchedAt: input.now };
+  const trust = input.trust ? buildWalletTrust(input.trust, input.received ?? []) : undefined;
+  const trustLines = trust?.hudLines ?? [];
+  const shared = { network: 'HYPERLIQUID_TESTNET' as const, account, ton: input.ton, fetchedAt: input.now, ...(trust ? { trust } : {}) };
   const empty = {
     accountValueUsd: null,
     marginUsedUsd: null,
@@ -305,7 +437,7 @@ export function buildWalletView(input: WalletViewInput): WalletView {
       ...empty,
       status: 'NOT_CONFIGURED',
       headerLine: 'WALLET | no Hyperliquid account set',
-      hudLines: ['Hyperliquid: set HL_TESTNET_ACCOUNT_ADDRESS', tonLine],
+      hudLines: ['Hyperliquid: set HL_TESTNET_ACCOUNT_ADDRESS', tonLine, ...trustLines],
       error,
     };
   }
@@ -318,7 +450,7 @@ export function buildWalletView(input: WalletViewInput): WalletView {
       ...empty,
       status: 'UNAVAILABLE',
       headerLine: 'WALLET | Hyperliquid data unavailable',
-      hudLines: [clipLine(`Hyperliquid unavailable: ${reason}`), tonLine],
+      hudLines: [clipLine(`Hyperliquid unavailable: ${reason}`), tonLine, ...trustLines],
       error: reason,
     };
   }
@@ -343,7 +475,7 @@ export function buildWalletView(input: WalletViewInput): WalletView {
     positions,
     worstLiqLevel,
     headerLine: walletHeaderLine(accountValueUsd, totalUnrealizedPnlUsd),
-    hudLines: [...(positions.length > 0 ? positions.map((p) => p.hudLine) : ['No open positions']), tonLine],
+    hudLines: [...(positions.length > 0 ? positions.map((p) => p.hudLine) : ['No open positions']), tonLine, ...trustLines],
     error,
   };
 }
