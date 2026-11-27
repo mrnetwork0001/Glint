@@ -22,6 +22,8 @@ import {
   HUD_WRITE_INTERVAL_MS,
   assistLabel,
   clockLabel,
+  describeDraft,
+  protectionLine,
   type AskOutcome,
   type ExecuteOutcome,
   type ExecuteRequest,
@@ -46,7 +48,7 @@ import {
   type ApiResult,
 } from '../src/hud/glint_api.ts';
 import { G2_DISPLAY, hasFirmwareGlyph } from '../src/hud/pretext_layout.ts';
-import type { HydratedSignal, SenderTrackRecord } from '../src/types/glint.ts';
+import type { HydratedSignal, SenderTrackRecord, SmartDraft } from '../src/types/glint.ts';
 import type {
   AskAnswer,
   CallOutcomeEvent,
@@ -54,6 +56,7 @@ import type {
   PriceAlertEvent,
   ThreadAssist,
   WalletPosition,
+  WalletReceivedEvent,
   WalletView,
 } from '../src/types/glint_plus.ts';
 
@@ -2178,5 +2181,192 @@ describe('text write limiter (about 4 container writes per second over Bluetooth
     await vi.advanceTimersByTimeAsync(5_000);
     expect(textWrites(bridge)).toBe(before);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+/* ------------------------------ Trust Wallet ------------------------------ */
+
+function receivedEvent(id: string, over: Partial<WalletReceivedEvent> = {}): WalletReceivedEvent {
+  return {
+    id,
+    chain: 'arbitrum',
+    chainLabel: 'Arbitrum',
+    asset: 'USDC',
+    amount: 180,
+    newBalance: 490,
+    at: Date.now(),
+    hudLine: 'RECEIVED 180 USDC on Arbitrum (Trust)',
+    ...over,
+  };
+}
+
+describe('Trust Wallet on the HUD', () => {
+  it('the wallet frame pages the Trust lines like any other line', async () => {
+    const bridge = new FakeBridge();
+    const base = makeWallet(4); // 4 positions + TON = 5 lines: the Trust lines land on page 2
+    const trustLines = ['Trust $412: 310 USDC arb, 0.04 ETH base', 'Trust: BNB Chain unavailable'];
+    const wallet: WalletView = { ...base, hudLines: [...base.hudLines, ...trustLines] };
+    const hud = makeHud(bridge, { onWallet: async () => ({ ok: true, wallet }) });
+    await hud.init();
+    bridge.menu(2);
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('WALLET');
+    expect(mainLines(bridge)).toHaveLength(5);
+    expect(mainLines(bridge)[4]).toBe('TON 12.50 ($68.75)');
+    expect(bridge.text('ftr')).toMatch(/^SWIPE page 1\/2/);
+    assertFrameFits(bridge);
+    bridge.swipe('down');
+    await wait();
+    expect(mainLines(bridge)).toEqual(trustLines);
+    expect(bridge.text('ftr')).toMatch(/^SWIPE page 2\/2/);
+    assertFrameFits(bridge);
+    bridge.swipe('down');
+    await wait();
+    expect(mainLines(bridge)[4]).toBe('TON 12.50 ($68.75)'); // wraps back to page 1
+    hud.destroy();
+  });
+
+  it('"trust wallet" / "trust balance" / "my trust wallet" open the wallet frame', async () => {
+    for (const phrase of ['trust wallet', 'Trust balance.', 'my trust wallet']) {
+      const bridge = new FakeBridge();
+      const onWallet = vi.fn(async (): Promise<WalletOutcome> => ({ ok: true, wallet: makeWallet(1) }));
+      const hud = makeHud(bridge, { onWallet });
+      await hud.init();
+      await hud.applyVoiceTranscript(phrase, 'STT');
+      expect(hud.getSnapshot().phase).toBe('WALLET');
+      expect(onWallet).toHaveBeenCalledTimes(1);
+      hud.destroy();
+    }
+  });
+
+  it('an incoming payment shows its own frame; tap or double tap goes back; one frame per id', async () => {
+    const bridge = new FakeBridge();
+    const hud = makeHud(bridge);
+    await hud.init();
+    await hud.pushWalletReceived(receivedEvent('wr_1'));
+    let snap = hud.getSnapshot();
+    expect(snap.phase).toBe('WALLET_RECEIVED');
+    expect(snap.walletReceived?.id).toBe('wr_1');
+    expect(bridge.text('hdr')).toBe('RECEIVED | Trust Wallet');
+    const lines = mainLines(bridge);
+    expect(lines[0]).toBe('RECEIVED 180 USDC on Arbitrum (Trust)');
+    expect(lines[1]).toBe('New balance 490 USDC on Arbitrum');
+    expect(lines[2]).toMatch(/^Seen at .+, read from the chain$/);
+    expect(bridge.text('ftr')).toBe('TAP dismiss');
+    assertFrameFits(bridge);
+
+    // Nothing else starts while it is up.
+    await hud.applyVoiceTranscript('Long ETH 250', 'TYPED');
+    expect(hud.getSnapshot().phase).toBe('WALLET_RECEIVED');
+    bridge.tap();
+    await wait();
+    snap = hud.getSnapshot();
+    expect(snap.phase).toBe('GLANCE_READ');
+    expect(snap.walletReceived).toBeNull();
+
+    await hud.pushWalletReceived(receivedEvent('wr_1')); // repeat: ignored
+    expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    await hud.pushWalletReceived({ ...receivedEvent('x'), id: '' });
+    expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    await hud.pushWalletReceived(receivedEvent('wr_2', { asset: 'USDT', chain: 'bsc', chainLabel: 'BNB Chain', hudLine: 'RECEIVED 5 USDT on BNB Chain (Trust)' }));
+    expect(hud.getSnapshot().phase).toBe('WALLET_RECEIVED');
+    bridge.doubleTap();
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    bridge.assertNoViolations();
+    hud.destroy();
+  });
+
+  it('is deferred like a price alert: during the undo countdown and the send, and behind another alert', async () => {
+    const bridge = new FakeBridge();
+    const hud = new GlintHudController({
+      bridge,
+      signals: getInitialHydratedSignals(),
+      pairing: { ...DEFAULT_PAIRING_SESSION },
+      undoTickMs: 15,
+      hudWriteIntervalMs: 0,
+      callbacks: { onExecute: async () => ({ kind: 'NOT_EXECUTED', error: 'HL_ORDER_REJECTED', message: 'could not immediately match' }) },
+    });
+    await hud.init();
+    for (let i = 0; i < 3; i++) {
+      bridge.tap();
+      await wait(2);
+    }
+    expect(hud.getSnapshot().phase).toBe('UNDO_COUNTDOWN');
+    await hud.pushWalletReceived(receivedEvent('wr_7'));
+    expect(hud.getSnapshot().phase).toBe('UNDO_COUNTDOWN');
+    expect(hud.getSnapshot().queuedAlerts).toBe(1);
+    await wait(100);
+    expect(hud.getSnapshot().phase).toBe('WALLET_RECEIVED');
+    bridge.tap();
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('RECEIPT_TOAST'); // the wearer's own result is not lost
+    hud.destroy();
+
+    const b2 = new FakeBridge();
+    const h2 = makeHud(b2);
+    await h2.init();
+    await h2.pushGuardianAlert(guardianAlert());
+    await h2.pushWalletReceived(receivedEvent('wr_8'));
+    expect(h2.getSnapshot().phase).toBe('GUARDIAN_ALERT');
+    expect(b2.text('main')).toContain('1 more alert waiting');
+    b2.doubleTap();
+    await wait();
+    expect(h2.getSnapshot().phase).toBe('WALLET_RECEIVED');
+    h2.destroy();
+  });
+
+  it('busy mode holds it and the catch-up summary shows it', async () => {
+    const bridge = new FakeBridge();
+    const hud = makeHud(bridge);
+    await hud.init();
+    await hud.setBusy(true);
+    await hud.pushWalletReceived(receivedEvent('wr_9'));
+    let snap = hud.getSnapshot();
+    expect(snap.phase).toBe('BUSY');
+    expect(snap.walletReceived).toBeNull();
+    expect(snap.heldReceived).toBe(1);
+    expect(mainLines(bridge)[0]).toBe('Held: 1 payment in');
+    assertFrameFits(bridge);
+    await hud.setBusy(false);
+    snap = hud.getSnapshot();
+    expect(snap.phase).toBe('CATCH_UP');
+    expect(mainLines(bridge)).toEqual(['1 payment in', 'RECEIVED 180 USDC on Arbitrum (Trust)']);
+    assertFrameFits(bridge);
+    bridge.tap();
+    await wait();
+    expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+    expect(hud.getSnapshot().heldReceived).toBe(0);
+    hud.destroy();
+  });
+
+  it('the gate describes a Trust draft and flags an address from the chat', () => {
+    const d: SmartDraft = {
+      id: 3,
+      label: 'x',
+      hudLine: '3. PAY 50 USDC (arb) to 0x1234...5678 via Trust',
+      actionType: 'GRAM_TRANSFER_AND_TG_REPLY',
+      orderSpec: {
+        venue: 'TRUST_WALLET',
+        coin: 'ETH',
+        isBuy: true,
+        notionalUsd: 50,
+        limitPx: 1,
+        markPx: 1,
+        leverage: 1,
+        reduceOnly: false,
+        estimatedSlippageBps: 0,
+        payment: { chain: 'arbitrum', chainLabel: 'Arbitrum', asset: 'USDC', amount: '50', recipient: '0x1234567890AbcdEF1234567890aBcdef12345678', recipientSource: 'MESSAGE' },
+      },
+      telegramReplyText: 'Glint: settling',
+      source: 'AI_PRESET',
+    };
+    expect(describeDraft(d)).toBe('PAY 50 USDC (Arbitrum) to 0x1234...5678 via Trust');
+    expect(protectionLine(d)).toBe('ADDRESS FROM CHAT, check it in Trust Wallet');
+    expect(protectionLine({ ...d, orderSpec: { ...d.orderSpec!, payment: { ...d.orderSpec!.payment!, recipientSource: 'CONFIG' } } })).toBe('TO your configured payee; you sign in Trust Wallet');
+  });
+
+  it('the realtime client subscribes to wallet_received', () => {
+    expect(STREAM_EVENTS).toContain('wallet_received');
   });
 });

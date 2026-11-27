@@ -61,6 +61,8 @@ import type {
   SecondOpinion,
   ThreadAssist,
   WalletPosition,
+  WalletReceivedEvent,
+  WalletTrust,
   WalletView,
 } from './types/glint_plus.ts';
 
@@ -167,6 +169,21 @@ function tonLinks(tonkeeperUrl: string, tonUri: string): string {
     // ignore
   }
   if (/^ton:\/\/transfer\//.test(tonUri)) out.push(`<a href="${esc(tonUri)}">ton:// wallet link</a>`);
+  return out.join(' · ') || 'no valid wallet link';
+}
+
+/** Trust Wallet links built by the server (documented https link + trust:// URI); anything else is dropped. */
+function trustLinks(trustLink: string, trustUri: string): string {
+  const out: string[] = [];
+  try {
+    const u = new URL(trustLink);
+    if (u.protocol === 'https:' && u.hostname === 'link.trustwallet.com' && u.pathname === '/send') {
+      out.push(`<a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">Open in Trust Wallet</a>`);
+    }
+  } catch {
+    // ignore
+  }
+  if (/^trust:\/\/send\?/.test(trustUri)) out.push(`<a href="${esc(trustUri)}">trust:// link</a>`);
   return out.join(' · ') || 'no valid wallet link';
 }
 
@@ -546,7 +563,7 @@ function renderShell(): void {
               'safety',
               `${viewHead('safety', 'Safety checks', {
                 meta: '<p class="vhead__meta" id="safety-src"></p>',
-                lede: 'Nine checks run before anything leaves the glasses. One failure blocks the action.',
+                lede: 'Nine checks run before anything leaves the glasses, plus a balance check on wallet payments. One failure blocks the action.',
               })}
               <div id="safety" aria-live="polite"></div>`
             )}
@@ -714,6 +731,7 @@ const PHASE_NAMES: Record<GlintHudPhase, string> = {
   THREAD: 'Thread summary',
   PRICE_ALERT: 'Price alert',
   CALL_OUTCOME: 'Call result',
+  WALLET_RECEIVED: 'Payment received',
   BUSY: 'Busy mode',
   CATCH_UP: 'While you were busy',
 };
@@ -737,6 +755,7 @@ const PHASE_STEP: Record<GlintHudPhase, number> = {
   THREAD: -1,
   PRICE_ALERT: -1,
   CALL_OUTCOME: -1,
+  WALLET_RECEIVED: -1,
   BUSY: -1,
   CATCH_UP: -1,
 };
@@ -1332,6 +1351,7 @@ function renderOverview(): void {
       : w.status === 'UNAVAILABLE'
         ? `<p class="cell__figure">${quiet('Unavailable')}</p><p class="cell__note"><span class="err">Hyperliquid did not answer.</span> No balances are shown.</p>`
         : `<p class="cell__figure">${quiet('No account set')}</p><p class="cell__note">Hyperliquid testnet. Add an account address on the server to see balances.</p>`;
+  const walletCell = w ? `${wallet}${trustCellNote(w.trust)}` : wallet;
 
   // Latest receipt.
   const r = receipts[0];
@@ -1354,7 +1374,7 @@ function renderOverview(): void {
       ${cell(null, 'On the display', display, 'cell--half')}
       ${cell('safety', 'Alerts and checks', alerts, 'cell--half cell--lines')}
       ${cell('signals', 'Newest signals', feed, 'cell--full')}
-      ${cell('wallet', 'Wallet', wallet, 'cell--half')}
+      ${cell('wallet', 'Wallet', walletCell, 'cell--half')}
       ${cell('receipts', 'Latest receipt', receipt, 'cell--half')}
       ${cell('services', 'Services', services, 'cell--full')}
     </div>`
@@ -1580,12 +1600,14 @@ const CHECK_NAMES: Record<string, string> = {
   PROTECTIVE_TPSL_ATTACHED: 'Stop-loss and take-profit attached',
   DUPLICATE_REPLAY_GUARD: 'Not already sent',
   TELEGRAM_REPLY_SANITY: 'Reply length makes sense',
+  WALLET_BALANCE_COVERS_PAYMENT: 'Wallet balance covers the payment',
 };
 
 const VENUE_NAMES: Record<string, string> = {
   HYPERLIQUID_TESTNET: 'Hyperliquid testnet',
   POLYMARKET_PAPER: 'Polymarket paper trade',
   GRAM_WALLET_TON: 'TON wallet link, you sign',
+  TRUST_WALLET: 'Trust Wallet link, you sign',
   TELEGRAM_ONLY: 'Telegram reply only',
 };
 
@@ -1606,13 +1628,19 @@ function describeDraftPlain(d: SmartDraft): string {
     case 'POLY_PAPER_AND_TG_REPLY':
       return `Paper bet <span class="mono">${usd(o?.notionalUsd, 0)}</span> on ${o?.isBuy ? 'yes' : 'no'}. No real money`;
     case 'GRAM_TRANSFER_AND_TG_REPLY':
+      if (o?.venue === 'TRUST_WALLET' && o.payment) {
+        const p = o.payment;
+        return `Trust Wallet link for <span class="mono">${esc(p.amount)} ${esc(p.asset)}</span> on ${esc(p.chainLabel)} to <span class="mono" title="${esc(p.recipient ?? '')}">${esc(p.recipient ? shortAddress(p.recipient) : 'no recipient')}</span>${
+          p.recipientSource === 'MESSAGE' ? ' <span class="warn">(address from the chat: check it)</span>' : ''
+        }. You sign in Trust Wallet`;
+      }
       return `TON payment link for <span class="mono">${esc(o?.notionalUsd)}</span>. You sign in your own wallet`;
     default:
       return 'Telegram reply only, no order';
   }
 }
 
-/** The nine checks as a table, numbered and with their ids, as in the landing page's Table 3.2. */
+/** The checks as a table (nine, plus the balance check on a Trust Wallet payment), numbered and with their ids, as in the landing page's Table 3.2. */
 function checksTable(rows: Array<{ id: string; name: string; detail: string; result: 'pass' | 'fail' | 'none' }>): string {
   const word = { pass: 'Pass', fail: 'Fail', none: 'Not run' };
   return `<div class="table-wrap"><table class="checks">
@@ -1894,6 +1922,108 @@ function positionsTable(w: WalletView): string {
   <p class="caption">Liquidation meter. A full bar is ${LIQ_METER.fullAtPct}% or more from the liquidation price; an empty one is at it. The brackets are the same meter as the glasses print it.</p>`;
 }
 
+const TRUST_ENV = '<code>GLINT_TRUST_WALLET_ADDRESS</code>';
+
+/** One line for the Overview wallet cell: the Trust Wallet total, or why there is none. */
+function trustCellNote(t: WalletTrust | undefined): string {
+  if (!t) return '';
+  if (t.status === 'NOT_CONFIGURED') return `<p class="cell__note">Trust Wallet not set. Add ${TRUST_ENV} on the server.</p>`;
+  if (t.status === 'UNAVAILABLE') return `<p class="cell__note"><span class="err">Trust Wallet could not be read.</span> No balances are shown.</p>`;
+  const total = t.totalUsd === null ? 'no priced balance' : `<span class="mono">${t.totalUsdComplete ? '' : '≥ '}${dollars(t.totalUsd)}</span>`;
+  const live = t.chains.filter((c) => c.status === 'LIVE').length;
+  return `<p class="cell__note">Trust Wallet ${total} · ${live} of ${t.chains.length} chains read${t.status === 'PARTIAL' ? ' · <span class="err">some chains did not answer</span>' : ''}</p>`;
+}
+
+function tokenAmount(n: number): string {
+  if (!Number.isFinite(n)) return 'n/a';
+  return n.toLocaleString('en-US', { maximumFractionDigits: n >= 1 ? 4 : 8 });
+}
+
+/** Per chain and asset: balance, USD value, block and status, exactly as the chains returned them. */
+function trustTable(t: WalletTrust): string {
+  const cell = (label: string, html: string, cls = '') => `<td data-label="${label}"${cls ? ` class="${cls}"` : ''}>${html}</td>`;
+  const rows = t.chains
+    .flatMap((c) => {
+      const live = c.status === 'LIVE';
+      const statusTag = `<span class="tag ${live ? 'tag--ok' : 'tag--bad'}">${live ? 'Live' : 'Unavailable'}</span>`;
+      const block = c.blockNumber === null ? '<span class="muted">n/a</span>' : esc(c.blockNumber.toLocaleString('en-US'));
+      if (!live) {
+        return [
+          `<tr class="is-alert">
+            <th scope="row" class="ledger__what">${esc(c.label)}</th>
+            ${cell('Asset', '<span class="muted">all</span>')}
+            ${cell('Balance', '<span class="muted">not read</span>', 'num mono')}
+            ${cell('USD', '<span class="muted">n/a</span>', 'num mono')}
+            ${cell('Block', block, 'num mono')}
+            ${cell('Status', `${statusTag} <span class="err">${esc(c.error ?? 'no answer')}</span>`)}
+          </tr>`,
+        ];
+      }
+      const held = c.holdings.map(
+        (h) => `<tr>
+          <th scope="row" class="ledger__what">${esc(c.label)}</th>
+          ${cell('Asset', `${esc(h.asset)}${h.decimalsSource === 'KNOWN' && !h.native ? ' <span class="muted">(decimals from token list)</span>' : ''}`)}
+          ${cell('Balance', `<span title="${esc(h.balanceUnits)} base units, ${esc(h.decimals)} decimals">${esc(tokenAmount(h.balance))}</span>`, 'num mono')}
+          ${cell('USD', h.usdValue === null ? '<span class="muted">no price</span>' : dollars(h.usdValue), 'num mono')}
+          ${cell('Block', block, 'num mono')}
+          ${cell('Status', statusTag)}
+        </tr>`
+      );
+      const missing = c.missing.map(
+        (a) => `<tr class="is-alert">
+          <th scope="row" class="ledger__what">${esc(c.label)}</th>
+          ${cell('Asset', esc(a))}
+          ${cell('Balance', '<span class="muted">not read</span>', 'num mono')}
+          ${cell('USD', '<span class="muted">n/a</span>', 'num mono')}
+          ${cell('Block', block, 'num mono')}
+          ${cell('Status', '<span class="tag tag--bad">Not read</span>')}
+        </tr>`
+      );
+      return [...held, ...missing];
+    })
+    .join('');
+  return `<div class="table-wrap"><table class="ledger ledger--positions ledger--trust">
+    <caption>Trust Wallet, read from each chain (one Multicall3 call per chain, so one block per chain)</caption>
+    <thead><tr>
+      <th scope="col">Chain</th><th scope="col">Asset</th><th scope="col" class="num">Balance</th><th scope="col" class="num">USD</th><th scope="col" class="num">Block</th><th scope="col">Status</th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>
+  <p class="caption">USDC and USDT are valued at $1; ETH and BNB at the Hyperliquid testnet mark, or not at all without one. ${
+    t.chains.flatMap((c) => c.notes.map((n) => `${esc(c.label)}: ${esc(n)}.`)).join(' ')
+  }</p>`;
+}
+
+/** Incoming Trust Wallet payments seen since the server started, newest first. */
+function receivedTable(list: WalletReceivedEvent[]): string {
+  if (list.length === 0) return `<p class="empty">No incoming USDC or USDT seen since the server started. The server compares each chain's balance with its previous read.</p>`;
+  return `<div class="table-wrap"><table class="ledger ledger--price">
+    <caption>Incoming payments, newest first</caption>
+    <thead><tr><th scope="col">Seen</th><th scope="col">Amount</th><th scope="col">Chain</th><th scope="col" class="num">New balance</th></tr></thead>
+    <tbody>${list
+      .map(
+        (e) => `<tr>
+          <td class="ledger__fired"><time class="mono" datetime="${esc(new Date(e.at).toISOString())}">${esc(new Date(e.at).toLocaleTimeString())}</time></td>
+          <th scope="row" class="ledger__what mono">+${esc(tokenAmount(e.amount))} ${esc(e.asset)}</th>
+          <td>${esc(e.chainLabel)}</td>
+          <td class="num mono">${esc(tokenAmount(e.newBalance))} ${esc(e.asset)}</td>
+        </tr>`
+      )
+      .join('')}</tbody>
+  </table></div>`;
+}
+
+function trustSection(t: WalletTrust | undefined): string {
+  if (!t) return '';
+  const head = (body: string) => `<div class="subsec">${sub('Trust Wallet')}${body}</div>`;
+  if (t.status === 'NOT_CONFIGURED') return head(`<p class="empty">No Trust Wallet address set. Add your public address as ${TRUST_ENV} on the server; Glint reads Ethereum, Arbitrum, Base and BNB Chain.</p>`);
+  const addr = t.address ? `<p class="caption"><span class="mono" title="${esc(t.address)}">${esc(shortAddress(t.address))}</span> · ${t.totalUsd === null ? 'no priced balance' : `total <span class="mono">${t.totalUsdComplete ? '' : '≥ '}${dollars(t.totalUsd)}</span>${t.totalUsdComplete ? '' : ' (a chain, a token or a price is missing)'}`}</p>` : '';
+  if (t.status === 'UNAVAILABLE' && t.chains.length === 0) {
+    return head(`<p class="empty"><span class="err">Trust Wallet could not be read.</span> ${esc(t.error ?? 'No reason given')}. No balances are shown.</p>`);
+  }
+  return head(`${addr}${trustTable(t)}${receivedTable(t.received)}`);
+}
+
 /** 6: account figures, positions with the liquidation meter, TON balance. Honest when something is not set. */
 function renderWallet(): void {
   const meta = $('wallet-meta');
@@ -1953,6 +2083,7 @@ function renderWallet(): void {
         </tbody>
       </table>
       <div class="wallet__positions">${positionsTable(w)}</div>
+      ${trustSection(w.trust)}
     </div>`
   );
   refreshChrome();
@@ -2093,7 +2224,11 @@ function renderReceipts(): void {
               } · ${explorerLink(r.explorerUrl, explorerRef(r.txHash, r.explorerUrl))}`
             : r.paper
               ? `${polymarketLink(r.paper.url, r.paper.question)} · ${esc(r.paper.side === 'YES' ? 'Yes' : 'No')} at <span class="mono">${esc(r.paper.priceCents)}¢</span> · paper trade, no real bet`
-              : r.ton
+              : r.trust
+                ? `Trust Wallet link ready · <span class="mono">${esc(r.trust.amount)} ${esc(r.trust.asset)}</span> on ${esc(r.trust.chainLabel)} to <span class="mono" title="${esc(r.trust.recipientAddress)}">${esc(shortAddress(r.trust.recipientAddress))}</span>${
+                    r.trust.recipientSource === 'MESSAGE' ? ' (address from the chat)' : ''
+                  } · ${r.trust.dmDelivered ? 'sent to your Telegram DMs' : 'not sent to your DMs'}`
+                : r.ton
                 ? `TON link ready · ${r.ton.dmDelivered ? 'sent to your Telegram DMs' : 'not sent to your DMs'}`
                 : 'Telegram only';
           return `<tr class="${bad ? 'is-alert' : ''}">
@@ -2103,6 +2238,7 @@ function renderReceipts(): void {
             <td class="ledger__detail">
               <p>${venue}</p>
               ${r.ton ? `<p>${tonLinks(r.ton.tonkeeperUrl, r.ton.tonUri)}</p>` : ''}
+              ${r.trust ? `<p>${trustLinks(r.trust.trustLink, r.trust.trustUri)}</p>` : ''}
               <p class="ledger__tg">${telegramLine(r)}</p>
               ${r.warnings.length ? `<p class="warn">${esc(r.warnings.join(' · '))}</p>` : ''}
             </td>
@@ -2234,6 +2370,13 @@ function serviceItems(): ServiceItem[] | null {
   const guardian = i.guardian ?? {};
   const assistant = ((health.assistant ?? i.assistant) ?? {}) as { provider?: string; model?: string | null };
   const tonWallet = ((health.tonWallet ?? i.tonWallet) ?? {}) as { configured?: boolean };
+  const trustWallet = ((health.trustWallet ?? i.trustWallet) ?? {}) as {
+    configured?: boolean;
+    status?: string;
+    chains?: Record<string, string>;
+    recipientConfigured?: boolean;
+    recipientError?: string | null;
+  };
   const usesModel = assistant.provider === 'CLAUDE' || assistant.provider === 'GROQ' || assistant.provider === 'ZEROG';
   const env = (name: string) => `<code>${name}</code>`;
   return [
@@ -2288,6 +2431,22 @@ function serviceItems(): ServiceItem[] | null {
       detail: tonWallet.configured
         ? 'Your own wallet address is set. Its balance is read for the Wallet view, nothing more.'
         : `No wallet address. Set ${env('GLINT_TON_WALLET_ADDRESS')} on the server to see the balance in the Wallet view.`,
+    },
+    {
+      name: 'Trust Wallet',
+      dot: !trustWallet.configured ? 'idle' : trustWallet.status === 'LIVE' ? 'ok' : trustWallet.status === 'PARTIAL' || trustWallet.status === 'NOT_READ' ? 'warn' : 'bad',
+      state: !trustWallet.configured ? 'Not set' : trustWallet.status === 'LIVE' ? 'All chains read' : trustWallet.status === 'PARTIAL' ? 'Some chains down' : trustWallet.status === 'NOT_READ' ? 'Not read yet' : 'Unavailable',
+      detail: `${
+        trustWallet.configured
+          ? `Your own address is set. Balances are read from the chains for the Wallet view and the payment check.${
+              Object.keys(trustWallet.chains ?? {}).length
+                ? ` ${Object.entries(trustWallet.chains ?? {})
+                    .map(([c, st]) => `${esc(c)} <span class="${st === 'LIVE' ? 'ok' : 'err'}">${st === 'LIVE' ? 'live' : 'down'}</span>`)
+                    .join(' · ')}`
+                : ''
+            }`
+          : `No wallet address. Set ${env('GLINT_TRUST_WALLET_ADDRESS')} (your public 0x address) on the server.`
+      } ${trustWallet.recipientError ? `<span class="err">${esc(trustWallet.recipientError)}</span>` : trustWallet.recipientConfigured ? 'Default payee set.' : 'Payment links need a 0x address in the message, or a default payee on the server.'}`,
     },
     {
       name: 'Position alerts',
@@ -2532,6 +2691,14 @@ function onStreamEvent(event: string, data: unknown): void {
       const o = data as CallOutcomeEvent;
       applyOutcomes([o]);
       void hud.pushCallOutcome(o);
+      break;
+    }
+    case 'wallet_received': {
+      // A stablecoin balance of the wearer's Trust Wallet went up: the glasses show it (or hold it
+      // while busy), and the Wallet view reads the list again.
+      const e = data as WalletReceivedEvent;
+      void hud.pushWalletReceived(e);
+      void loadWallet();
       break;
     }
     case 'alerts':

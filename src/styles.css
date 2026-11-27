@@ -2330,6 +2330,11 @@ tbody th {
   white-space: nowrap;
 }
 
+/* Trust Wallet table: same layout as positions; the status cell can carry an RPC error, so it wraps. */
+.ledger--trust td:last-child {
+  white-space: normal;
+}
+
 /* ---- Safety checks ---- */
 
 .draft-line {

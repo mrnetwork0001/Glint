@@ -42,7 +42,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Act',
     items: [
-      { id: 'safety', label: 'Safety checks', short: 'Checks', about: 'The nine checks before anything is sent' },
+      { id: 'safety', label: 'Safety checks', short: 'Checks', about: 'The nine checks before anything is sent, plus a balance check on wallet payments' },
       { id: 'receipts', label: 'Receipts', unit: 'from the server', about: 'What was sent, and what came back' },
     ],
   },

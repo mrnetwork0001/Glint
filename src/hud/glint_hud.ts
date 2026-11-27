@@ -30,6 +30,7 @@ import { BUSY_OFF, busyExpired, HELD_SUMMARY_MAX_LINES, isUrgentAlert, startBusy
 import { defaultReplayKey, evaluateSafetyGate } from '../domain/safety_gate.ts';
 import { callVerdictForSignal, verdictNamesCaller } from '../domain/call_verdict.ts';
 import { compileVoiceCommand } from '../domain/voice_compiler.ts';
+import { formatTokenAmount } from '../domain/wallet_view.ts';
 import { classifyVoiceIntent } from '../domain/voice_intent.ts';
 import type { GuardianAlert } from '../domain/position_guardian.ts';
 import type {
@@ -49,6 +50,7 @@ import type {
   HeldSummary,
   PriceAlert,
   PriceAlertEvent,
+  WalletReceivedEvent,
   ThreadAssist,
   WalletView,
 } from '../types/glint_plus.ts';
@@ -91,6 +93,8 @@ export type GlintHudPhase =
   | 'PRICE_ALERT'
   /** A call the wearer acted on has been graded: how it went, and the caller's record after it. */
   | 'CALL_OUTCOME'
+  /** A stablecoin balance of the wearer's Trust Wallet address went up (incoming payment notice). */
+  | 'WALLET_RECEIVED'
   /** Busy mode's quiet frame / the "while you were busy" summary shown when it ends. */
   | 'BUSY'
   | 'CATCH_UP';
@@ -241,6 +245,10 @@ export interface HudSnapshot {
   callOutcome: CallOutcomeEvent | null;
   /** Graded calls held back by busy mode (they are part of `held.hudLines`). */
   heldOutcomes: number;
+  /** The incoming Trust Wallet payment on screen (WALLET_RECEIVED phase), else null. */
+  walletReceived: WalletReceivedEvent | null;
+  /** Incoming payment notices held back by busy mode (they are part of `held.hudLines`). */
+  heldReceived: number;
   /** Plain sentence of the notice on screen (`toast.kind === 'NOTICE'`), else null. */
   notice: string | null;
 }
@@ -299,7 +307,8 @@ interface PendingAction {
 type QueuedInterrupt =
   | { kind: 'GUARDIAN'; alert: HudGuardianAlert }
   | { kind: 'PRICE'; event: PriceAlertEvent }
-  | { kind: 'OUTCOME'; event: CallOutcomeEvent };
+  | { kind: 'OUTCOME'; event: CallOutcomeEvent }
+  | { kind: 'RECEIVED'; event: WalletReceivedEvent };
 type RawFrame = { header: string; lines: string[]; footer: string };
 
 const MAX_SIGNALS = 50;
@@ -352,6 +361,7 @@ const NO_ACTION_PHASES: ReadonlySet<GlintHudPhase> = new Set([
   'GUARDIAN_ALERT',
   'PRICE_ALERT',
   'CALL_OUTCOME',
+  'WALLET_RECEIVED',
   'ASKING',
   'THREAD_LOADING',
 ]);
@@ -434,15 +444,34 @@ export function describeDraft(draft: SmartDraft): string {
     case 'POLY_PAPER_AND_TG_REPLY':
       return `POLYMARKET PAPER ${o?.isBuy ? 'YES' : 'NO'} $${o?.notionalUsd} (no real bet)`;
     case 'GRAM_TRANSFER_AND_TG_REPLY':
+      if (o?.venue === 'TRUST_WALLET' && o.payment) return trustPayLine(o.payment);
       return `TON WALLET LINK ${o?.notionalUsd} (you sign in your wallet)`;
     default:
       return 'TELEGRAM REPLY ONLY (no order)';
   }
 }
 
+/** "PAY 50 USDC (Arbitrum) to 0x12ab...9f3c via Trust", shortened in steps to 50 characters. */
+function trustPayLine(p: NonNullable<NonNullable<SmartDraft['orderSpec']>['payment']>): string {
+  const to = p.recipient ? shortHex(p.recipient) : 'no recipient';
+  const candidates = [
+    `PAY ${p.amount} ${p.asset} (${p.chainLabel}) to ${to} via Trust`,
+    `PAY ${p.amount} ${p.asset} (${p.chainLabel}) to ${to}`,
+    `PAY ${p.amount} ${p.asset} to ${to} via Trust`,
+  ];
+  return candidates.find((c) => c.length <= 50) ?? candidates[candidates.length - 1].slice(0, 50);
+}
+
 /** Second gate line: the protection that will be attached, or the reply text. */
 export function protectionLine(draft: SmartDraft): string {
   const o = draft.orderSpec;
+  if (o?.venue === 'TRUST_WALLET' && o.payment) {
+    // A chat-supplied address is flagged on the gate: the wearer must look at it before signing.
+    if (!o.payment.recipient) return 'NO RECIPIENT: set GLINT_TRUST_RECIPIENT_ADDRESS';
+    return o.payment.recipientSource === 'MESSAGE'
+      ? 'ADDRESS FROM CHAT, check it in Trust Wallet'
+      : 'TO your configured payee; you sign in Trust Wallet';
+  }
   if (draft.actionType === 'HL_ORDER_AND_TG_REPLY' && o) {
     const tpPct = o.takeProfitPct;
     const slPct = o.stopLossPct;
@@ -622,6 +651,11 @@ export class GlintHudController {
   private callOutcomeQueue: CallOutcomeEvent[] = [];
   private heldOutcomes: CallOutcomeEvent[] = [];
   private seenOutcomeIds = new Set<string>();
+  /** An incoming Trust Wallet payment on screen / waiting / held by busy mode. */
+  private walletReceived: WalletReceivedEvent | null = null;
+  private receivedQueue: WalletReceivedEvent[] = [];
+  private heldReceived: WalletReceivedEvent[] = [];
+  private seenReceivedIds = new Set<string>();
 
   private wallet: WalletView | null = null;
   private walletError: AssistFailure | null = null;
@@ -867,6 +901,8 @@ export class GlintHudController {
       priceAlert: this.priceAlert,
       callOutcome: this.callOutcome,
       heldOutcomes: this.heldOutcomes.length,
+      walletReceived: this.walletReceived,
+      heldReceived: this.heldReceived.length,
       notice: this.toast?.kind === 'NOTICE' ? this.toast.message : null,
     };
   }
@@ -1010,6 +1046,28 @@ export class GlintHudController {
       return;
     }
     await this.presentInterrupt({ kind: 'OUTCOME', event: e }, true);
+  }
+
+  /**
+   * A stablecoin balance of the wearer's Trust Wallet address went up (`wallet_received` realtime
+   * event). Same rules as a price alert: never over a countdown, a send, a voice capture, a
+   * question on its way or another alert (it waits in the queue); held while busy. One frame per id.
+   */
+  async pushWalletReceived(e: WalletReceivedEvent): Promise<void> {
+    const id = e?.id;
+    if (typeof id !== 'string' || !id || this.seenReceivedIds.has(id)) return;
+    this.seenReceivedIds.add(id);
+    if (this.busy.enabled) {
+      this.heldReceived.push(e);
+      await this.refreshHudContainers(false);
+      return;
+    }
+    if (this.interruptBlocked()) {
+      this.receivedQueue.push(e);
+      await this.refreshHudContainers(false);
+      return;
+    }
+    await this.presentInterrupt({ kind: 'RECEIVED', event: e }, true);
   }
 
   /**
@@ -1289,6 +1347,7 @@ export class GlintHudController {
         return;
       case 'PRICE_ALERT':
       case 'CALL_OUTCOME':
+      case 'WALLET_RECEIVED':
         await this.dismissInterrupt();
         return;
       case 'RECEIPT_TOAST':
@@ -1324,7 +1383,7 @@ export class GlintHudController {
       return;
     }
     if (this.phase === 'EXECUTING') return; // already sent: cannot be undone from here
-    if (this.phase === 'GUARDIAN_ALERT' || this.phase === 'PRICE_ALERT' || this.phase === 'CALL_OUTCOME') {
+    if (this.phase === 'GUARDIAN_ALERT' || this.phase === 'PRICE_ALERT' || this.phase === 'CALL_OUTCOME' || this.phase === 'WALLET_RECEIVED') {
       await this.dismissInterrupt();
       return;
     }
@@ -1715,13 +1774,20 @@ export class GlintHudController {
   private heldSummary(): HeldSummary {
     const held = summarizeHeld({ signals: [...this.heldSignals.values()], alerts: this.heldAlerts, priceAlerts: this.heldPriceAlerts });
     const n = this.heldOutcomes.length;
-    if (n === 0) return held;
+    const r = this.heldReceived.length;
+    if (n === 0 && r === 0) return held;
     const others = held.signals + held.alerts + held.priceAlerts > 0;
-    const totals = [others ? held.hudLines[0] : '', plural(n, 'result')].filter((l) => l.length > 0).join(' | ');
-    const newest = [...this.heldOutcomes].sort((a, b) => b.at - a.at)[0];
+    const totals = [others ? held.hudLines[0] : '', n > 0 ? plural(n, 'result') : '', r > 0 ? plural(r, 'payment in') : '']
+      .filter((l) => l.length > 0)
+      .join(' | ');
+    // Results first (they are about an order the wearer placed), then the newest incoming payment.
+    const newestOutcome = n > 0 ? [...this.heldOutcomes].sort((a, b) => b.at - a.at)[0].hudLine : '';
+    const newestReceived = r > 0 ? [...this.heldReceived].sort((a, b) => b.at - a.at)[0].hudLine : '';
     return {
       ...held,
-      hudLines: [totals.slice(0, HELD_LINE_MAX), newest.hudLine, ...(others ? held.hudLines.slice(1) : [])].slice(0, HELD_SUMMARY_MAX_LINES),
+      hudLines: [totals.slice(0, HELD_LINE_MAX), newestOutcome, newestReceived, ...(others ? held.hudLines.slice(1) : [])]
+        .filter((l, i) => i === 0 || l.length > 0)
+        .slice(0, HELD_SUMMARY_MAX_LINES),
     };
   }
 
@@ -1797,7 +1863,7 @@ export class GlintHudController {
       this.busy = BUSY_OFF;
       this.busyRestored = false;
       this.clearBusyTimer();
-      this.catchUp = summary.signals + summary.alerts + summary.priceAlerts + this.heldOutcomes.length > 0 ? summary : null;
+      this.catchUp = summary.signals + summary.alerts + summary.priceAlerts + this.heldOutcomes.length + this.heldReceived.length > 0 ? summary : null;
     }
     if (takeDisplay) {
       if (this.micActive) await this.stopMic();
@@ -1821,6 +1887,7 @@ export class GlintHudController {
     this.heldAlerts = [];
     this.heldPriceAlerts = [];
     this.heldOutcomes = [];
+    this.heldReceived = [];
     this.heldSignals.clear();
     this.catchUp = null;
     await this.goHome();
@@ -2007,12 +2074,12 @@ export class GlintHudController {
   /* --------------------------- guardian + price alerts ---------------------- */
 
   private queuedCount(): number {
-    return this.alertQueue.length + this.priceAlertQueue.length + this.callOutcomeQueue.length;
+    return this.alertQueue.length + this.priceAlertQueue.length + this.callOutcomeQueue.length + this.receivedQueue.length;
   }
 
   /** True while an alert must wait: another alert is up, or an action is in flight. */
   private interruptBlocked(): boolean {
-    return Boolean(this.guardianAlert || this.priceAlert || this.callOutcome) || ALERT_DEFER_PHASES.has(this.phase);
+    return Boolean(this.guardianAlert || this.priceAlert || this.callOutcome || this.walletReceived) || ALERT_DEFER_PHASES.has(this.phase);
   }
 
   /** Next queued alert: guardian alerts first, results last. While busy only urgent ones; the rest become held. */
@@ -2024,11 +2091,15 @@ export class GlintHudController {
       this.priceAlertQueue = [];
       this.heldOutcomes.push(...this.callOutcomeQueue);
       this.callOutcomeQueue = [];
+      this.heldReceived.push(...this.receivedQueue);
+      this.receivedQueue = [];
     }
     const alert = this.alertQueue.shift();
     if (alert) return { kind: 'GUARDIAN', alert };
     const event = this.priceAlertQueue.shift();
     if (event) return { kind: 'PRICE', event };
+    const received = this.receivedQueue.shift();
+    if (received) return { kind: 'RECEIVED', event: received };
     const outcome = this.callOutcomeQueue.shift();
     return outcome ? { kind: 'OUTCOME', event: outcome } : null;
   }
@@ -2047,7 +2118,9 @@ export class GlintHudController {
     this.guardianAlert = next.kind === 'GUARDIAN' ? next.alert : null;
     this.priceAlert = next.kind === 'PRICE' ? next.event : null;
     this.callOutcome = next.kind === 'OUTCOME' ? next.event : null;
-    this.phase = next.kind === 'GUARDIAN' ? 'GUARDIAN_ALERT' : next.kind === 'PRICE' ? 'PRICE_ALERT' : 'CALL_OUTCOME';
+    this.walletReceived = next.kind === 'RECEIVED' ? next.event : null;
+    this.phase =
+      next.kind === 'GUARDIAN' ? 'GUARDIAN_ALERT' : next.kind === 'PRICE' ? 'PRICE_ALERT' : next.kind === 'RECEIVED' ? 'WALLET_RECEIVED' : 'CALL_OUTCOME';
     await this.refreshHudContainers(false);
   }
 
@@ -2062,6 +2135,7 @@ export class GlintHudController {
     this.guardianAlert = null;
     this.priceAlert = null;
     this.callOutcome = null;
+    this.walletReceived = null;
     const next = this.takeNextInterrupt();
     if (next) {
       await this.presentInterrupt(next, false);
@@ -2142,6 +2216,9 @@ export class GlintHudController {
         break;
       case 'CALL_OUTCOME':
         if (this.callOutcome) return this.callOutcomeFrame(this.callOutcome);
+        break;
+      case 'WALLET_RECEIVED':
+        if (this.walletReceived) return this.walletReceivedFrame(this.walletReceived);
         break;
       case 'RECEIPT_TOAST':
         if (this.toast) return this.toastFrame(this.toast);
@@ -2472,6 +2549,20 @@ export class GlintHudController {
     };
   }
 
+  /** An incoming payment, read from the chain: what came in, the new balance, when it was seen. */
+  private walletReceivedFrame(e: WalletReceivedEvent): RawFrame {
+    return {
+      header: 'RECEIVED | Trust Wallet',
+      lines: [
+        e.hudLine,
+        `New balance ${formatTokenAmount(e.newBalance)} ${e.asset} on ${e.chainLabel}`,
+        `Seen at ${clockLabel(e.at, this.now())}, read from the chain`,
+        this.queuedCount() > 0 ? `${plural(this.queuedCount(), 'more alert')} waiting` : '',
+      ].filter((l) => l.length > 0),
+      footer: hints('TAP dismiss'),
+    };
+  }
+
   private questionLine(): string {
     const how = this.askSource === 'STT' ? 'VOICE' : 'TYPED';
     return `${how} Q: "${this.askQuestion}"`;
@@ -2528,7 +2619,7 @@ export class GlintHudController {
 
   private busyFrame(): RawFrame {
     const held = this.heldSummary();
-    const total = held.signals + held.alerts + held.priceAlerts + this.heldOutcomes.length;
+    const total = held.signals + held.alerts + held.priceAlerts + this.heldOutcomes.length + this.heldReceived.length;
     const until = this.busy.until;
     return {
       header: 'BUSY MODE | urgent alerts only',
@@ -2653,6 +2744,19 @@ export class GlintHudController {
       return {
         header: 'PAPER ONLY | POLYMARKET (no real bet)',
         lines: [`${r.paper.side} $${r.paper.notionalUsd} @ ${r.paper.priceCents}c (live odds)`, r.paper.question, tg, 'Logged only; nothing was sent to Polymarket.'],
+        footer: back,
+      };
+    }
+    if (r.status === 'LINK_READY' && r.trust) {
+      return {
+        header: 'TRUST WALLET LINK READY | sign in Trust',
+        lines: [
+          r.trust.hudLine,
+          r.trust.recipientSource === 'MESSAGE' ? 'Address came from the chat: check it.' : 'Pays your configured payee.',
+          r.trust.dmDelivered ? 'Link sent to your Telegram DM.' : 'Open the link from the phone companion.',
+          tg,
+          'Non-custodial: nothing moves until you sign.',
+        ],
         footer: back,
       };
     }

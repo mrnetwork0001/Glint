@@ -382,7 +382,8 @@ export interface RealtimeOptions {
 
 /**
  * `price_alert` = a PriceAlertEvent (an alert fired); `alerts` = `{ alerts: PriceAlert[] }` after any
- * change of the list; `call_outcome` = a CallOutcomeEvent (a call the wearer acted on was graded).
+ * change of the list; `call_outcome` = a CallOutcomeEvent (a call the wearer acted on was graded);
+ * `wallet_received` = a WalletReceivedEvent (a stablecoin balance of the wearer's Trust Wallet went up).
  */
 export const STREAM_EVENTS = [
   'hello',
@@ -395,6 +396,7 @@ export const STREAM_EVENTS = [
   'price_alert',
   'alerts',
   'call_outcome',
+  'wallet_received',
 ] as const;
 
 /**
