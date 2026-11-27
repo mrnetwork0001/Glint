@@ -5,6 +5,7 @@ import type {
   SafetyGateEvaluation,
   SmartDraft,
 } from '../types/glint.ts';
+import type { WalletPaymentCheck } from '../types/glint_plus.ts';
 
 export interface SafetyBoundsConfig {
   maxNotionalUsd: number;
@@ -86,6 +87,11 @@ export function evaluateSafetyGate(params: {
    * Defaults to hydrated.hyperliquid.openPosition when that context is for the order's coin.
    */
   openPositionLeverage?: number | null;
+  /**
+   * Trust Wallet payments only: the wearer's balance of the paid token on the paid chain, read by
+   * the SERVER. Absent on the client (preview): the check then passes as "not checked".
+   */
+  walletPayment?: WalletPaymentCheck | null;
 }): SafetyGateEvaluation {
   const startNs = typeof performance !== 'undefined' ? performance.now() : 0;
   const cfg: SafetyBoundsConfig = tightenBounds(params.bounds);
@@ -96,7 +102,7 @@ export function evaluateSafetyGate(params: {
   const isReduceOnly = Boolean(isPerp && order?.reduceOnly);
 
   // 1. Venue must be testnet, paper, a non-custodial wallet link, or Telegram only
-  const allowedVenues = ['HYPERLIQUID_TESTNET', 'POLYMARKET_PAPER', 'GRAM_WALLET_TON', 'TELEGRAM_ONLY'];
+  const allowedVenues = ['HYPERLIQUID_TESTNET', 'POLYMARKET_PAPER', 'GRAM_WALLET_TON', 'TRUST_WALLET', 'TELEGRAM_ONLY'];
   const venue = order?.venue ?? 'TELEGRAM_ONLY';
   const venueAllowed = allowedVenues.includes(venue);
   checks.push({
@@ -252,6 +258,26 @@ export function evaluateSafetyGate(params: {
       ? `Reply (${replyLen} chars) ready for ${hydrated.signal.chatTitle}`
       : `Invalid Telegram reply length (${replyLen})`,
   });
+
+  // 10. Wallet payments only (Trust Wallet links): the wearer's LIVE balance must cover the amount.
+  //     Every other draft keeps exactly the nine checks above. An unknown balance passes and says
+  //     why: the wallet itself refuses an overdraft, so the check only saves a pointless signature.
+  if (order?.venue === 'TRUST_WALLET') {
+    const w = params.walletPayment ?? null;
+    let passed = true;
+    let detail: string;
+    if (!w) {
+      detail = 'balance not checked: preview (the server reads the balance before sending)';
+    } else if (w.balanceUnits === null) {
+      detail = `balance not checked: ${w.unknownReason ?? 'balance unavailable'}`;
+    } else if (w.balanceUnits < w.amountUnits) {
+      passed = false;
+      detail = `TRUST BALANCE ${w.balanceText ?? '?'} ${w.asset} < ${w.amountText} ${w.asset} on ${w.chainLabel}`;
+    } else {
+      detail = `Trust balance ${w.balanceText ?? '?'} ${w.asset} >= ${w.amountText} ${w.asset} on ${w.chainLabel}`;
+    }
+    checks.push({ id: 'WALLET_BALANCE_COVERS_PAYMENT', name: 'Wallet Balance Covers Payment', passed, detail });
+  }
 
   const failed = checks.find((c) => !c.passed);
   const elapsedUs =
