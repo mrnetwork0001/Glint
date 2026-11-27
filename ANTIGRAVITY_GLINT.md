@@ -5,7 +5,7 @@
 > **Build Window:** November 23 – November 29, 2026 @ 23:59 GMT+4 (Dubai)  
 > **Demo Day:** December 3, 2026 @ Daos Hub, Dubai  
 > **Entered Tracks:** Track 01 (Messaging & News: Telegram) + Track 02 (Crypto & DeFi: Hyperliquid, Polymarket, Gram Wallet) + Special Prize (Best Telegram Integration)  
-> **Presented for (positioning updated Nov 25):** the Exchanges and AI Assistants categories  
+> **Presented for (positioning updated Nov 25):** track 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON) with track 01 Messaging & News (Telegram) as the second track  
 > **Core Stack:** `@evenrealities/even_hub_sdk` (`v0.0.16`) + `@evenrealities/pretext` (`v0.1.4`) + `@evenrealities/evenhub-cli` (`v0.2.0`) + `@evenrealities/evenhub-simulator` (`v0.9.5`) + `@maticsh/testing` (`v0.2.0`) + TypeScript + Vite + Node.js Backend Proxy  
 
 ---

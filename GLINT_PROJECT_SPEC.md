@@ -8,7 +8,7 @@
 > - **Track 01 · Messaging & News:** Telegram (Accounts, Bots, Channels, Mini Apps)  
 > - **Track 02 · Crypto & DeFi:** Hyperliquid (Testnet) · Polymarket · Gram Wallet  
 > - **Special Prize:** Best Telegram Integration ($1,000 USDT)  
-> - **Presented for (positioning updated Nov 25):** the Exchanges and AI Assistants categories. The integrations above are unchanged; see "Additions on Nov 25" below for the assistant features.  
+> - **Presented for (positioning updated Nov 25):** track 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON) with track 01 Messaging & News (Telegram) as the second track. The integrations above are unchanged; see "Additions on Nov 25" below for the assistant features.  
 > - **Overall Target:** Grand Prize ($2,000 USDT + 2 pairs of Even G2 + Fast-Track VC Pitch to TVM Ventures)  
 > **Core Tech Stack:** `@evenrealities/even_hub_sdk` (`v0.0.16`) · `@evenrealities/pretext` (`v0.1.4`) · `@evenrealities/evenhub-cli` (`v0.2.0`) · `@evenrealities/evenhub-simulator` (`v0.9.5`) · `@maticsh/testing` (`v0.2.0`) · TypeScript · Vite · Node.js Express backend (`server/`) · Telegram Bot API (long polling) + Mini App · Hyperliquid Testnet API · Polymarket CLOB API · OpenAI / Groq Whisper STT · Anthropic Messages API or Groq chat completions (read-only assistant) · toncenter (read-only TON balance)  
 > **License:** Apache 2.0 Open Source  

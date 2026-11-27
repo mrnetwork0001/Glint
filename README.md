@@ -7,7 +7,7 @@
 Glint puts a Telegram trading signal on Even Realities G2 glasses with live market context, and lets the wearer act on it with one tap or one spoken sentence, behind a 9-check safety gate and a 3-second undo.
 
 > **Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon.**
-> - **Categories:** Exchanges and AI Assistants
+> - **Tracks:** 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON) and 01 Messaging & News (Telegram)
 > - **Special prize:** Best Telegram Integration
 > - **Integrations:** Hyperliquid (testnet perps), Polymarket (live odds, paper trades), Telegram (bot, threaded replies, Mini App), TON (payment links, read-only balance)
 > - **Demo script:** [docs/DEMO_SCRIPT.md](./docs/DEMO_SCRIPT.md)
