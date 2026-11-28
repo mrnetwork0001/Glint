@@ -977,7 +977,7 @@ function outcomeHtml(snap: HudSnapshot): string {
   switch (snap.phase) {
     case 'GLANCE_READ':
       return snap.signalCount
-        ? `The newest message. The first line is the verdict on the call, then the live price, your position and the odds.${pairing.paired ? '' : ' Pair this device before you can send anything.'}`
+        ? `The newest message in three lines: what the evidence says about the call, the message, then the live price and your position. The caller's record and the odds are on the safety gate.${pairing.paired ? '' : ' Pair this device before you can send anything.'}`
         : 'Waiting for a message you can act on. Hold to ask a question; the wallet is in the glasses menu.';
     case 'INTENT_WRITE':
       return 'Swipe to move between drafts. Tap to run the safety checks.';
@@ -1221,7 +1221,7 @@ function renderFrameLink(snap: HudSnapshot): void {
   const show = Boolean(link) && link!.view !== currentView;
   a.hidden = !show;
   if (!link || !show) return;
-  const html = `<span>${esc(link.label)}</span>${icon('arrow')}`;
+  const html = `<span>${esc(link.label)}</span>`;
   if (a.getAttribute('href') !== viewHref(link.view)) a.setAttribute('href', viewHref(link.view));
   if (a.innerHTML !== html) a.innerHTML = html;
 }
@@ -1275,7 +1275,7 @@ function renderOverview(): void {
 
   const cell = (to: ViewId | null, title: string, body: string, cls = '') =>
     `<section class="cell${cls ? ` ${cls}` : ''}">
-      <h2 class="cell__head">${to ? `<a href="${viewHref(to)}"><span>${title}</span>${icon('arrow')}</a>` : `<span>${title}</span>`}</h2>
+      <h2 class="cell__head">${to ? `<a href="${viewHref(to)}"><span>${title}</span></a>` : `<span>${title}</span>`}</h2>
       ${body}
     </section>`;
   const line = (to: ViewId, name: string, value: string) => `<li><a class="line" href="${viewHref(to)}"><span class="line__k">${name}</span><span class="line__v">${value}</span></a></li>`;
@@ -1448,10 +1448,10 @@ function renderFeed(snap: HudSnapshot): void {
 
 /** Tag colour of each verdict word: positive, negative, warning, or the plain outlined tag. */
 const VERDICT_TAG: Record<CallVerdict['word'], string> = {
-  FOLLOW: ' tag--ok',
-  'FOLLOW SMALL': '',
-  CAUTION: ' tag--warn',
-  SKIP: ' tag--bad',
+  'EVIDENCE FOR': ' tag--ok',
+  'LEANS FOR': '',
+  MIXED: ' tag--warn',
+  'EVIDENCE AGAINST': ' tag--bad',
   'NO DATA': ' tag--off',
 };
 
@@ -1460,7 +1460,7 @@ function verdictTag(v: CallVerdict | null): string {
   return v ? `<span class="tag${VERDICT_TAG[v.word] ?? ''}">${esc(v.word)}</span>` : '';
 }
 
-/** The reason without the word it starts with ("Skip: the caller is ..." -> "The caller is ..."): the tag already says it. */
+/** The reason without the word it starts with ("Evidence against: the caller is ..." -> "The caller is ..."): the tag already says it. */
 function reasonText(v: CallVerdict): string {
   const rest = v.reason.replace(/^[A-Za-z ]+: /, '');
   return rest.charAt(0).toUpperCase() + rest.slice(1);
@@ -1658,6 +1658,11 @@ function checksTable(rows: Array<{ id: string; name: string; detail: string; res
   </table></div>`;
 }
 
+/** The verdict disclaimer, once at the foot of the Safety checks view. */
+function safetyDisclaimer(): string {
+  return `<p class="hint">${esc(CALL_VERDICT_DISCLAIMER)}</p>`;
+}
+
 function renderSafety(snap: HudSnapshot): void {
   const src = $('safety-src');
   const ev = snap.safetyEvaluation;
@@ -1666,7 +1671,8 @@ function renderSafety(snap: HudSnapshot): void {
     setHtml(
       'safety',
       `<p class="verdict verdict--none">Open a draft and tap to run the checks. Nothing is sent unless every one passes.</p>
-       ${checksTable(Object.keys(CHECK_NAMES).map((id) => ({ id, name: CHECK_NAMES[id], detail: '', result: 'none' as const })))}`
+       ${checksTable(Object.keys(CHECK_NAMES).map((id) => ({ id, name: CHECK_NAMES[id], detail: '', result: 'none' as const })))}
+       ${safetyDisclaimer()}`
     );
     return;
   }
@@ -1691,17 +1697,18 @@ function renderSafety(snap: HudSnapshot): void {
      ${
        second
          ? `<div class="subsec">
-              ${sub('Verdict and second opinion on this entry')}
-              ${gateVerdict ? `<p class="draft-line"><span class="label">Verdict</span>${verdictTag(gateVerdict)}<span>${esc(reasonText(gateVerdict))}</span></p>` : ''}
+              ${sub('Evidence on this entry')}
+              ${gateVerdict ? `<p class="draft-line"><span class="label">Evidence</span>${verdictTag(gateVerdict)}<span>${esc(reasonText(gateVerdict))}</span></p>` : ''}
               <p class="draft-line"><span class="label">${second.opinion.direction === 'LONG' ? 'Long' : 'Short'} ${esc(second.opinion.coin)}</span>${verdictHtml(second.opinion)}<span class="opinion__why">${esc(second.from)}</span></p>
               <table class="spec factors">
                 <caption class="sr-only">Second opinion factors</caption>
                 <tbody>${factorRows(second.opinion)}</tbody>
               </table>
-              <p class="hint">${esc(CALL_VERDICT_DISCLAIMER)} It is not one of the checks and never blocks or allows an action.</p>
+              <p class="hint">The verdict is not one of the checks and never blocks or allows an action.</p>
             </div>`
          : ''
-     }`
+     }
+     ${safetyDisclaimer()}`
   );
 }
 
