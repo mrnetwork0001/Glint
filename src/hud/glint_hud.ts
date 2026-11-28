@@ -47,6 +47,7 @@ import type {
   AssistSource,
   BusyState,
   CallOutcomeEvent,
+  CallVerdict,
   HeldSummary,
   PriceAlert,
   PriceAlertEvent,
@@ -313,6 +314,8 @@ type RawFrame = { header: string; lines: string[]; footer: string };
 
 const MAX_SIGNALS = 50;
 const MAIN_LINES = 5;
+/** Body lines of the glance card: a glance, not a dashboard. */
+export const CARD_LINES = 3;
 /** Longest line of the held summary (the display's 50 characters). */
 const HELD_LINE_MAX = 50;
 /** localStorage key (via the bridge) of the busy mode state, so it survives a WebView reload. */
@@ -2307,71 +2310,78 @@ export class GlintHudController {
   }
 
   /**
-   * The caller's record on the feed card: "Call LONG | caller 7/10 green 30d". Left out when the
-   * verdict line already tells the wearer about the caller, so the record is on the card once.
+   * The caller's record: "Call LONG | caller 7/10 green 30d". The first line of a card that has no
+   * verdict to show (a neutral message with nothing else to say about it).
    */
   private callerLine(h: HydratedSignal): string {
-    const tr = h.trackRecord;
-    const record = tr && tr.total > 0 ? `caller ${tr.green}/${tr.total} green ${tr.windowDays}d` : 'caller has no graded calls';
-    return `Call ${h.signal.detectedDirection} | ${record}`;
+    return `Call ${h.signal.detectedDirection} | ${this.recordText(h)}`;
   }
 
+  /** "caller 7/10 green 30d", or "caller has no graded calls". */
+  private recordText(h: HydratedSignal): string {
+    const tr = h.trackRecord;
+    return tr && tr.total > 0 ? `caller ${tr.green}/${tr.total} green ${tr.windowDays}d` : 'caller has no graded calls';
+  }
+
+  /** "Odds 62c (+3c 1h): <question>", or "Odds: n/a (<status>)". */
+  private oddsLine(h: HydratedSignal): string {
+    const poly = h.polymarket;
+    if (poly.liveSource && poly.yesPriceCents > 0) {
+      const delta = poly.delta1hAvailable === false ? '' : ` (${poly.delta1hCents >= 0 ? '+' : ''}${poly.delta1hCents}c 1h)`;
+      return `Odds ${poly.yesPriceCents}c${delta}: ${poly.question}`;
+    }
+    return `Odds: n/a (${plainStatus(poly.status) || 'unavailable'})`;
+  }
+
+  /** Price and the wearer's own position: "ETH $1761.9 +4.4% | You: LONG 0.18 +$312". */
+  private priceLine(h: HydratedSignal): string {
+    const hl = h.hyperliquid;
+    if (hl.tradable === false) return `${hl.coin}: not on HL testnet (read-only card)`;
+    if (!hl.liveSource || !(hl.markPx > 0)) return `${hl.coin}: no live price${hl.error ? ` (${hl.error})` : ''}`;
+    const chg = `${hl.change24hPct >= 0 ? '+' : ''}${hl.change24hPct.toFixed(1)}%`;
+    const pos = hl.openPosition;
+    let posText: string;
+    if (hl.positionStatus === 'LIVE') {
+      posText =
+        pos.side === 'FLAT'
+          ? 'flat'
+          : `${pos.side} ${Math.abs(pos.szi)} ${pos.unrealizedPnl >= 0 ? '+' : '-'}$${Math.abs(pos.unrealizedPnl).toFixed(0)}`;
+    } else if (hl.positionStatus === 'NOT_CONFIGURED') {
+      posText = 'no account set';
+    } else {
+      posText = `position ${plainStatus(hl.positionStatus) || 'n/a'}`;
+    }
+    return `${hl.coin} $${fmtPx(hl.markPx)} ${chg} | You: ${posText}`;
+  }
+
+  /**
+   * The first line of the card: the verdict when the message is a call; otherwise the most
+   * useful single fact (the payment line of a payment request, why a neutral message was shown,
+   * else the caller's record).
+   */
+  private leadLine(h: HydratedSignal): string {
+    const verdict = callVerdictForSignal(h);
+    if (verdict) return verdict.hudLine;
+    if (h.invoice) return h.gramWallet.hudLine ?? `PAY ${h.invoice.amount} ${h.invoice.asset}: ${h.gramWallet.linkStatus ?? 'n/a'}`;
+    if (h.noise?.reasons?.length) return `Why shown: ${h.noise.reasons.join(', ')}`;
+    return this.callerLine(h);
+  }
+
+  /**
+   * The glance card: exactly three body lines, one thing to read and a few words.
+   *   1. the verdict (or, without one, the payment line / why shown / the record)
+   *   2. the message, distilled
+   *   3. the price and the wearer's own position
+   * The odds and the caller's record are on the safety gate (gateFrame), where the wearer decides:
+   * every gesture on the feed is taken (swipe = next, tap = drafts, hold = voice, double tap = the
+   * glasses' exit dialog) and the drafts frame already uses its five lines.
+   */
   private glanceFrame(h: HydratedSignal): RawFrame {
-    const { signal, hyperliquid: hl, polymarket: poly } = h;
+    const { signal } = h;
     const idx = this.signals.indexOf(h) + 1;
     const tag = sourceTag(h);
     const header = `${tag ? `${tag} ` : ''}${signal.senderHandle} | ${signal.chatTitle} ${idx}/${this.signals.length}`;
-
-    // Price and the wearer's own position.
-    let hlLine: string;
-    if (hl.tradable === false) {
-      hlLine = `${hl.coin}: not on HL testnet (read-only card)`;
-    } else if (!hl.liveSource || !(hl.markPx > 0)) {
-      hlLine = `${hl.coin}: no live price${hl.error ? ` (${hl.error})` : ''}`;
-    } else {
-      const chg = `${hl.change24hPct >= 0 ? '+' : ''}${hl.change24hPct.toFixed(1)}%`;
-      const pos = hl.openPosition;
-      let posText: string;
-      if (hl.positionStatus === 'LIVE') {
-        posText =
-          pos.side === 'FLAT'
-            ? 'flat'
-            : `${pos.side} ${Math.abs(pos.szi)} ${pos.unrealizedPnl >= 0 ? '+' : '-'}$${Math.abs(pos.unrealizedPnl).toFixed(0)}`;
-      } else if (hl.positionStatus === 'NOT_CONFIGURED') {
-        posText = 'no account set';
-      } else {
-        posText = `position ${plainStatus(hl.positionStatus) || 'n/a'}`;
-      }
-      hlLine = `${hl.coin} $${fmtPx(hl.markPx)} ${chg} | You: ${posText}`;
-    }
-
-    let polyLine: string;
-    if (poly.liveSource && poly.yesPriceCents > 0) {
-      const delta = poly.delta1hAvailable === false ? '' : ` (${poly.delta1hCents >= 0 ? '+' : ''}${poly.delta1hCents}c 1h)`;
-      polyLine = `Odds ${poly.yesPriceCents}c${delta}: ${poly.question}`;
-    } else {
-      polyLine = `Odds: n/a (${plainStatus(poly.status) || 'unavailable'})`;
-    }
-
-    let extra: string;
-    if (h.invoice) {
-      extra = h.gramWallet.hudLine ?? `PAY ${h.invoice.amount} ${h.invoice.asset}: ${h.gramWallet.linkStatus ?? 'n/a'}`;
-    } else if (h.noise?.reasons?.length) {
-      extra = `Why shown: ${h.noise.reasons.join(', ')}`;
-    } else {
-      extra = h.demo ? 'Demo card: seeded message, live market data' : '';
-    }
-
-    // The verdict comes first: one line to act on, then the message it is about, the price and
-    // the wearer's own position, the odds. Four lines when the verdict names the caller; the
-    // caller's record gets its own line only when it does not, so the record is never lost.
-    // A neutral message and a payment request have no verdict: they keep the record line and the
-    // note (why shown / demo card / the payment line), which a verdict card has no room for.
-    const verdict = callVerdictForSignal(h);
-    const caller = verdictNamesCaller(verdict) ? '' : this.callerLine(h);
-    const lines = [verdict?.hudLine ?? '', `"${signal.distilledText}"`, caller, hlLine, polyLine, verdict ? '' : extra]
-      .filter((l) => l.length > 0)
-      .slice(0, MAIN_LINES);
+    const lines = [this.leadLine(h), `"${signal.distilledText}"`, this.priceLine(h)].slice(0, CARD_LINES);
 
     const next = this.signals.length > 1 ? 'SWIPE next' : '';
     return {
@@ -2464,11 +2474,27 @@ export class GlintHudController {
    * for a Hyperliquid entry on the card's own coin: the card has no evidence about another coin.
    * A verdict without data says nothing here and is left out.
    */
-  private gateVerdictLine(p: PendingAction, draft: SmartDraft): string {
+  private gateVerdict(p: PendingAction, draft: SmartDraft): CallVerdict | null {
     const o = draft.orderSpec;
-    if (draft.actionType !== 'HL_ORDER_AND_TG_REPLY' || !o || o.coin !== p.hydrated.hyperliquid.coin) return '';
+    if (draft.actionType !== 'HL_ORDER_AND_TG_REPLY' || !o || o.coin !== p.hydrated.hyperliquid.coin) return null;
     const verdict = callVerdictForSignal(p.hydrated, o.isBuy ? 'LONG' : 'SHORT');
-    return verdict && verdict.word !== 'NO DATA' ? verdict.hudLine : '';
+    return verdict && verdict.word !== 'NO DATA' ? verdict : null;
+  }
+
+  /**
+   * The detail the three-line card leaves out, on the frame where the wearer decides: the caller's
+   * record and the Polymarket odds, "caller 3/8 green 30d | Odds 62c (+3c 1h): <question>". The
+   * record is left out when the verdict line above already names the caller. Only for an entry on
+   * the card's own coin or a Polymarket paper bet: the card has no evidence about anything else.
+   */
+  private gateEvidenceLine(p: PendingAction, draft: SmartDraft, verdict: CallVerdict | null): string {
+    const o = draft.orderSpec;
+    const h = p.hydrated;
+    const related =
+      (draft.actionType === 'HL_ORDER_AND_TG_REPLY' && o?.coin === h.hyperliquid.coin) || draft.actionType === 'POLY_PAPER_AND_TG_REPLY';
+    if (!related) return '';
+    const odds = this.oddsLine(h);
+    return verdictNamesCaller(verdict) ? odds : `${this.recordText(h)} | ${odds}`;
   }
 
   private gateFrame(p: PendingAction): RawFrame {
@@ -2476,16 +2502,37 @@ export class GlintHudController {
     const block = this.blockReason(p);
     const pv = p.preview;
     const checked = pv && pv !== 'PENDING' && pv.ok ? 'SERVER CHECKED' : 'LOCAL PREVIEW';
-    const header = this.gateNotice ?? (block ? `SAFETY VETO | ${block}` : `CONFIRM | ${checked}`);
-    const verdict = this.gateVerdictLine(p, draft);
-    // Five lines. The verdict takes the place of the least important one and never of the
-    // safety line: the preset label for a preset draft; for a spoken / typed command the Telegram
-    // plan, which the countdown frame repeats before anything is sent.
-    const lines = !verdict
-      ? [describeDraft(draft), protectionLine(draft), this.telegramPlanLine(p), this.safetyLine(p), this.inputLine(p)]
-      : p.inputSource === 'PRESET'
-        ? [describeDraft(draft), protectionLine(draft), verdict, this.telegramPlanLine(p), this.safetyLine(p)]
-        : [describeDraft(draft), protectionLine(draft), verdict, this.safetyLine(p), this.inputLine(p)];
+    const verdict = this.gateVerdict(p, draft);
+    const evidence = this.gateEvidenceLine(p, draft, verdict);
+    const preset = p.inputSource === 'PRESET';
+    const spoken = p.inputSource === 'STT' || p.inputSource === 'TYPED';
+    // With a verdict and the evidence, a spoken / typed command shows what was heard in the header
+    // (the safety line already says server checked or local preview).
+    const heardInHeader = !!verdict && !!evidence && spoken;
+    const confirm = heardInHeader
+      ? fitHeader(`CONFIRM | ${p.inputSource === 'STT' ? 'VOICE' : 'TYPED'} "`, p.voiceTranscript ?? '', '"')
+      : `CONFIRM | ${checked}`;
+    const header = this.gateNotice ?? (block ? `SAFETY VETO | ${block}` : confirm);
+    const d = describeDraft(draft);
+    const prot = protectionLine(draft);
+    // Five lines, never without the draft, its protection and the safety line. The verdict and the
+    // evidence take the place of the least important lines: the preset label (the drafts frame
+    // just showed which draft it is) and the Telegram plan (the drafts frame showed the reply, and
+    // the countdown frame repeats the plan before anything is sent).
+    let lines: string[];
+    if (verdict && evidence) {
+      lines = [d, prot, verdict.hudLine, evidence, this.safetyLine(p)];
+    } else if (evidence) {
+      lines = preset
+        ? [d, prot, this.telegramPlanLine(p), evidence, this.safetyLine(p)]
+        : [d, prot, evidence, this.safetyLine(p), this.inputLine(p)];
+    } else if (verdict) {
+      lines = preset
+        ? [d, prot, verdict.hudLine, this.telegramPlanLine(p), this.safetyLine(p)]
+        : [d, prot, verdict.hudLine, this.safetyLine(p), this.inputLine(p)];
+    } else {
+      lines = [d, prot, this.telegramPlanLine(p), this.safetyLine(p), this.inputLine(p)];
+    }
     return {
       header,
       lines,

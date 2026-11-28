@@ -1489,32 +1489,30 @@ describe('busy mode', () => {
 /* ------------------------- second opinion + sizing ------------------------ */
 
 describe('verdict-first card and sizing lines', () => {
-  it('the glance card leads with the verdict, then the message, price and position, odds', async () => {
+  it('the glance card is three lines: the verdict, the message, the price and position', async () => {
     const bridge = new FakeBridge();
     const h = liveSignal(42, { noise: { score: 0.9, reasons: ['ticker', 'direction'] } });
     expect(h.secondOpinion?.verdict).toBe('AGAINST');
     const verdict = callVerdictForSignal(h);
-    expect(verdict?.word).toBe('SKIP');
+    expect(verdict?.word).toBe('EVIDENCE AGAINST');
     const hud = makeHud(bridge, {}, [h]);
     await hud.init();
-    // Four lines: verdict, message, price and position, odds.
     let lines = mainLines(bridge);
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(3);
     expect(lines[0]).toBe(verdict?.hudLine);
-    expect(lines[0]).toMatch(/^SKIP: caller 3\/8, /);
+    expect(lines[0]).toMatch(/^EVIDENCE AGAINST: caller 3\/8, /);
     expect(lines[1]).toMatch(/^"/);
     expect(lines[2]).toMatch(/^ETH \$[\d.]+ [+-][\d.]+% \| You: flat$/);
-    expect(lines[3]).toMatch(/^Odds/);
-    // The caller's record is on the card once (in the verdict); the old second-opinion line is
-    // gone, and the "why shown" note gives way to the verdict.
+    // The detail moved to the gate: no odds, no record line, no "why shown" on the card.
+    expect(bridge.text('main')).not.toContain('Odds');
     expect(bridge.text('main')).not.toContain('Why shown');
     expect(bridge.text('main')).not.toContain('green');
     expect(bridge.text('main')).not.toContain('2ND:');
-    expect(bridge.text('main')).not.toContain('2nd opinion');
+    expect(bridge.text('ftr')).toBe('TAP drafts  HOLD voice | CONNECTING'); // one signal: no swipe hint
     assertFrameFits(bridge);
     hud.destroy();
 
-    // A NEUTRAL message has no verdict: it renders as before, with the record on its own line.
+    // A NEUTRAL message has no verdict: the first line says why it was shown.
     const bridge2 = new FakeBridge();
     const base = liveSignal(43, { noise: { score: 0.9, reasons: ['ticker', 'direction'] } });
     const neutral: HydratedSignal = { ...base, signal: { ...base.signal, detectedDirection: 'NEUTRAL' }, secondOpinion: null };
@@ -1522,15 +1520,23 @@ describe('verdict-first card and sizing lines', () => {
     const hud2 = makeHud(bridge2, {}, [neutral]);
     await hud2.init();
     lines = mainLines(bridge2);
-    expect(lines).toHaveLength(5);
-    expect(lines[0]).toMatch(/^"/);
-    expect(lines[1]).toBe('Call NEUTRAL | caller 3/8 green 30d');
-    expect(lines[4]).toBe('Why shown: ticker, direction');
-    expect(bridge2.text('main')).not.toMatch(/SKIP|FOLLOW|CAUTION|NO DATA/);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe('Why shown: ticker, direction');
+    expect(lines[1]).toMatch(/^"/);
+    expect(lines[2]).toMatch(/^ETH \$/);
+    expect(bridge2.text('main')).not.toMatch(/EVIDENCE|LEANS FOR|MIXED|NO DATA/);
     assertFrameFits(bridge2);
     hud2.destroy();
 
-    // A payment request has no verdict either: message, record, price, odds, the payment line.
+    // Without a noise reason, a neutral card leads with the caller's record.
+    const bridge5 = new FakeBridge();
+    const quiet: HydratedSignal = { ...neutral, noise: null };
+    const hud5 = makeHud(bridge5, {}, [quiet]);
+    await hud5.init();
+    expect(mainLines(bridge5)[0]).toBe('Call NEUTRAL | caller 3/8 green 30d');
+    hud5.destroy();
+
+    // A payment request has no verdict either: the payment line comes first.
     const bridge4 = new FakeBridge();
     const pay = liveSignal(45, {
       invoice: { amount: 5, asset: 'TON', matched: '5 TON' },
@@ -1540,36 +1546,44 @@ describe('verdict-first card and sizing lines', () => {
     const hud4 = makeHud(bridge4, {}, [pay]);
     await hud4.init();
     lines = mainLines(bridge4);
-    expect(lines).toHaveLength(5);
-    expect(lines[0]).toMatch(/^"/);
-    expect(lines[1]).toBe('Call LONG | caller 3/8 green 30d');
-    expect(lines[4]).toBe('PAY 5 TON: wallet link ready');
-    expect(bridge4.text('main')).not.toMatch(/SKIP|FOLLOW|CAUTION|NO DATA/);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe('PAY 5 TON: wallet link ready');
+    expect(lines[1]).toMatch(/^"/);
+    expect(lines[2]).toMatch(/^ETH \$/);
+    expect(bridge4.text('main')).not.toMatch(/EVIDENCE|LEANS FOR|MIXED|NO DATA/);
     assertFrameFits(bridge4);
     hud4.destroy();
+  });
 
-    // A verdict that does not name the caller (two stronger reasons took the line): the record
-    // keeps its own line, which makes exactly 5.
-    const crowded = liveSignal(44, {
-      trackRecord: null,
-      noise: { score: 0.9, reasons: ['ticker', 'direction'] },
-      hyperliquid: { ...h.hyperliquid, change24hPct: -6.2 },
-    });
-    const crowdedVerdict = callVerdictForSignal(crowded);
-    expect(crowdedVerdict?.hudLine).toBe('SKIP: funding against you, 24h -6.2% against you');
-    const bridge3 = new FakeBridge();
-    const hud3 = makeHud(bridge3, {}, [crowded]);
-    await hud3.init();
-    lines = mainLines(bridge3);
-    expect(lines).toHaveLength(5);
-    expect(lines[0]).toBe(crowdedVerdict?.hudLine);
-    expect(lines[1]).toMatch(/^"/);
-    expect(lines[2]).toBe('Call LONG | caller has no graded calls');
-    expect(lines[3]).toMatch(/^ETH \$/);
-    expect(lines[4]).toMatch(/^Odds/);
-    expect(bridge3.text('ftr')).toBe('TAP drafts  HOLD voice | CONNECTING'); // one signal: no swipe hint
-    assertFrameFits(bridge3);
-    hud3.destroy();
+  it('the glance card body is at most three lines for every kind of card', async () => {
+    const base = liveSignal(50);
+    const cards: HydratedSignal[] = [
+      ...getInitialHydratedSignals(), // the demo signals (NO DATA: nothing live on a seeded card)
+      base,
+      liveSignal(51, { trackRecord: null, hyperliquid: { ...base.hyperliquid, change24hPct: -6.2 } }),
+      { ...base, signalId: '-1001:52', signal: { ...base.signal, detectedDirection: 'NEUTRAL', messageId: 52 }, secondOpinion: null },
+      liveSignal(53, {
+        invoice: { amount: 5, asset: 'TON', matched: '5 TON' },
+        gramWallet: { ...base.gramWallet, hudLine: 'PAY 5 TON: wallet link ready' },
+      }),
+      liveSignal(54, {
+        invoice: { amount: 50, asset: 'USDC', matched: '50 USDC', trust: { chain: 'arbitrum', chainAssumed: false, address: null, amountText: '50' } },
+        gramWallet: { ...base.gramWallet, hudLine: 'PAY 50 USDC (Arbitrum) via Trust: link ready' },
+      }),
+      liveSignal(55, { trackRecord: null, hyperliquid: { ...base.hyperliquid, liveSource: false, positionStatus: 'NOT_CONFIGURED' } }), // NO DATA
+    ];
+    expect(callVerdictForSignal(cards.at(-1)!)?.word).toBe('NO DATA');
+    for (const h of cards) {
+      const bridge = new FakeBridge();
+      const hud = makeHud(bridge, {}, [h]);
+      await hud.init();
+      expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
+      const lines = mainLines(bridge);
+      expect(lines.length).toBeLessThanOrEqual(3);
+      expect(lines[1]).toMatch(/^"/);
+      assertFrameFits(bridge);
+      hud.destroy();
+    }
   });
 
   it('the drafts frame shows the sizing line for a Hyperliquid entry only', async () => {
@@ -1612,7 +1626,7 @@ describe('verdict-first card and sizing lines', () => {
     hud2.destroy();
   });
 
-  it('the gate shows the verdict for the direction of the draft and always keeps the safety line', async () => {
+  it('the gate shows the verdict for the draft, the record and odds the card left out, and always the safety line', async () => {
     const bridge = new FakeBridge();
     const h = liveSignal();
     const hud = makeHud(bridge, {}, [h]);
@@ -1622,41 +1636,63 @@ describe('verdict-first card and sizing lines', () => {
     bridge.tap();
     await wait();
     expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
+    expect(bridge.text('hdr')).toBe('CONFIRM | LOCAL PREVIEW');
     let lines = mainLines(bridge);
     expect(lines).toHaveLength(5);
+    expect(lines[0]).toMatch(/^HL TESTNET BUY \$/);
+    expect(lines[1]).toMatch(/^AUTO TP /);
     expect(lines[2]).toBe(callVerdictForSignal(h, 'LONG')?.hudLine);
-    expect(lines[2]).toMatch(/^SKIP: caller 3\/8, /);
-    expect(lines[3]).toBe('TG: reply to @MacroDesk in the chat');
+    expect(lines[2]).toMatch(/^EVIDENCE AGAINST: caller 3\/8, /);
+    // The verdict already names the caller, so the evidence line is the odds.
+    expect(lines[3]).toMatch(/^Odds/);
     expect(lines[4]).toMatch(/^LOCAL CHECK \d+\/\d+ - server re-checks on send$/);
     expect(bridge.text('main')).not.toContain('Preset draft');
-    expect(bridge.text('main')).not.toContain('2nd opinion');
     assertFrameFits(bridge);
 
-    // A typed command the other way: the verdict is for SHORT (trading against the caller), the
-    // safety line and the "typed, not speech" label stay.
+    // A typed command the other way: the verdict is for SHORT (trading against the caller), what
+    // was typed moves to the header, the safety line stays.
     await hud.applyVoiceTranscript('Short ETH 100', 'TYPED');
     lines = mainLines(bridge);
-    const fade = callVerdictForSignal(h, 'SHORT');
-    expect(fade?.hudLine).toContain('fading caller 3/8');
-    expect(fade?.hudLine).not.toBe(callVerdictForSignal(h, 'LONG')?.hudLine);
+    const against = callVerdictForSignal(h, 'SHORT');
+    expect(against?.hudLine).toContain('vs caller 3/8');
+    expect(against?.hudLine).not.toBe(callVerdictForSignal(h, 'LONG')?.hudLine);
+    expect(bridge.text('hdr')).toBe('CONFIRM | TYPED "Short ETH 100"');
     expect(lines).toHaveLength(5);
-    expect(lines[2]).toBe(fade?.hudLine);
-    expect(lines[3]).toMatch(/^LOCAL CHECK /);
-    expect(lines[4]).toBe('TYPED (not speech): "Short ETH 100"');
+    expect(lines[2]).toBe(against?.hudLine);
+    expect(lines[3]).toMatch(/^Odds/);
+    expect(lines[4]).toMatch(/^LOCAL CHECK /);
     assertFrameFits(bridge);
 
-    // Another coin than the card: the card has no evidence about it, so no verdict line.
+    // Another coin than the card: the card has no evidence about it, so no verdict or odds line.
     await hud.applyVoiceTranscript('Long SOL 100', 'TYPED');
     lines = mainLines(bridge);
-    expect(bridge.text('main')).not.toMatch(/SKIP|FOLLOW|CAUTION|NO DATA/);
+    expect(bridge.text('main')).not.toMatch(/EVIDENCE|LEANS FOR|MIXED|NO DATA|Odds/);
     expect(lines.some((l) => /^LOCAL (CHECK|BLOCK)/.test(l))).toBe(true);
     expect(lines[4]).toBe('TYPED (not speech): "Long SOL 100"');
 
     // A reply is not an entry: no verdict line either.
     await hud.applyVoiceTranscript('Reply watching for now', 'TYPED');
-    expect(bridge.text('main')).not.toMatch(/SKIP|FOLLOW|CAUTION|NO DATA/);
+    expect(bridge.text('main')).not.toMatch(/EVIDENCE|LEANS FOR|MIXED|NO DATA/);
     expect(mainLines(bridge).some((l) => /^LOCAL (CHECK|BLOCK)/.test(l))).toBe(true);
     hud.destroy();
+
+    // A verdict that does not name the caller: the evidence line carries the record and the odds.
+    const crowded = liveSignal(44, { trackRecord: null, hyperliquid: { ...h.hyperliquid, change24hPct: -6.2 } });
+    expect(callVerdictForSignal(crowded)?.hudLine).toBe('EVIDENCE AGAINST: funding against you, 24h -6.2%');
+    const bridge2 = new FakeBridge();
+    const hud2 = makeHud(bridge2, {}, [crowded]);
+    await hud2.init();
+    bridge2.tap();
+    await wait();
+    bridge2.tap();
+    await wait();
+    lines = mainLines(bridge2);
+    expect(lines).toHaveLength(5);
+    expect(lines[2]).toBe('EVIDENCE AGAINST: funding against you, 24h -6.2%');
+    expect(lines[3]).toMatch(/^caller has no graded calls \| Odds/);
+    expect(lines[4]).toMatch(/^LOCAL CHECK /);
+    assertFrameFits(bridge2);
+    hud2.destroy();
   });
 });
 

@@ -236,10 +236,10 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
     expect(bridge.text('hdr')).toContain('[DEMO] @MacroDesk');
     expect(bridge.text('main')).toContain('ETH: no live price');
-    // Nothing live on the seeded card: the verdict says so first, and the caller line carries the record.
+    // Nothing live on the seeded card: the verdict says so first. Three lines: verdict, message, price.
     expect((bridge.text('main') ?? '').split('\n')[0]).toBe('NO DATA: nothing to check this call against');
-    expect((bridge.text('main') ?? '').split('\n')).toHaveLength(5);
-    expect(bridge.text('main')).toContain('Call LONG | caller has no graded calls');
+    expect((bridge.text('main') ?? '').split('\n')).toHaveLength(3);
+    expect(bridge.text('main')).not.toContain('Odds');
     // The feed never advertises a double tap: the glasses reserve it there for their exit dialog.
     expect(bridge.text('ftr')).toBe('TAP drafts  SWIPE next  HOLD voice | CONNECTING');
     // Short menu (Even: at most 10 items, and users do not want a long one): 5 items, in this order.
@@ -266,6 +266,8 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     expect(bridge.text('main')).toMatch(/AUTO TP \+3% \(~\$[\d.]+\) \/ SL -1\.5% \(~\$[\d.]+\)/);
     // The safety line is whole (it used to run off the display) and the footer says what a tap sends.
     expect(bridge.text('main')).toContain('SERVER: RISK PASS: 9/9 CHECKS');
+    // The record and the odds the card leaves out are on the gate, before anything is confirmed.
+    expect(bridge.text('main')).toContain('caller has no graded calls | Odds');
     expect(bridge.text('main')).not.toContain('...');
     expect(bridge.text('ftr')).toBe('TAP send (3s undo)  2x TAP cancel');
     assertFrameFits(bridge);
@@ -649,7 +651,7 @@ describe('Glint Even G2 HUD — SDK, pretext and store review', () => {
     // A live Telegram card needs no tag; [DEMO] and [MANUAL] mark the ones that are not.
     expect(bridge.text('hdr')).toBe('@MacroDesk | Alpha Desk 1/5');
     // The verdict is the first line and carries the caller's record, so there is no separate record line.
-    expect((bridge.text('main') ?? '').split('\n')[0]).toBe('FOLLOW: caller 7/10');
+    expect((bridge.text('main') ?? '').split('\n')[0]).toBe('EVIDENCE FOR: caller 7/10');
     expect(bridge.text('main')).not.toContain('Call LONG |');
 
     bridge.tap();
