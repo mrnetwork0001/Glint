@@ -109,6 +109,22 @@ export class InteractiveBrowserBridge implements EvenGlassesBridgeLike {
     return ImageRawDataUpdateResult.success;
   }
 
+  /**
+   * On the glasses this asks the system to close Glint (exitMode 1 shows its exit confirmation).
+   * The desktop twin cannot close anything: it reports the request so the companion can say so.
+   */
+  async shutDownPageContainer(exitMode = 1): Promise<boolean> {
+    if (this.nativeBridge) {
+      try {
+        return await (this.nativeBridge as unknown as { shutDownPageContainer(m?: number): Promise<boolean> }).shutDownPageContainer(exitMode);
+      } catch {
+        return false;
+      }
+    }
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('glint:exit-requested', { detail: { exitMode } }));
+    return true;
+  }
+
   async audioControl(
     isOpen: boolean,
     source: AudioInputSource = AudioInputSource.Glasses

@@ -12,7 +12,7 @@ Target length: 2:40 to 2:50. Judges watch the video first and may watch it more 
 | **Console** | The browser on `http://127.0.0.1:5173`: the sidebar views, the copy of the display, the ring buttons and the "Type a command or a question" box. |
 | **Phone** | Telegram on the phone, open on the test group (and later the bot's DM chat). |
 
-**Gestures.** Tap, swipe, hold, double tap. In the simulator or the console use the ring buttons under the display. Do not double tap on the feed: the glasses keep that gesture for their own exit dialog. A voice recording starts with a hold and ends with a tap.
+**Gestures.** Tap, swipe, hold, double tap. In the simulator or the console use the ring buttons under the display. Do not double tap on the feed: on the first page it asks the glasses to close Glint. A voice recording starts with a hold and ends with a tap.
 
 ---
 

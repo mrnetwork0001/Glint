@@ -663,7 +663,7 @@ describe('voice capture housekeeping', () => {
 /* --------------------------------- wallet --------------------------------- */
 
 describe('wallet glance', () => {
-  it('double tap on the feed does nothing (reserved by the glasses); the menu and the word "wallet" open the wallet', async () => {
+  it('double tap on the feed asks the glasses to exit (Even Hub rule); the menu and the word "wallet" open the wallet', async () => {
     const bridge = new FakeBridge();
     const s = spies();
     const hud = makeHud(bridge, { onWallet: s.onWallet });
@@ -692,7 +692,8 @@ describe('wallet glance', () => {
     expect(hud.getSnapshot().phase).toBe('GLANCE_READ');
     expect(hud.getSnapshot().activeSignalIndex).toBe(0);
     expect(s.onWallet).not.toHaveBeenCalled();
-    expect(bridge.calls.length).toBe(before); // nothing was drawn, started or stored
+    // The only call is the exit request with the confirmation mode; nothing was drawn or started.
+    expect(bridge.calls.slice(before)).toEqual([{ method: 'shutDownPageContainer', arg: 1 }]);
 
     bridge.menu(2);
     await wait();

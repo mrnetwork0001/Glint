@@ -53,7 +53,7 @@ The same four gestures work on the R1 ring and the temple touch area. The footer
 
 | Frame | Tap | Double tap | Swipe |
 |---|---|---|---|
-| Feed (signal card or idle) | Open the 3 drafts | Left to the glasses (system exit dialog) | Next / previous signal |
+| Feed (signal card or idle) | Open the 3 drafts | Exit Glint: calls `shutDownPageContainer(1)`, so the glasses ask to confirm (an Even Hub review rule) | Next / previous signal |
 | Drafts | Safety gate for the selected draft | Back | Pick a draft |
 | Safety gate | Start the 3 s undo countdown | Cancel | |
 | Undo countdown | | Undo: nothing is sent | |
@@ -423,7 +423,7 @@ Limits are the minimum of the hard ceilings, the env values and the Mini App set
 - Ask Glint through the Anthropic API directly (no `ANTHROPIC_API_KEY` has been set). Through 0G Compute it ran live on 2026-11-28 for questions, a spoken question (Groq Whisper on real audio) and a thread summary.
 - The TON balance against toncenter with a real address.
 - How Trust Wallet renders the pre-filled send screen, and an incoming payment on a live chain (that logic ran against a mocked reader only).
-- Physical G2 glasses. Two things follow what the Even team said and were not measured on a device: that a double tap on an app's first page opens the system exit dialog, and that about 4 to 5 display updates per second is the ceiling over Bluetooth (Glint keeps its text writes to about 4 per second).
+- Physical G2 glasses. One thing follows what the Even team said and was not measured on a device: that about 4 to 5 display updates per second is the ceiling over Bluetooth (Glint keeps its text writes to about 4 per second).
 
 No latency or accuracy figure is claimed anywhere in this repository beyond the dated spot checks above.
 

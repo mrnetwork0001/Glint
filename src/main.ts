@@ -209,6 +209,13 @@ function flash(id: string, text: string, kind: 'ok' | 'err' | 'muted' = 'muted')
   el.textContent = text;
 }
 
+// The desktop twin cannot close itself: say what the glasses would do on the first page's double tap.
+if (typeof window !== 'undefined') {
+  window.addEventListener('glint:exit-requested', () => {
+    flash('typed-msg', 'On the glasses, double tap here opens the exit confirmation. The browser copy stays open.', 'muted');
+  });
+}
+
 function flashHtml(id: string, html: string, kind: 'ok' | 'err' | 'muted' = 'muted'): void {
   const el = $(id);
   if (!el) return;
@@ -919,9 +926,8 @@ function padHints(snap: HudSnapshot): PadHints {
   };
   switch (snap.phase) {
     case 'GLANCE_READ':
-      // The first page of the app: the glasses keep double tap for their own exit dialog.
-      h.double = 'Not used here. Glasses use it to exit';
-      h.idle.double = true;
+      // The first page of the app: double tap asks the glasses to close Glint (with a confirmation).
+      h.double = 'Exit Glint (the glasses ask first)';
       if (snap.signalCount > 0) tap('Open the drafts');
       else h.tap = 'No signal to open yet';
       if (snap.signalCount > 1) swipe('Next signal', 'Previous signal');

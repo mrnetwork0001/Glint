@@ -72,6 +72,8 @@ export interface EvenGlassesBridgeLike {
   getLocalStorage(key: string): Promise<string>;
   onEvenHubEvent(callback: (event: EvenHubEvent) => void): () => void;
   onDeviceStatusChanged?(callback: (status: DeviceStatus) => void): () => void;
+  /** Asks the glasses to close the app. exitMode 1 shows the system's exit confirmation. */
+  shutDownPageContainer?(exitMode?: number): Promise<boolean>;
 }
 
 /** HUD frames. Extends the shared HudPhase with the frames only the glasses client needs. */
@@ -1454,9 +1456,14 @@ export class GlintHudController {
       await this.dismissInterrupt();
       return;
     }
-    // Feed and idle frame: nothing. The glasses reserve double tap on an app's first page for
-    // their own exit dialog, so Glint leaves it alone there (the wallet is in the menu).
-    if (this.phase === 'GLANCE_READ') return;
+    // Feed and idle frame: the app's first page. Even Hub's review rules require double tap here
+    // to call shutDownPageContainer(1), which shows the glasses' exit confirmation ("Apps that do
+    // nothing on double-tap are rejected", hub.evenrealities.com/docs/ship/app-submission).
+    if (this.phase === 'GLANCE_READ') {
+      if (this.micActive) await this.stopMic();
+      await this.bridge.shutDownPageContainer?.(1);
+      return;
+    }
     if (this.micActive) await this.stopMic();
     if (this.phase === 'BUSY') {
       await this.applyBusy(false, null, true);
