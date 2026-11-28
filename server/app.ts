@@ -73,7 +73,7 @@ import {
   type GuardianPosition,
   type GuardianStateMap,
 } from '../src/domain/position_guardian.ts';
-import { formatSignedPct, normalizeSenderHandle, signedMovePct, type SenderSummary } from '../src/domain/track_record.ts';
+import { formatSignedPct, senderLabel, signedMovePct, type SenderSummary } from '../src/domain/track_record.ts';
 import { resolveCeilings } from '../src/miniapp/settings.ts';
 import type {
   MiniAppChat,
@@ -118,6 +118,7 @@ import type {
 import { createAssistant as createDefaultAssistant, type Assistant } from './assistant/index.ts';
 import type { AssistantChatMessage, AssistantDataPort, AssistantSignalRow } from './assistant/ports.ts';
 import { createActedCallsStore, type ActedCall, type ActedCallsStore } from './acted_calls_store.ts';
+import { createSignalStore, type SignalStore, type StoredSignal } from './signal_store.ts';
 import type { MarketData } from './market_data.ts';
 import { createPriceAlertStore, type PriceAlertStore } from './price_alert_store.ts';
 import type { SettingsStore } from './settings_store.ts';
@@ -169,7 +170,8 @@ export interface GlintDeps {
   env: Record<string, string | undefined>;
   hl: HlPort;
   marketData: MarketData;
-  polymarket: (query: string) => Promise<PolymarketResult>;
+  /** `preferConditionId`: the market the card already shows; kept while it is active and priced. */
+  polymarket: (query: string, opts?: { preferConditionId?: string | null }) => Promise<PolymarketResult>;
   stt: (req: TranscribePcmRequest) => Promise<TranscribePcmResult>;
   trackRecord: TrackRecordStore | null;
   pairing: PairingManager;
@@ -189,6 +191,8 @@ export interface GlintDeps {
   priceAlerts?: PriceAlertStore;
   /** Calls the wearer acted on, waiting for their grade. Absent: an in-memory store (nothing is written to disk). */
   actedCalls?: ActedCallsStore;
+  /** Live Telegram cards and chat history kept across restarts. Absent: in memory only. */
+  signalStore?: SignalStore;
   now?: () => number;
   log?: (msg: string) => void;
 }
@@ -316,12 +320,23 @@ export interface CallOutcomeTextInput {
   sameSide: boolean;
 }
 
+/**
+ * Health state of an integration that is only used on demand: ERROR when the last request failed,
+ * LIVE when the last request succeeded within `freshMs`, IDLE when nothing was asked lately (which
+ * says nothing about the service being down).
+ */
+export function integrationState(lastOkAt: number | null, lastErrorAt: number | null, t: number, freshMs: number): 'LIVE' | 'IDLE' | 'ERROR' {
+  if (lastErrorAt !== null && (lastOkAt === null || lastErrorAt > lastOkAt)) return 'ERROR';
+  if (lastOkAt !== null && t - lastOkAt < freshMs) return 'LIVE';
+  return 'IDLE';
+}
+
 /** One ASCII HUD line, <= 50 chars, e.g. "Your ETH long from @x moved +2.1% in 4h". */
 export function callOutcomeHudLine(o: CallOutcomeTextInput): string {
   const side = o.direction === 'LONG' ? 'long' : 'short';
   const head = o.sameSide ? `Your ${o.coin} ${side} from ` : `${o.coin} ${side} call from `;
   const tail = ` moved ${formatSignedPct(o.movePct)} in ${o.horizonHours}h`;
-  const handle = normalizeSenderHandle(o.sender);
+  const handle = senderLabel(o.sender);
   const room = Math.max(2, CALL_OUTCOME_HUD_MAX - head.length - tail.length);
   const shown = handle.length <= room ? handle : `${handle.slice(0, room - 1)}~`;
   return asciiLine(`${head}${shown}${tail}`).slice(0, CALL_OUTCOME_HUD_MAX);
@@ -334,7 +349,7 @@ export function callOutcomeHudLine(o: CallOutcomeTextInput): string {
  */
 export function callOutcomeDmText(o: CallOutcomeTextInput & { outcome: 'GREEN' | 'RED' }, record: Pick<SenderSummary, 'green' | 'total'> | null): string {
   const side = o.direction === 'LONG' ? 'long' : 'short';
-  const raw = normalizeSenderHandle(o.sender);
+  const raw = senderLabel(o.sender);
   const handle = raw.length <= 33 ? raw : `${raw.slice(0, 32)}~`;
   const what = o.sameSide ? `your ${o.coin} ${side} from ${handle}` : `the ${o.coin} ${side} call from ${handle} that you acted on`;
   const hours = `${o.horizonHours} ${o.horizonHours === 1 ? 'hour' : 'hours'}`;
@@ -535,6 +550,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   let walletWatchLastError: string | null = null;
   const priceAlerts: PriceAlertStore = deps.priceAlerts ?? createPriceAlertStore({ persist: false, now });
   const actedCalls: ActedCallsStore = deps.actedCalls ?? createActedCallsStore({ persist: false });
+  const signalStore: SignalStore = deps.signalStore ?? createSignalStore({ persist: false });
   let callOutcomesRunning = false;
 
   let pairingSession: PairingSession = { ...UNPAIRED_SESSION, hlTestnetAgentAddress: agentAddress, hlTestnetAccountAddress: accountAddress ?? '' };
@@ -550,6 +566,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   const replayKeys = new Set<string>();
   const inflight = new Set<string>();
   const closeInflight = new Set<string>();
+  /** Coins with a Hyperliquid order from /api/execute in flight. */
+  const hlCoinInflight = new Set<string>();
   const miniappCodes = new Map<number, { code: string; expiresAt: number }>();
   let manualSeq = 0;
 
@@ -561,7 +579,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   let guardianLastError: string | null = null;
 
   // Polymarket health
-  const polyStatus = { lastOkAt: null as number | null, lastError: null as string | null };
+  const polyStatus = { lastOkAt: null as number | null, lastError: null as string | null, lastErrorAt: null as number | null };
 
   // Last CHAT_HISTORY_LIMIT messages per followed chat (plus the demo seeds), oldest first.
   const chatHistory = new Map<string, AssistantChatMessage[]>();
@@ -669,6 +687,38 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     list.push(message);
     if (list.length > CHAT_HISTORY_LIMIT) list.splice(0, list.length - CHAT_HISTORY_LIMIT);
     chatHistory.set(chatId, list);
+    if (chatId !== DEMO_CHAT_ID) persistSignals();
+  }
+
+  /** Writes the live cards (raw signal + meta, no market data) and the live chat history. */
+  function persistSignals(): void {
+    const live: StoredSignal[] = signals
+      .filter((h) => h.source === 'LIVE_TELEGRAM' && !h.demo)
+      .map((h) => ({ signal: h.signal, meta: { source: 'LIVE_TELEGRAM', noise: h.noise ?? null, invoice: invoiceOf(h) } }));
+    const history = new Map([...chatHistory].filter(([id]) => id !== DEMO_CHAT_ID));
+    signalStore.save(live, history);
+  }
+
+  /** Hydrates the cards stored before the last restart again, with fresh market data. */
+  async function restoreSignals(): Promise<void> {
+    for (const [chatId, list] of Object.entries(signalStore.chatHistory())) {
+      if (!chatHistory.has(chatId)) chatHistory.set(chatId, list.slice(-CHAT_HISTORY_LIMIT));
+    }
+    const stored = signalStore.signals();
+    if (stored.length === 0) return;
+    const hydrated = await Promise.all(
+      stored.map((s) =>
+        hydrate(s.signal, { source: 'LIVE_TELEGRAM', demo: false, noise: s.meta.noise, invoice: (s.meta.invoice as PaymentRequest | null) ?? null }).catch(
+          (err: Error) => {
+            log(`[signals] could not restore ${signalIdOf(s.signal)}: ${err.message}`);
+            return null;
+          },
+        ),
+      ),
+    );
+    // Oldest first, so the newest ends up on top; a card that arrived meanwhile is not replaced.
+    for (const h of hydrated.reverse()) if (h && !signals.some((x) => x.signalId === h.signalId)) upsertSignal(h, false);
+    log(`[signals] restored ${hydrated.filter(Boolean).length} card(s) from ${signalStore.filePath}`);
   }
 
   /* ------------------------------ hydration ----------------------------- */
@@ -738,20 +788,27 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return ctxBase;
   }
 
-  async function fetchPolymarket(query: string): Promise<PolymarketResult> {
+  async function fetchPolymarket(query: string, preferConditionId?: string | null): Promise<PolymarketResult> {
     try {
-      const r = await deps.polymarket(query);
-      if (r.ok || r.error === 'NO_MARKET' || r.error === 'BAD_QUERY') polyStatus.lastOkAt = now();
-      if (!r.ok && r.error !== 'NO_MARKET' && r.error !== 'BAD_QUERY') polyStatus.lastError = `${r.error}: ${r.message}`;
+      const r = preferConditionId ? await deps.polymarket(query, { preferConditionId }) : await deps.polymarket(query);
+      if (r.ok || r.error === 'NO_MARKET' || r.error === 'BAD_QUERY') {
+        // A later success clears the error text; lastErrorAt still says when it last failed.
+        polyStatus.lastOkAt = now();
+        polyStatus.lastError = null;
+      } else {
+        polyStatus.lastError = `${r.error}: ${r.message}`;
+        polyStatus.lastErrorAt = now();
+      }
       return r;
     } catch (err) {
       polyStatus.lastError = (err as Error).message;
+      polyStatus.lastErrorAt = now();
       return { ok: false, error: 'GAMMA_UNAVAILABLE', message: (err as Error).message, query };
     }
   }
 
-  async function buildPolyContext(query: string): Promise<PolymarketContext> {
-    const r = await fetchPolymarket(query);
+  async function buildPolyContext(query: string, preferConditionId?: string | null): Promise<PolymarketContext> {
+    const r = await fetchPolymarket(query, preferConditionId);
     if (r.ok) {
       const o = r.odds;
       return {
@@ -892,10 +949,11 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     };
   }
 
-  async function senderSummary(handle: string, demo: boolean): Promise<SenderTrackRecord | null> {
+  async function senderSummary(handle: string, senderId: string | undefined, demo: boolean): Promise<SenderTrackRecord | null> {
     if (!deps.trackRecord || demo) return null;
     try {
-      return await deps.trackRecord.getSenderSummary(handle, { resolveFirst: false });
+      // Keyed by Telegram id when the card has one; the handle is only the label then.
+      return await deps.trackRecord.getSenderSummary(handle, { resolveFirst: false, senderId });
     } catch (err) {
       log(`[track-record] summary failed: ${(err as Error).message}`);
       return null;
@@ -909,11 +967,17 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     invoice: PaymentRequest | null;
   }
 
+  /** The live market a stored card was hydrated with, so later lookups keep that same market. */
+  function shownMarketOf(signalId: string): string | null {
+    const cur = signals.find((x) => x.signalId === signalId);
+    return cur?.polymarket.liveSource && cur.polymarket.conditionId ? cur.polymarket.conditionId : null;
+  }
+
   async function hydrate(signal: TelegramSignal, meta: HydrateMeta): Promise<HydratedSignal> {
     const [hl, poly, track] = await Promise.all([
       buildHlContext(signal.detectedTicker),
-      buildPolyContext(signal.polymarketQuery || signal.detectedTicker),
-      senderSummary(signal.senderHandle, meta.demo),
+      buildPolyContext(signal.polymarketQuery || signal.detectedTicker, shownMarketOf(signalIdOf(signal))),
+      senderSummary(signal.senderHandle, signal.senderId, meta.demo),
     ]);
     const gram = buildGramContext(signal, meta.invoice);
     // Demo and manual signals have no graded record (track is null): they size as UNPROVEN.
@@ -965,8 +1029,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     };
   }
 
-  function upsertSignal(h: HydratedSignal): void {
+  function upsertSignal(h: HydratedSignal, persist = true): void {
     signals = [h, ...signals.filter((s) => s.signalId !== h.signalId)].slice(0, MAX_SIGNALS);
+    if (persist && h.source === 'LIVE_TELEGRAM' && !h.demo) persistSignals();
   }
 
   /** Re-hydrates one signal (fresh position -> fresh drafts) and pushes it to the glasses. */
@@ -1000,7 +1065,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     const hydrated = await Promise.all(
       seeds.map((s) => {
         const invoice = detectPaymentRequest(s.rawText);
-        return hydrate({ ...s, chatId: DEMO_CHAT_ID, polymarketQuery: s.detectedTicker }, { source: 'DEMO_SEED', demo: true, noise: null, invoice });
+        // A payment request card carries no trade direction (and so no verdict).
+        const detectedDirection = invoice ? 'NEUTRAL' : s.detectedDirection;
+        return hydrate({ ...s, chatId: DEMO_CHAT_ID, polymarketQuery: s.detectedTicker, detectedDirection }, { source: 'DEMO_SEED', demo: true, noise: null, invoice });
       }),
     );
     // keep seed order (newest first as defined)
@@ -1024,20 +1091,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     // An EVM payment request has no ticker of its own: its card uses the ETH market context.
     const ticker: GlintCoin | null = f.parsed.ticker ?? (f.trustPayment ? 'ETH' : f.invoice ? 'TON' : null);
     const toHud = ticker !== null && (noiseOn ? f.decision === 'HUD' : true);
-
-    if (deps.trackRecord && f.parsed.ticker && f.parsed.direction !== 'NEUTRAL') {
-      deps.trackRecord
-        .recordCall({
-          sender: m.senderHandle,
-          chatId: m.chatId,
-          coin: f.parsed.ticker,
-          direction: f.parsed.direction,
-          timestamp: m.date * 1000,
-          messageId: m.messageId,
-          source: 'LIVE_TELEGRAM',
-        })
-        .catch((err: Error) => log(`[track-record] recordCall failed: ${err.message}`));
-    }
+    // A payment request is not a trade call: no direction, no verdict, nothing recorded.
+    const isPayment = Boolean(f.trustPayment || f.invoice);
+    const direction = isPayment ? 'NEUTRAL' : f.parsed.direction;
 
     if (!toHud || !ticker) {
       digest = appendDigest(digest, { chatId: m.chatId, chatTitle: m.chatTitle, text: m.text, timestamp: m.date * 1000, ticker: f.parsed.ticker });
@@ -1045,16 +1101,34 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       return 'DIGEST';
     }
 
+    // Only a message that reaches the glasses is recorded as a call, so the record grades exactly
+    // what the wearer was shown.
+    if (deps.trackRecord && f.parsed.ticker && direction !== 'NEUTRAL') {
+      deps.trackRecord
+        .recordCall({
+          sender: m.senderHandle,
+          senderId: m.senderId,
+          chatId: m.chatId,
+          coin: f.parsed.ticker,
+          direction,
+          timestamp: m.date * 1000,
+          messageId: m.messageId,
+          source: 'LIVE_TELEGRAM',
+        })
+        .catch((err: Error) => log(`[track-record] recordCall failed: ${err.message}`));
+    }
+
     const signal: TelegramSignal = {
       messageId: m.messageId,
       chatId: m.chatId,
       chatTitle: m.chatTitle,
       senderHandle: m.senderHandle,
+      ...(m.senderId ? { senderId: m.senderId } : {}),
       rawText: m.text,
       distilledText: f.parsed.distilled,
       timestamp: m.date * 1000,
       detectedTicker: ticker,
-      detectedDirection: f.parsed.direction,
+      detectedDirection: direction,
       polymarketQuery: ticker,
     };
     const hydrated = await hydrate(signal, {
@@ -1317,8 +1391,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     const meta = metaOf(stored);
     const [hlSignal, poly, track] = await Promise.all([
       buildHlContext(signalCoin, { fresh: true }),
-      buildPolyContext(stored.signal.polymarketQuery || signalCoin),
-      senderSummary(stored.signal.senderHandle, meta.demo),
+      buildPolyContext(stored.signal.polymarketQuery || signalCoin, shownMarketOf(stored.signalId ?? signalIdOf(stored.signal))),
+      senderSummary(stored.signal.senderHandle, stored.signal.senderId, meta.demo),
     ]);
     const hlByCoin: Partial<Record<GlintCoin, HyperliquidContext>> = {};
     if (targetCoin !== signalCoin) hlByCoin[targetCoin] = await buildHlContext(targetCoin, { fresh: true });
@@ -1379,12 +1453,13 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       }
     }
 
-    // 4) TON-denominated payments are capped by their USD value (server-fetched TON mark).
+    // 4) TON-denominated payments are capped by their USD value (server-fetched TON mark). A
+    //    delisted market's mark is frozen, so it counts as no price, as for ETH / BNB below.
     let gateDraft = draft;
     if (draft.actionType === 'GRAM_TRANSFER_AND_TG_REPLY' && draft.orderSpec && (rebuilt.gramWallet.asset ?? 'USDT') === 'TON') {
       const tonPx = await deps.marketData
         .getAssetContexts(true)
-        .then((all) => all.TON?.markPx ?? 0)
+        .then((all) => (all.TON && !all.TON.isDelisted ? all.TON.markPx : 0))
         .catch(() => 0);
       if (!(tonPx > 0)) return apiError(502, 'TON_PRICE_UNAVAILABLE', 'Could not fetch a TON price to check the payment against the USD cap. Nothing was sent.');
       gateDraft = { ...draft, orderSpec: { ...draft.orderSpec, notionalUsd: Math.round(draft.orderSpec.notionalUsd * tonPx * 100) / 100, markPx: tonPx } };
@@ -1501,7 +1576,18 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     if (inflight.has(signalId)) {
       return { status: 409, json: { ok: false, error: 'EXECUTION_IN_PROGRESS', message: 'Another action on this signal is still running' } };
     }
+    // The gate checked the replay key before prepare's awaits; a twin request may have run since.
+    if (replayKeys.has(replayKey)) {
+      return { status: 409, json: { ok: false, error: 'DUPLICATE_REPLAY_GUARD', message: 'This exact action was already sent', safety, draft } };
+    }
+    // One Hyperliquid order per coin at a time: two entries on one coin must never interleave
+    // (the auto-close after a rejected TP/SL reads that coin's position).
+    const hlCoin = draft.actionType === 'HL_ORDER_AND_TG_REPLY' || draft.actionType === 'HL_CLOSE_AND_TG_REPLY' ? (draft.orderSpec?.coin ?? null) : null;
+    if (hlCoin && (hlCoinInflight.has(hlCoin) || closeInflight.has(hlCoin))) {
+      return { status: 409, json: { ok: false, error: 'EXECUTION_IN_PROGRESS', message: `A ${hlCoin} order is already running` } };
+    }
     inflight.add(signalId);
+    if (hlCoin) hlCoinInflight.add(hlCoin);
     replayKeys.add(replayKey);
 
     const executionId = newExecutionId();
@@ -1567,8 +1653,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           // Every entry must carry a stop-loss. If it could not be attached, take the new risk off
           // again, but only when we know the coin was flat before (so we close exactly this entry).
           const wasFlat = hlCtx.positionStatus === 'LIVE' && hlCtx.openPosition.side === 'FLAT';
-          if (autoCloseUnprotected && wasFlat) {
-            const c = await deps.hl.closePosition(order!.coin, 1, { slippageBps: Math.max(effectiveBounds().maxSlippageBps, 50) });
+          const filledSz = 'totalSz' in r && typeof r.totalSz === 'number' && r.totalSz > 0 ? r.totalSz : null;
+          if (autoCloseUnprotected && wasFlat && filledSz !== null) {
+            // Exactly the filled size, reduce-only, and no other trigger on the coin is cancelled.
+            const c = await deps.hl.closePosition(order!.coin, 1, { slippageBps: Math.max(effectiveBounds().maxSlippageBps, 50), size: filledSz, cancelTriggers: false });
             protectionClose = hlDetail(c);
             if (c.status === 'filled') {
               status = 'PROTECTION_FAILED_CLOSED';
@@ -1578,7 +1666,9 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
             }
           } else {
             warnings.unshift(
-              wasFlat
+              wasFlat && autoCloseUnprotected
+                ? 'UNPROTECTED_POSITION: TP/SL rejected and the filled size is unknown, so it was not auto-closed. Close it now.'
+                : wasFlat
                 ? 'UNPROTECTED_POSITION: TP/SL rejected and auto-close is off (GLINT_AUTO_CLOSE_UNPROTECTED=0). Close it now.'
                 : 'UNPROTECTED_POSITION: TP/SL rejected on a coin that already had a position, so it was not auto-closed. Close it now.',
             );
@@ -1772,6 +1862,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       return { status: 200, json: { ok: true, receipt } };
     } finally {
       inflight.delete(signalId);
+      if (hlCoin) hlCoinInflight.delete(hlCoin);
     }
   }
 
@@ -1958,7 +2049,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         if (call.status !== 'RESOLVED' || (call.outcome !== 'GREEN' && call.outcome !== 'RED')) continue;
         const move = signedMovePct(call.direction, call.entryPx, call.horizonPx);
         if (move === null) continue;
-        const record = await tr.getSenderSummary(call.sender, { resolveFirst: false });
+        const record = await tr.getSenderSummary(call.sender, { resolveFirst: false, senderId: call.senderId });
         const texts = {
           coin: call.coin,
           direction: call.direction,
@@ -2053,7 +2144,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       return { status: 503, json: { ok: false, error: 'HL_NOT_CONFIGURED', message: 'Hyperliquid testnet execution is not configured. Nothing was sent.' } };
     }
     // One close per coin at a time: a double tap must not close 75% or race two full closes.
-    if (closeInflight.has(coin)) {
+    if (closeInflight.has(coin) || hlCoinInflight.has(coin)) {
       return { status: 409, json: { ok: false, error: 'EXECUTION_IN_PROGRESS', message: `A ${coin} close is already running` } };
     }
     closeInflight.add(coin);
@@ -2234,8 +2325,14 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         for (const h of c.holdings) {
           if (h.asset === 'USDC' || h.asset === 'USDT') units[h.asset] = { units: BigInt(h.balanceUnits), decimals: h.decimals };
         }
-        next.set(c.chain, { blockNumber: c.blockNumber, units });
         const prev = walletWatchPrev?.get(c.chain);
+        // A lagging RPC node can answer from an older block: skip that read and keep the newer
+        // baseline, or a spend would come back as a "received" payment.
+        if (prev && prev.blockNumber != null && c.blockNumber != null && c.blockNumber < prev.blockNumber) {
+          next.set(c.chain, prev);
+          continue;
+        }
+        next.set(c.chain, { blockNumber: c.blockNumber, units });
         if (!prev) continue;
         for (const asset of ['USDC', 'USDT'] as const) {
           const a = prev.units[asset];
@@ -2544,14 +2641,21 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           accountAddress: accountAddress ?? null,
           agentAddress: agentAddress || null,
           marketDataLive: md.lastOkAt !== null && t - md.lastOkAt < 60_000,
+          state: integrationState(md.lastOkAt, md.lastErrorAt, t, 60_000),
           lastOkAt: md.lastOkAt,
-          lastError: md.lastError,
+          // An error a later request recovered from is history: only lastErrorAt keeps it.
+          lastError: integrationState(md.lastOkAt, md.lastErrorAt, t, Infinity) === 'ERROR' ? md.lastError : null,
+          lastErrorAt: md.lastErrorAt,
         },
         polymarket: {
           configured: true,
-          live: polyStatus.lastOkAt !== null && t - polyStatus.lastOkAt < 120_000,
+          // LIVE / IDLE / ERROR: IDLE only means no lookup in the last 120 s.
+          state: integrationState(polyStatus.lastOkAt, polyStatus.lastErrorAt, t, 120_000),
+          // Kept for older clients: true when the last request succeeded.
+          live: polyStatus.lastOkAt !== null && (polyStatus.lastErrorAt === null || polyStatus.lastOkAt >= polyStatus.lastErrorAt),
           lastOkAt: polyStatus.lastOkAt,
           lastError: polyStatus.lastError,
+          lastErrorAt: polyStatus.lastErrorAt,
           mode: 'read-only odds; trades are PAPER',
         },
         stt: {
@@ -2965,6 +3069,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     denyWhenEmpty: true,
   });
   app.use('/api/miniapp', tmaAuth);
+  /** Mini App errors: the API shape `{ ok:false, error: CODE, message }`, plus `code` for older clients. */
+  const miniappError = (code: string, message: string) => ({ ok: false, error: code, message, code });
 
   app.get('/api/miniapp/state', (_req, res) => {
     const user = getTelegramInitData(res).user;
@@ -3010,13 +3116,13 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   app.post('/api/miniapp/follow', (req, res) => {
     const body = (req.body ?? {}) as { chatId?: unknown; follow?: unknown };
-    if (!telegram) return res.status(503).json({ ok: false, code: 'TELEGRAM_NOT_CONFIGURED', error: 'Telegram bot is not running' });
+    if (!telegram) return res.status(503).json(miniappError('TELEGRAM_NOT_CONFIGURED', 'Telegram bot is not running'));
     const chatId = typeof body.chatId === 'string' || typeof body.chatId === 'number' ? String(body.chatId) : '';
     if (!/^-?\d{1,20}$/.test(chatId) || typeof body.follow !== 'boolean') {
-      return res.status(400).json({ ok: false, code: 'BAD_REQUEST', error: 'chatId (string) and follow (boolean) are required' });
+      return res.status(400).json(miniappError('BAD_REQUEST', 'chatId (string) and follow (boolean) are required'));
     }
     const known = deps.settings.get().knownChats.some((c) => c.chatId === chatId) || telegram.isFollowing(chatId);
-    if (!known) return res.status(404).json({ ok: false, code: 'CHAT_UNKNOWN', error: 'The bot has not seen this chat yet; add the bot and send a message there first' });
+    if (!known) return res.status(404).json(miniappError('CHAT_UNKNOWN', 'The bot has not seen this chat yet; add the bot and send a message there first'));
     if (body.follow) telegram.follow(chatId);
     else telegram.unfollow(chatId);
     res.json({ ok: true, chats: miniAppChats() });
@@ -3033,7 +3139,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       chatType: 'private',
     });
     if (!issued.ok) {
-      return res.status(429).json({ ok: false, code: 'RATE_LIMITED', error: `Wait ${Math.ceil(issued.retryAfterMs / 1000)} s before requesting another code` });
+      return res.status(429).json(miniappError('RATE_LIMITED', `Wait ${Math.ceil(issued.retryAfterMs / 1000)} s before requesting another code`));
     }
     miniappCodes.set(user.id, { code: issued.issued.code, expiresAt: issued.issued.expiresAt });
     res.json({ ok: true, pairing: miniAppPairingFor(user.id) });
@@ -3059,7 +3165,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   /* ------------------------------ lifecycle ----------------------------- */
 
   const timers: Array<ReturnType<typeof setInterval>> = [];
-  const ready = seedDemo().catch((err: Error) => log(`[demo] seed hydration failed: ${err.message}`));
+  const ready = restoreSignals()
+    .catch((err: Error) => log(`[signals] restore failed: ${err.message}`))
+    .then(() => seedDemo())
+    .catch((err: Error) => log(`[demo] seed hydration failed: ${err.message}`));
 
   return {
     app,
@@ -3115,6 +3224,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       for (const c of sseClients) c.end();
       sseClients.clear();
       await telegram?.stop();
+      signalStore.flush();
     },
     ingestTelegramMessage,
     runGuardianOnce,

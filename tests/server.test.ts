@@ -292,11 +292,14 @@ function tgMessage(over: Partial<IncomingTelegramMessage> = {}): IncomingTelegra
     messageId: 42,
     fromUsername: 'MacroDesk',
     fromUserId: 77,
+    senderId: 'id:77',
     fromDisplayName: 'Macro Desk',
     senderHandle: '@MacroDesk',
     fromIsBot: false,
     text: 'ETH breaking out, longing now',
     date: Math.floor(Date.now() / 1000),
+    // Another sender is another Telegram user: give each handle its own id unless one is set.
+    ...(over.senderHandle && over.senderHandle !== '@MacroDesk' ? { senderId: `id:${[...over.senderHandle].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 1_000_000_007, 7)}` } : {}),
     ...over,
   };
 }
@@ -1087,10 +1090,11 @@ describe('review fixes: device session, draft fingerprint, leverage, hardening',
   it('Mini App refuses everyone when GLINT_TELEGRAM_OWNER_IDS is empty, and tells the caller their id', async () => {
     const h = await startHarness({ telegram: true, env: { GLINT_TELEGRAM_OWNER_IDS: '' } });
     const auth = { Authorization: `tma ${signInitData({ id: 4242, first_name: 'Ife' })}` };
-    const r = await api<{ code: string; error: string }>(h, 'GET', '/api/miniapp/state', undefined, auth);
+    const r = await api<{ code: string; error: string; message: string }>(h, 'GET', '/api/miniapp/state', undefined, auth);
     expect(r.status).toBe(403);
     expect(r.data.code).toBe('USER_NOT_ALLOWED');
-    expect(r.data.error).toContain('GLINT_TELEGRAM_OWNER_IDS=4242');
+    expect(r.data.error).toBe('USER_NOT_ALLOWED');
+    expect(r.data.message).toContain('GLINT_TELEGRAM_OWNER_IDS=4242');
   });
 
   it('prefers the configured TON wallet over an address in the message, and caps TON by its USD value', async () => {
@@ -1103,13 +1107,13 @@ describe('review fixes: device session, draft fingerprint, leverage, hardening',
     expect(r.status).toBe(200);
     expect(r.data.receipt.ton?.tonUri).not.toContain(other);
 
-    // 300 TON at the testnet TON mark (1.8) is $540: above the $500 ceiling even though 300 < 500.
+    // The testnet TON market is delisted, so its mark is frozen: a TON amount has no USD price to
+    // check against the cap and is refused (never priced at a stale mark).
     const t = await liveSignal(h, { messageId: 61, text: 'Can you settle 300 TON for the audit?' });
     if (t.smartDrafts[2].actionType === 'GRAM_TRANSFER_AND_TG_REPLY') {
-      const big = await api<{ error: string; message: string }>(h, 'POST', '/api/execute', { signalId: t.signalId, draftId: 3 });
-      expect(big.status).toBe(400);
-      expect(big.data.error).toBe('MAX_NOTIONAL_CAP');
-      expect(big.data.message).toContain('$540');
+      const big = await api<{ error: string; message: string }>(h, 'POST', '/api/execute/preview', { signalId: t.signalId, draftId: 3 });
+      expect(big.status).toBe(502);
+      expect(big.data.error).toBe('TON_PRICE_UNAVAILABLE');
     } else {
       throw new Error(`expected a TON draft, got ${t.smartDrafts[2].actionType}`);
     }

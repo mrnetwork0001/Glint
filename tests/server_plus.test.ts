@@ -379,11 +379,14 @@ function tgMessage(over: Partial<IncomingTelegramMessage> = {}): IncomingTelegra
     messageId: 42,
     fromUsername: 'MacroDesk',
     fromUserId: 77,
+    senderId: 'id:77',
     fromDisplayName: 'Macro Desk',
     senderHandle: '@MacroDesk',
     fromIsBot: false,
     text: 'ETH breaking out, longing now',
     date: Math.floor(Date.now() / 1000),
+    // Another sender is another Telegram user: give each handle its own id unless one is set.
+    ...(over.senderHandle && over.senderHandle !== '@MacroDesk' ? { senderId: `id:${[...over.senderHandle].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 1_000_000_007, 7)}` } : {}),
     ...over,
   };
 }
@@ -1440,7 +1443,10 @@ describe('second opinion', () => {
 
   it('does not read a delisted market as evidence: frozen funding and 24h numbers are n/a', async () => {
     const h = await startHarness();
-    const ton = h.glint.getSignals().find((s) => s.signalId === 'demo:904')!;
+    // The TON demo card is a payment request: no direction, so no opinion at all.
+    expect(h.glint.getSignals().find((s) => s.signalId === 'demo:904')!.secondOpinion).toBeNull();
+    await pairDemo(h);
+    const ton = (await api<{ hydrated: HydratedSignal }>(h, 'POST', '/api/signals/inject', { rawText: 'long $TON here' })).data.hydrated;
     // The testnet mock lists TON as delisted with a mark, a 0 funding rate and a 0 % day.
     expect(ton.hyperliquid).toMatchObject({ coin: 'TON', tradable: false, liveSource: true, markPx: 1.8 });
     expect(ton.secondOpinion!.factors.map((f) => [f.id, f.stance])).toEqual([

@@ -20,6 +20,7 @@ const { createSettingsStore } = await import('./settings_store.ts');
 const { createTrackRecordStore, DEFAULT_TRACK_RECORD_PATH } = await import('./track_record_store.ts');
 const { createPriceAlertStore } = await import('./price_alert_store.ts');
 const { createActedCallsStore } = await import('./acted_calls_store.ts');
+const { createSignalStore } = await import('./signal_store.ts');
 const { createAssistant } = await import('./assistant/index.ts');
 const { createTonBalance } = await import('./venues/ton_balance.ts');
 const { createTrustWallet, rpcUrlsFromEnv } = await import('./venues/trust_wallet.ts');
@@ -52,7 +53,7 @@ const server = createGlintServer({
   env,
   hl: hl.getHyperliquidVenue(),
   marketData: createMarketData(),
-  polymarket: (q) => findMarketForQuery(q),
+  polymarket: (q, opts) => findMarketForQuery(q, { preferConditionId: opts?.preferConditionId ?? null }),
   stt: (req) => transcribePcm(req),
   trackRecord: /^(0|false|off)$/i.test(env.GLINT_TRACK_RECORD ?? '') ? null : createTrackRecordStore({ filePath: env.GLINT_TRACK_RECORD_PATH?.trim() || DEFAULT_TRACK_RECORD_PATH }),
   pairing: new PairingManager(),
@@ -68,6 +69,7 @@ const server = createGlintServer({
   priceAlerts: createPriceAlertStore(),
   // Calls the wearer acted on, waiting for their 4-hour grade; persisted to data/acted_calls.json.
   actedCalls: createActedCallsStore({ filePath: env.GLINT_ACTED_CALLS_PATH?.trim() || undefined }),
+  signalStore: createSignalStore({ filePath: env.GLINT_SIGNALS_PATH?.trim() || undefined }),
   createTelegram: (h) => {
     const r = TelegramBot.fromEnv(
       {

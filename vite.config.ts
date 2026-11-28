@@ -6,7 +6,10 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 export default defineConfig({
   server: {
     port: 5173,
-    host: true,
+    // Localhost only, so the dev server is not reachable from the LAN. Tunnels (cloudflared,
+    // ngrok) connect to localhost and still work. GLINT_WEB_HOST=0.0.0.0 opens it to the LAN again
+    // (for example when the phone loads the app by the computer's LAN address).
+    host: process.env.GLINT_WEB_HOST?.trim() || '127.0.0.1',
     // The Telegram Mini App must be opened over HTTPS: allow the usual dev tunnel hosts.
     allowedHosts: ['.trycloudflare.com', '.ngrok-free.app', '.ngrok.app'],
     proxy: {
