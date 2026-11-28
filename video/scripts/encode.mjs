@@ -29,7 +29,10 @@ for (const clip of readdirSync(FR)) {
   writeFileSync(list, concatList(frames));
   const file = `footage/${clip}.mp4`;
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list,
-    "-vf", (clip.startsWith("g_") ? "format=rgba,premultiply=inplace=1," : "") + "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-c:v", "libx264", "-crf", "15", "-preset", "medium", "-movflags", "+faststart", join(ROOT, "public", file)]);
+    // g_ clips are upscaled 3x (lanczos) so the lens composite is not a browser upscale of 576 px
+    // and 4:2:0 chroma does not smear the green text edges.
+    "-vf", clip.startsWith("g_") ? "format=rgba,premultiply=inplace=1,fps=30,scale=1728:864:flags=lanczos,format=yuv420p" : "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
+    "-c:v", "libx264", "-crf", clip.startsWith("g_") ? "10" : "15", "-preset", "medium", "-movflags", "+faststart", join(ROOT, "public", file)]);
   const [w, h] = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", join(ROOT, "public", file)]).toString().trim().split(",").map(Number);
   const dur = parseFloat(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", join(ROOT, "public", file)]).toString());
   const t0 = frames[0].t;

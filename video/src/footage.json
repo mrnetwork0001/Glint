@@ -145,8 +145,8 @@
  },
  "g_act": {
   "file": "footage/g_act.mp4",
-  "width": 576,
-  "height": 288,
+  "width": 1728,
+  "height": 864,
   "durationFrames": 294,
   "marks": {
    "g_act.tap": 31,
@@ -156,8 +156,8 @@
  },
  "g_eth": {
   "file": "footage/g_eth.mp4",
-  "width": 576,
-  "height": 288,
+  "width": 1728,
+  "height": 864,
   "durationFrames": 254,
   "marks": {
    "g_eth.swipe": 36
@@ -165,15 +165,15 @@
  },
  "g_idle": {
   "file": "footage/g_idle.mp4",
-  "width": 576,
-  "height": 288,
+  "width": 1728,
+  "height": 864,
   "durationFrames": 155,
   "marks": {}
  },
  "g_undo": {
   "file": "footage/g_undo.mp4",
-  "width": 576,
-  "height": 288,
+  "width": 1728,
+  "height": 864,
   "durationFrames": 318,
   "marks": {
    "g_undo.gate": 117,
@@ -183,8 +183,8 @@
  },
  "g_wallet": {
   "file": "footage/g_wallet.mp4",
-  "width": 576,
-  "height": 288,
+  "width": 1728,
+  "height": 864,
   "durationFrames": 318,
   "marks": {
    "g_wallet.menu": 24,
@@ -233,5 +233,29 @@
   },
   "url": "app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5…",
   "rects": {}
+ },
+ "owner_tg-call-and-fill": {
+  "file": "footage/owner_tg-call-and-fill.mp4",
+  "width": 1080,
+  "height": 2340,
+  "durationFrames": 240,
+  "marks": {},
+  "owner": true
+ },
+ "owner_tg-alert-dm": {
+  "file": "footage/owner_tg-alert-dm.mp4",
+  "width": 1080,
+  "height": 2340,
+  "durationFrames": 222,
+  "marks": {},
+  "owner": true
+ },
+ "owner_tg-leaderboard": {
+  "file": "footage/owner_tg-leaderboard.mp4",
+  "width": 1080,
+  "height": 2340,
+  "durationFrames": 240,
+  "marks": {},
+  "owner": true
  }
 }

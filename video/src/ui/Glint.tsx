@@ -6,6 +6,7 @@ import { ClipPlayer, clip } from "./Footage";
 import { clamp, expo, soft } from "./motion";
 import { ART_LENS_L, ART_LENS_R, GlassesArt } from "./GlassesArt";
 import lensJson from "../../data/lens.json";
+import lensTqJson from "../../data/lens-tq.json";
 
 const LENS = lensJson as unknown as { l: { x: number; y: number; w: number; h: number }; r: { x: number; y: number; w: number; h: number } };
 
@@ -114,6 +115,13 @@ export const G2: React.FC<{
  */
 type Box = { x: number; y: number; w: number; h: number };
 const EVEN_LENS: Record<"l" | "r", Box> = { l: LENS.l, r: LENS.r };
+const LENS_TQ = lensTqJson as unknown as { l: Box; r: Box };
+/** Even render views: folded front (lenses face the camera) and three-quarter with the arms open. */
+type View = "front" | "open";
+const VIEWS: Record<View, { img: string; lens: Record<"l" | "r", Box>; mask: (s: "l" | "r") => string; focus: "l" | "r"; rotY: Record<"l" | "r", number>; rotZ: number; fill: number }> = {
+  front: { img: "brand/even/g2-front.png", lens: EVEN_LENS, mask: (s) => `brand/even/g2-front-lens-${s}.png`, focus: "r", rotY: { l: 7, r: -7 }, rotZ: 0, fill: 0.86 },
+  open: { img: "brand/even/g2-three-quarter.png", lens: LENS_TQ, mask: (s) => `brand/even/g2-tq-lens-${s}.png`, focus: "l", rotY: { l: 26, r: 34 }, rotZ: 7, fill: 0.84 },
+};
 const ART_MASK = (side: "l" | "r") => {
   const path = "M100 36 H246 Q268 36 268 58 V106 C268 140 246 162 212 162 H128 C94 162 72 140 72 106 V64 Q72 36 100 36 Z";
   const t = side === "l" ? "translate(0 190)" : "translate(0 190) matrix(-1 0 0 1 600 0)";
@@ -121,29 +129,37 @@ const ART_MASK = (side: "l" | "r") => {
   return `url("data:image/svg+xml;utf8,${encodeURIComponent(svgs)}")`;
 };
 export const LensComposite: React.FC<{
-  name: string; cx: number; cy: number; size: number; startFrom?: number; hold?: number; stopAt?: number; on?: number; push?: number; both?: boolean; sweep?: number; focus?: number; art?: "even" | "glint"; artOpacity?: number;
-}> = ({ name, cx, cy, size, startFrom = 0, hold = 0, stopAt, on = 1, push = 1, both = false, sweep = -1, focus = 0, art = "even", artOpacity = 1 }) => {
+  name: string; cx: number; cy: number; size: number; startFrom?: number; hold?: number; stopAt?: number; on?: number; push?: number; both?: boolean; sweep?: number; focus?: number; art?: "even" | "glint"; artOpacity?: number; view?: View;
+}> = ({ name, cx, cy, size, startFrom = 0, hold = 0, stopAt, on = 1, push = 1, both = false, sweep = -1, focus = 0, art = "even", artOpacity = 1, view = "front" }) => {
   const k = (size / 2500) * push;
-  const lenses: Record<"l" | "r", Box> = art === "even" ? EVEN_LENS : { l: ART_LENS_L, r: ART_LENS_R };
-  const R = lenses.r;
+  const V = VIEWS[art === "even" ? view : "front"];
+  const lenses: Record<"l" | "r", Box> = art === "even" ? V.lens : { l: ART_LENS_L, r: ART_LENS_R };
+  const near = art === "even" ? V.focus : "r";
+  const R = lenses[near];
   const fx = 1250 + (R.x + R.w * 0.43 - 1250) * focus, fy = 1250 + (R.y + R.h * 0.5 - 1250) * focus;
   const left = cx - fx * k, top = cy - fy * k;
   const has = !!clip(name);
+  const cw = clip(name)?.width ?? 576, ch = clip(name)?.height ?? 288, px = cw / 576; // display pixels per G2 pixel
   const lens = (side: "l" | "r", amt: number) => {
     const L = lenses[side];
-    const dw = L.w * 0.86, dh = dw / 2;
-    const dx = L.x + (L.w - dw) / 2 + (side === "r" ? -1 : 1) * L.w * 0.07, dy = L.y + L.h * 0.47 - dh * (87 / 288);
-    const lensMask = art === "even" ? `url(${staticFile(`brand/even/g2-front-lens-${side}.png`)})` : ART_MASK(side);
-    const falloff = `radial-gradient(ellipse 62% 60% at ${(dx + dw / 2) / 25}% ${(dy + dh * 0.3) / 25}%, #000 55%, rgba(0,0,0,0.55) 100%)`;
+    const front = art !== "even" || view === "front";
+    const dw = L.w * (art === "even" ? V.fill : 0.86), dh = dw / 2;
+    const dx = L.x + (L.w - dw) / 2 + (front ? (side === "r" ? -1 : 1) * L.w * 0.07 : 0), dy = L.y + L.h * (front ? 0.47 : 0.5) - dh * (front ? 87 / 288 : 0.5);
+    const lensMask = art === "even" ? `url(${staticFile(V.mask(side))})` : ART_MASK(side);
+    const rot = art === "even" ? `rotateY(${V.rotY[side]}deg) rotateZ(${V.rotZ}deg)` : `rotateY(${side === "l" ? 7 : -7}deg)`;
+    const falloff = `radial-gradient(ellipse 62% 60% at ${(dx + dw / 2) / 25}% ${(dy + dh * 0.3) / 25}%, #000 60%, rgba(0,0,0,0.8) 100%)`;
     return (
       <div key={side} style={{ position: "absolute", inset: 0, opacity: on * amt, WebkitMaskImage: `${lensMask}, ${falloff}`, WebkitMaskSize: "100% 100%, 100% 100%", WebkitMaskRepeat: "no-repeat", WebkitMaskComposite: "source-in", maskComposite: "intersect" }}>
-        <div style={{ position: "absolute", left: dx * k, top: dy * k, width: dw * k, height: dh * k, transform: `perspective(${1400 * k}px) rotateY(${side === "l" ? 7 : -7}deg) rotateX(3deg)`, transformOrigin: "50% 40%" }}>
+        <div style={{ position: "absolute", left: dx * k, top: dy * k, width: dw * k, height: dh * k, transform: `perspective(${1400 * k}px) ${rot} rotateX(3deg)`, transformOrigin: "50% 45%" }}>
+          {/* A soft dark backing behind the display, so text that crosses the temple arm or a bright
+              part of the frame stays readable (the waveguide is additive; this stands in for contrast). */}
+          <div style={{ position: "absolute", inset: "-14% -10%", background: "radial-gradient(closest-side at 50% 46%, rgba(0,0,0,0.72) 50%, rgba(0,0,0,0.42) 78%, transparent 100%)" }} />
           <div style={{
-            width: 576, height: 288, transform: `scale(${(dw * k) / 576})`, transformOrigin: "0 0",
+            position: "relative", width: cw, height: ch, transform: `scale(${(dw * k) / cw})`, transformOrigin: "0 0",
             filter: "url(#phosphor)",
-            WebkitMaskImage: "linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.55) 13%, #000 17%, #000 44%, rgba(0,0,0,0.55) 49%, rgba(0,0,0,0.55) 100%)",
+            WebkitMaskImage: "linear-gradient(to bottom, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.8) 13%, #000 17%, #000 44%, rgba(0,0,0,0.8) 49%, rgba(0,0,0,0.8) 100%)",
           }}>
-            <ClipPlayer name={name} startFrom={startFrom} hold={hold} stopAt={stopAt} style={{ width: 576, height: 288 }} />
+            <ClipPlayer name={name} startFrom={startFrom} hold={hold} stopAt={stopAt} style={{ width: cw, height: ch }} />
           </div>
         </div>
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(118deg, transparent 38%, rgba(255,248,236,0.07) 46%, transparent 54%)", mixBlendMode: "screen" }} />
@@ -156,22 +172,53 @@ export const LensComposite: React.FC<{
         {/* Phosphor: black pixels become transparent (alpha from luminance), lit pixels keep their
             green and gain a soft glow; applied inside the lens mask, so the glow never leaves the lens. */}
         <filter id="phosphor" x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
-          <feColorMatrix type="matrix" values="0.35 0 0 0 0.02  0 1.1 0 0 0.02  0 0 0.65 0 0.02  0.8 1.8 0.8 0 0" result="lit" />
-          <feGaussianBlur in="lit" stdDeviation="2.2" result="g1" />
-          <feGaussianBlur in="lit" stdDeviation="7" result="g2" />
-          <feComponentTransfer in="g2" result="g2s"><feFuncA type="linear" slope="0.7" /></feComponentTransfer>
-          <feMerge><feMergeNode in="g2s" /><feMergeNode in="g1" /><feMergeNode in="lit" /></feMerge>
+          <feColorMatrix type="matrix" values="0.55 0 0 0 0.04  0 1.3 0 0 0.06  0 0 0.7 0 0.03  1.2 2.6 1.2 0 0" result="lit" />
+          <feGaussianBlur in="lit" stdDeviation={1.4 * px} result="g1" />
+          <feGaussianBlur in="lit" stdDeviation={5 * px} result="g2" />
+          <feComponentTransfer in="g2" result="g2s"><feFuncA type="linear" slope="0.55" /></feComponentTransfer>
+          <feComponentTransfer in="g1" result="g1s"><feFuncA type="linear" slope="0.8" /></feComponentTransfer>
+          <feMerge><feMergeNode in="g2s" /><feMergeNode in="g1s" /><feMergeNode in="lit" /><feMergeNode in="lit" /></feMerge>
         </filter>
       </svg>
       <div style={{ position: "absolute", inset: 0, opacity: artOpacity }}>
-        {art === "even" ? <Img src={staticFile("brand/even/g2-front.png")} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} /> : <GlassesArt sweep={sweep} />}
+        {art === "even" ? <Img src={staticFile(V.img)} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} /> : <GlassesArt sweep={sweep} />}
       </div>
-      {has ? lens("r", 1) : null}
-      {has && both ? lens("l", 0.9) : null}
+      {has ? lens(near, 1) : null}
+      {has && both ? lens(near === "r" ? "l" : "r", 0.95) : null}
       {art === "even" && sweep >= 0 && sweep <= 1 ? (
-        <div style={{ position: "absolute", inset: 0, pointerEvents: "none", mixBlendMode: "screen", WebkitMaskImage: `url(${staticFile("brand/even/g2-front.png")})`, WebkitMaskSize: "100% 100%", background: `linear-gradient(105deg, transparent ${sweep * 140 - 30}%, rgba(255,240,225,0.55) ${sweep * 140 - 20}%, transparent ${sweep * 140 - 10}%)` }} />
+        <div style={{ position: "absolute", inset: 0, pointerEvents: "none", mixBlendMode: "screen", WebkitMaskImage: `url(${staticFile(V.img)})`, WebkitMaskSize: "100% 100%", background: `linear-gradient(105deg, transparent ${sweep * 140 - 30}%, rgba(255,240,225,0.55) ${sweep * 140 - 20}%, transparent ${sweep * 140 - 10}%)` }} />
       ) : null}
     </div>
+  );
+};
+
+/**
+ * The glasses unfold: Even's folded front render turns through the side view (arms out) into the
+ * three-quarter view with the arms open, like a turntable with the hinges opening. `u` 0..1 is the
+ * progress (about 0.7 s on screen). Before 0 it is the folded front, after 1 the open view with
+ * the display. Even renders only; the line-drawing look keeps its front view.
+ */
+export const Unfold: React.FC<React.ComponentProps<typeof LensComposite> & { u: number }> = ({ u, ...p }) => {
+  if (p.art === "glint") return <LensComposite {...p} />;
+  const k = p.size / 2500;
+  const seg = (a: number, b: number) => Math.min(1, Math.max(0, (u - a) / (b - a)));
+  const fOut = seg(0, 0.4), sIn = seg(0.25, 0.42), sOut = seg(0.55, 0.72), oIn = seg(0.6, 1);
+  const spin = (deg: number, blur: number, o: number, scale = 1): React.CSSProperties => ({
+    position: "absolute", inset: 0, opacity: o, filter: blur > 0.2 ? `blur(${blur}px)` : undefined,
+    transform: `perspective(2600px) rotateY(${deg}deg) scale(${scale})`, transformOrigin: `${p.cx}px ${p.cy}px`,
+  });
+  const ease3 = (t: number) => 1 - Math.pow(1 - t, 3);
+  return (
+    <AbsoluteFill>
+      {u < 0.45 ? <div style={spin(-55 * fOut * fOut, 10 * fOut, 1 - sIn)}><LensComposite {...p} view="front" on={0} sweep={-1} /></div> : null}
+      {u > 0.2 && u < 0.75 ? (
+        <div style={spin(25 - 50 * seg(0.25, 0.72), 6 * (1 - Math.abs(seg(0.25, 0.72) - 0.5) * 2) + 1, sIn * (1 - sOut), 1)}>
+          <Img src={staticFile("brand/even/g2-side.png")} style={{ position: "absolute", left: p.cx - 1250 * k, top: p.cy - 1250 * k, width: 2500 * k, height: 2500 * k }} />
+        </div>
+      ) : null}
+      {u > 0.55 ? <div style={spin(30 * (1 - ease3(oIn)), 9 * (1 - oIn), Math.min(1, oIn * 1.6), 0.97 + 0.03 * ease3(oIn))}><LensComposite {...p} view="open" cx={p.cx - p.size * 0.03} cy={p.cy + p.size * 0.02} size={p.size * 0.86} on={(p.on ?? 1) * seg(0.85, 1)} /></div> : null}
+      {u > 0.15 && u < 0.95 ? <AbsoluteFill style={{ background: `radial-gradient(40% 30% at ${p.cx}px ${p.cy}px, rgba(255,246,230,${0.16 * Math.sin(Math.PI * seg(0.15, 0.95))}), transparent 70%)`, mixBlendMode: "screen" }} /> : null}
+    </AbsoluteFill>
   );
 };
 
@@ -184,7 +231,7 @@ const OWNER: Record<string, { secs: number; what: string }> = {
 };
 
 /** A clean modern phone outline (no brand device) with the owner's Telegram clip, or a marked placeholder. */
-export const Phone: React.FC<{ clipName: string; x: number; y: number; h: number; p?: number; startFrom?: number; hold?: number; rot?: number; light?: boolean }> = ({ clipName, x, y, h, p = 1, startFrom = 0, hold = 0, rot = 0, light }) => {
+export const Phone: React.FC<{ clipName: string; x: number; y: number; h: number; p?: number; startFrom?: number; hold?: number; stopAt?: number; rot?: number; light?: boolean }> = ({ clipName, x, y, h, p = 1, startFrom = 0, hold = 0, stopAt, rot = 0, light }) => {
   const w = h * 0.462;
   const bezel = h * 0.014;
   const key = `owner_${clipName}`;
@@ -195,7 +242,7 @@ export const Phone: React.FC<{ clipName: string; x: number; y: number; h: number
       <div style={{ position: "absolute", inset: 0, borderRadius: h * 0.075, background: "#060605", boxShadow: `0 0 0 1.5px ${light ? "rgba(12,11,9,0.35)" : C.lineStrong}, 0 50px 120px rgba(0,0,0,${light ? 0.25 : 0.6})` }} />
       <div style={{ position: "absolute", left: bezel, top: bezel, right: bezel, bottom: bezel, borderRadius: h * 0.066, overflow: "hidden", background: "#101010" }}>
         {c ? (
-          <ClipPlayer name={key} startFrom={startFrom} hold={hold} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          <ClipPlayer name={key} startFrom={startFrom} hold={hold} stopAt={stopAt} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         ) : (
           <div style={{
             position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", padding: h * 0.05,
@@ -268,6 +315,6 @@ export const easeSoft = (f: number, a: number, d = 18) => interpolate(f, [a, a +
 export const LensWindow: React.FC<{ name: string; x: number; y: number; w: number; h: number; startFrom?: number; hold?: number; stopAt?: number; art?: "even" | "glint"; p?: number; zoom?: number; drift?: number }> = ({ name, x, y, w, h, startFrom = 0, hold = 0, stopAt, art = "even", p = 1, zoom = 4200, drift = 0 }) => (
   <div style={{ position: "absolute", left: x, top: y, width: w, height: h, overflow: "hidden", borderRadius: 4, background: "#050504", boxShadow: `0 0 0 1px ${C.line}`, opacity: p, transform: `translateY(${(1 - p) * 24}px)` }}>
     <div style={{ position: "absolute", inset: 0, background: "radial-gradient(60% 70% at 50% 45%, rgba(241,236,225,0.08), transparent 70%)" }} />
-    <LensComposite name={name} cx={w / 2} cy={h / 2 + 10} size={zoom + drift} focus={1} startFrom={startFrom} hold={hold} stopAt={stopAt} art={art} artOpacity={art === "even" ? 0.42 : 0.8} />
+    <LensComposite name={name} cx={w / 2} cy={h / 2 + 10} size={zoom + drift} focus={1} startFrom={startFrom} hold={hold} stopAt={stopAt} art={art} artOpacity={art === "even" ? 0.42 : 0.8} view="open" />
   </div>
 );
