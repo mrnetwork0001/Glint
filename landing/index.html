@@ -6,7 +6,7 @@
     <title>Glint: act on a Telegram trade call from your G2 glasses</title>
     <meta
       name="description"
-      content="Glint puts a Telegram trade call on your Even Realities G2 glasses with the live Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record and a one-line verdict. Act with one tap or one spoken sentence; nine server-side checks and a three-second undo run before a testnet order is placed."
+      content="Glint puts a Telegram trade call on your Even Realities G2 glasses with the live Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record and a one-line count of the evidence. Act with one tap or one spoken sentence; nine server-side checks and a three-second undo run before a testnet order is placed."
     />
     <meta name="theme-color" content="#0c0b09" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%230c0b09'/%3E%3Crect x='2.5' y='6' width='15' height='8' fill='none' stroke='%23f1ece1' stroke-width='1.4'/%3E%3Crect x='11' y='8.4' width='4' height='3.2' fill='%23f26a2e'/%3E%3C/svg%3E" />
@@ -16,6 +16,9 @@
     <link rel="stylesheet" href="/src/design/fonts.css" />
     <link rel="stylesheet" href="/src/design/tokens.css" />
     <link rel="stylesheet" href="/src/landing/landing.css" />
+    <link rel="stylesheet" href="/src/landing/integrations.css" />
+    <!-- Motion: hold the hero in its pre-power-on state until src/landing/motion.ts runs (failsafe 5 s). -->
+    <script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('m-pre');setTimeout(function(){document.documentElement.classList.remove('m-pre')},5000)}</script>
     <noscript><style>.how__body[hidden]{display:block}</style></noscript>
   </head>
   <body>
@@ -41,15 +44,12 @@
         </a>
         <nav class="nav__links" aria-label="Sections">
           <a href="#uses">What it is for</a>
+          <a href="#integrations">Integrations</a>
           <a href="#how">How it works</a>
           <a href="#features">Features</a>
           <a href="#safety">Safety</a>
           <a href="#start">Get started</a>
         </nav>
-        <div class="nav__actions">
-          <a class="nav__gh" href="https://github.com/mrnetwork0001/Glint" rel="noopener">GitHub</a>
-          <a class="btn btn--primary btn--sm" href="/">Launch app<svg class="btn__arw" viewBox="0 0 14 10" aria-hidden="true"><path d="M0 5 H12 M8 1 L12.5 5 L8 9" /></svg></a>
-        </div>
       </div>
     </header>
 
@@ -68,12 +68,12 @@
             <p class="hero__lede">
               A call lands in your group and Glint puts it in your line of sight with the live
               Hyperliquid testnet price, your position, the Polymarket odds, the sender's track record
-              and a one-line verdict on the call. Pick a draft with the ring or say one sentence: nine checks
+              and one line on where the evidence points. Pick a draft with the ring or say one sentence: nine checks
               run on the server, you get three seconds to undo, then the order is placed and the reply
               is posted in the thread.
             </p>
             <div class="cta-row">
-              <a class="btn btn--primary" href="/">Launch app<svg class="btn__arw" viewBox="0 0 14 10" aria-hidden="true"><path d="M0 5 H12 M8 1 L12.5 5 L8 9" /></svg></a>
+              <a class="btn btn--primary" href="/">Launch app</a>
               <a class="btn btn--ghost" href="#how">See how it works</a>
               <a class="btn btn--quiet" href="https://github.com/mrnetwork0001/Glint" rel="noopener">Source</a>
             </div>
@@ -117,7 +117,7 @@
                   <path d="M537 58.5 H594" class="leader" /><circle cx="537" cy="58.5" r="1.8" class="leader-dot" />
                   <text x="600" y="62" class="t-label">Microphone</text>
                   <text x="84" y="186" class="t-label t-label--hot">Display area, live</text>
-                  <text x="636" y="186" class="t-label" text-anchor="end">Sample values</text>
+                  <text x="636" y="186" class="t-label" text-anchor="end" data-live-label>Sample values</text>
                 </g>
 
                 <!-- projection from the display area in the lens to the enlarged view -->
@@ -169,7 +169,7 @@
             </div>
 
             <figcaption class="hero__cap" id="fig1-cap">
-              <span class="hero__cap-live" data-caption aria-live="polite">The verdict first, with the sender's record in it, then the message, the live price, your position and the odds, in four lines.</span>
+              <span class="hero__cap-live" data-caption aria-live="polite">Three lines: what the evidence says, the message, then the live price and your position.</span>
               <span class="hero__cap-note">Illustration: the glasses are a line drawing. The frame is drawn from the strings the app prints, with sample values.</span>
             </figcaption>
           </figure>
@@ -195,6 +195,93 @@
       </section>
 
       <!-- ================================================================ -->
+      <!-- Integrations and hosts (src/landing/integrations.css, .ts)       -->
+      <!-- ================================================================ -->
+      <section class="sec int" id="integrations" aria-labelledby="integrations-title" data-int>
+        <div class="page">
+          <header class="sec__head sec__head--row">
+            <p class="eyebrow"><b>Stack</b> <i>·</i> Integrations and hosts</p>
+            <h2 class="sec__title" id="integrations-title">The services behind each <em>frame.</em></h2>
+            <p class="sec__lede">Every live value on the display comes from one of these public APIs. Orders stay on testnet or paper, and wallet funds move only when you sign in your own wallet.</p>
+          </header>
+          <ul class="int__grid">
+            <li class="int__cell int__cell--wide">
+              <p class="cell__n">Platform <span class="tag">Even Hub SDK</span></p>
+              <h3 class="int__name"><span class="int__logo int__logo--even" aria-hidden="true"></span><a href="https://www.evenrealities.com" rel="noopener">Even Realities G2</a></h3>
+              <p class="int__role">Glint runs on the G2 display through the Even Hub SDK, and takes input from the R1 ring and the temple touchpads.</p>
+            </li>
+            <li class="int__cell int__cell--wide">
+              <p class="cell__n">Messaging <span class="tag">Bot API</span></p>
+              <h3 class="int__name"><span class="int__logo int__logo--telegram" aria-hidden="true"></span><a href="https://telegram.org" rel="noopener">Telegram</a></h3>
+              <p class="int__role">A bot reads the groups you follow, posts threaded replies, pairs your glasses, answers /record and /leaderboard and sends alerts. Settings open in a Mini App.</p>
+            </li>
+            <li class="int__cell">
+              <p class="cell__n">Perpetuals <span class="tag">Testnet</span></p>
+              <h3 class="int__name"><span class="int__logo int__logo--hyperliquid" aria-hidden="true"></span><a href="https://hyperliquid.xyz" rel="noopener">Hyperliquid&trade;</a></h3>
+              <p class="int__role">Testnet orders with a stop-loss and take-profit attached, and your open positions. Mainnet candles grade each call four hours later.</p>
+            </li>
+            <li class="int__cell">
+              <p class="cell__n">Predictions <span class="tag">Paper</span></p>
+              <h3 class="int__name"><span class="int__logo int__logo--polymarket" aria-hidden="true"></span><a href="https://polymarket.com" rel="noopener">Polymarket</a></h3>
+              <p class="int__role">The closest question and its live odds, from the Gamma and CLOB APIs. A bet is a paper trade.</p>
+            </li>
+            <li class="int__cell">
+              <p class="cell__n">Wallet <span class="tag">Sign in wallet</span></p>
+              <h3 class="int__name"><span class="int__logo int__logo--ton" aria-hidden="true"></span><a href="https://ton.org" rel="noopener">TON</a></h3>
+              <p class="int__role">Transfer links that open in Tonkeeper or your own TON wallet, and a read-only balance from toncenter.</p>
+            </li>
+            <li class="int__cell">
+              <p class="cell__n">Wallet <span class="tag">Read only</span></p>
+              <h3 class="int__name"><span class="int__logo int__logo--image int__logo--trust" aria-hidden="true"></span><a href="https://trustwallet.com" rel="noopener">Trust Wallet</a></h3>
+              <p class="int__role">Balances read from the four chains below, and send links that you sign in Trust Wallet.</p>
+            </li>
+            <li class="int__cell">
+              <p class="cell__n">Model router</p>
+              <h3 class="int__name"><span class="int__logo int__logo--0g" aria-hidden="true"></span><a href="https://0g.ai" rel="noopener">0G Compute</a></h3>
+              <p class="int__role">Serves the assistant's model, Claude Haiku by default, when a 0G key is set.</p>
+            </li>
+            <li class="int__cell">
+              <p class="cell__n">Assistant model</p>
+              <h3 class="int__name"><a href="https://www.anthropic.com" rel="noopener">Claude <small>by Anthropic</small></a></h3>
+              <p class="int__role">First choice for Ask Glint and thread summaries when an Anthropic key is set.</p>
+            </li>
+            <li class="int__cell">
+              <p class="cell__n">Speech and assistant</p>
+              <h3 class="int__name"><a href="https://groq.com" rel="noopener">Groq</a></h3>
+              <p class="int__role">Whisper turns a held sentence into text. Its chat model is the assistant's last fallback before fixed rules.</p>
+            </li>
+            <li class="int__cell">
+              <p class="cell__n">Speech <span class="tag">Fallback</span></p>
+              <h3 class="int__name"><a href="https://openai.com" rel="noopener">OpenAI</a></h3>
+              <p class="int__role">Whisper speech-to-text, used only when Groq is not set up or does not answer.</p>
+            </li>
+            <li class="int__chains">
+              <p class="cell__n">Chains read for Trust Wallet</p>
+              <ul class="int__chain-list">
+                <li class="int__chain"><span class="int__logo int__logo--eth" aria-hidden="true"></span>Ethereum</li>
+                <li class="int__chain"><span class="int__logo int__logo--arb" aria-hidden="true"></span>Arbitrum</li>
+                <li class="int__chain"><span class="int__logo int__logo--base" aria-hidden="true"></span>Base</li>
+                <li class="int__chain"><span class="int__logo int__logo--bnb" aria-hidden="true"></span>BNB Chain</li>
+              </ul>
+            </li>
+          </ul>
+          <div class="int__hosts">
+            <div class="int__hosts-label">
+              <p class="eyebrow">Hosts</p>
+              <p>Built for the Heads Up hackathon by Even Realities, TVM Ventures and Daos Hub.</p>
+            </div>
+            <ul class="int__host-list">
+              <li class="int__host"><span class="int__logo int__logo--even-lockup" aria-hidden="true"></span><span class="sr-only-int">Even Realities</span></li>
+              <li class="int__host"><span class="int__logo int__logo--tvm" aria-hidden="true"></span><span class="sr-only-int">TVM Ventures</span></li>
+              <li class="int__host"><span class="int__logo int__logo--daos" aria-hidden="true"></span><span class="sr-only-int">Daos Hub</span></li>
+            </ul>
+          </div>
+          <p class="int__note">Glint uses these services' public APIs. Not affiliated with or endorsed by any of them; names and logos belong to their owners. Groq, Claude and OpenAI are named in type because their logos need permission to use.</p>
+        </div>
+        <script type="module" src="/src/landing/integrations.ts"></script>
+      </section>
+
+      <!-- ================================================================ -->
       <!-- 02 How it works                                                  -->
       <!-- ================================================================ -->
       <section class="sec" id="how" aria-labelledby="how-title">
@@ -208,7 +295,7 @@
             <ol class="how__steps">
               <li class="how__step" data-how-step="glance" data-active>
                 <h3><button class="how__tab" type="button" aria-expanded="true" aria-controls="how-glance"><span class="how__n">01</span>Glance<span class="how__input">No input</span></button></h3>
-                <div class="how__body" id="how-glance"><p>When a message in a group you follow mentions a market, Glint fetches the live price, your open position, the closest Polymarket question and the sender's record, and fits all of it on one frame.</p></div>
+                <div class="how__body" id="how-glance"><p>When a message in a group you follow mentions a market, Glint fetches the live price, your open position, the closest Polymarket question and the sender's record. The card is three lines: what the evidence says, the message, the price and your position. The record and the odds wait on the safety gate.</p></div>
               </li>
               <li class="how__step" data-how-step="drafts">
                 <h3><button class="how__tab" type="button" aria-expanded="false" aria-controls="how-drafts"><span class="how__n">02</span>Drafts<span class="how__input">Tap, then swipe</span></button></h3>
@@ -216,7 +303,7 @@
               </li>
               <li class="how__step" data-how-step="gate">
                 <h3><button class="how__tab" type="button" aria-expanded="false" aria-controls="how-gate"><span class="how__n">03</span>Check<span class="how__input">Tap</span></button></h3>
-                <div class="how__body" id="how-gate" hidden><p>Glint shows exactly what will be sent, the stop-loss and take-profit it will attach and the verdict of all nine checks. The server has rebuilt the draft itself and fetched its own price.</p></div>
+                <div class="how__body" id="how-gate" hidden><p>Glint shows exactly what will be sent, the stop-loss and take-profit it will attach, the caller's record and the Polymarket odds, and the result of all nine checks. The server has rebuilt the draft itself and fetched its own price.</p></div>
               </li>
               <li class="how__step" data-how-step="undo">
                 <h3><button class="how__tab" type="button" aria-expanded="false" aria-controls="how-undo"><span class="how__n">04</span>Undo<span class="how__input">Double tap cancels</span></button></h3>
@@ -246,9 +333,9 @@
             <p class="sec__lede">Each strip is a crop of the display with sample values. A value that is not live is shown as <code>n/a</code>, never guessed.</p>
           </header>
           <div class="cells cells--3 cells--feat">
-            <article class="cell"><p class="cell__n">01 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Sender track record</h3><p>Every directional call from a followed chat is graded four hours later, and the card shows the sender's last 30 days.</p><div class="g2 g2--strip" data-g2 data-frame="strip-track" role="img"></div></article>
-            <article class="cell"><p class="cell__n">02 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Verdict first</h3><p>The first line says follow, follow small, caution or skip, with the two strongest reasons. It counts the caller's record, funding, the Polymarket odds, the 24-hour move and the position you already hold; it does not predict.</p><div class="g2 g2--strip" data-g2 data-frame="strip-opinion" role="img"></div></article>
-            <article class="cell"><p class="cell__n">03 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Size by the sender's record</h3><p>The one-tap entry is full size only for a proven caller, half for a mixed record and a quarter for a weak or new one.</p><div class="g2 g2--strip" data-g2 data-frame="strip-size" role="img"></div></article>
+            <article class="cell"><p class="cell__n">01 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Sender track record</h3><p>Every directional call from a followed chat is graded four hours later. The sender's last 30 days and the odds are on the safety gate, before you confirm.</p><div class="g2 g2--strip" data-g2 data-frame="strip-track" role="img"></div></article>
+            <article class="cell"><p class="cell__n">02 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Evidence first</h3><p>The first line says evidence for, leans for, mixed or evidence against, with the two strongest reasons. It counts the caller's record, funding, the Polymarket odds, the 24-hour move and the position you already hold. It describes the evidence; it does not tell you what to trade.</p><div class="g2 g2--strip" data-g2 data-frame="strip-opinion" role="img"></div></article>
+            <article class="cell"><p class="cell__n">03 <span class="tag">Fixed rules</span></p><h3 class="cell__title">A size limit by the sender's record</h3><p>A risk limit you can turn off: the one-tap draft keeps your full default size only for a proven caller, half for a mixed record and a quarter for a weak or new one.</p><div class="g2 g2--strip" data-g2 data-frame="strip-size" role="img"></div></article>
             <article class="cell"><p class="cell__n">04 <span class="tag">Read only</span></p><h3 class="cell__title">Wallet and liquidation meter</h3><p>Each testnet position has a ten-cell meter of its distance to liquidation, most at risk first. Your TON balance and your Trust Wallet balances on Ethereum, Arbitrum, Base and BNB Chain are read from the public chains. A Trust Wallet payment link is checked against that balance, and a payment that arrives shows up on the glasses.</p><div class="g2 g2--strip" data-g2 data-frame="strip-meter" role="img"></div></article>
             <article class="cell"><p class="cell__n">05 <span class="tag">Every 10 s</span></p><h3 class="cell__title">Position alerts</h3><p>The server watches your positions and interrupts the glasses near liquidation or at your profit or loss line; when Glint is not open, urgent alerts arrive as a Telegram message from your bot.</p><div class="g2 g2--strip" data-g2 data-frame="strip-guardian" role="img"></div></article>
             <article class="cell"><p class="cell__n">06 <span class="tag">Every 10 s</span></p><h3 class="cell__title">Voice price alerts</h3><p>Say &ldquo;tell me when ETH hits 3500&rdquo; and the glasses interrupt when the testnet price crosses that level.</p><div class="g2 g2--strip" data-g2 data-frame="strip-alert" role="img"></div></article>
@@ -275,6 +362,7 @@
               <li><strong>Paper Polymarket trades.</strong> The odds are live; a bet is recorded as a paper trade and nothing is placed.</li>
               <li><strong>Wallet links you sign yourself.</strong> A TON payment opens in your own wallet and moves nothing until you sign there.</li>
               <li><strong>The assistant can only read.</strong> Ask Glint and the thread summary have no tool that places, changes or cancels anything.</li>
+              <li><strong>Evidence, not advice.</strong> Glint counts the evidence on the card with fixed rules. It does not predict prices, it does not tell you what to trade and it is not financial advice.</li>
             </ul>
           </div>
           <div class="plate">
@@ -306,13 +394,13 @@
               <p class="sec__lede">The app includes a full-size copy of the G2 display and buttons that stand in for the ring, so the flow from message to receipt runs in your browser.</p>
             </header>
             <div class="cta-row">
-              <a class="btn btn--primary" href="/">Launch app<svg class="btn__arw" viewBox="0 0 14 10" aria-hidden="true"><path d="M0 5 H12 M8 1 L12.5 5 L8 9" /></svg></a>
+              <a class="btn btn--primary" href="/">Launch app</a>
               <a class="btn btn--ghost" href="https://github.com/mrnetwork0001/Glint" rel="noopener">View on GitHub</a>
             </div>
           </div>
           <div>
             <ol class="start">
-              <li><span class="start__n">1</span><p><strong>Demo mode, no keys.</strong> Start the backend and the app and you get four cards marked <code>DEMO</code> with live market data, a verdict and a sized draft.</p></li>
+              <li><span class="start__n">1</span><p><strong>Demo mode, no keys.</strong> Start the backend and the app and you get four cards marked <code>DEMO</code> with live market data, the evidence line and a sized draft.</p></li>
               <li><span class="start__n">2</span><p><strong>Add keys to make it real.</strong> A Hyperliquid testnet API wallet for orders and the wallet, a Telegram bot token for your groups and replies, and a Groq or OpenAI key for speech to text.</p></li>
               <li><span class="start__n">3</span><p><strong>Full guide in the README.</strong> Install, keys, pairing and running on real glasses are in the <a href="https://github.com/mrnetwork0001/Glint#4-quick-start" rel="noopener">quick start</a>.</p></li>
             </ol>

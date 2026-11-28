@@ -8,6 +8,8 @@
  * ftr text containers and the 120 x 36 `spk` sparkline image container.
  */
 
+import { INTRO_MS } from './motion';
+
 type Level = 1 | 2 | 3 | 4;
 type Line = string | { t: string; l: Level };
 
@@ -30,7 +32,7 @@ type Frame = FullFrame | StripFrame;
 const UNDO_MS = 3000;
 
 /** ETH mark price history from the default ETH signal (src/domain/default_signals.ts). */
-const ETH_SPARK = [3310, 3342, 3335, 3380, 3405, 3398, 3429, 3452.4];
+const ETH_SPARK = [1632, 1648, 1645, 1666, 1679, 1676, 1691, 1702.4];
 
 /** The undo countdown as the HUD draws it: the seconds are in the header, the order stays in the body. */
 function undoFrame(remainingMs: number): FullFrame {
@@ -39,8 +41,8 @@ function undoFrame(remainingMs: number): FullFrame {
     kind: 'full',
     hdr: `SENDING IN ${secs}..`,
     main: [
-      'HL TESTNET BUY $250 ETH ~$3461.0 2x ISO',
-      { t: 'AUTO TP +3% (~$3556.0) / SL -1.5% (~$3400.6)', l: 3 },
+      'HL TESTNET BUY $250 ETH ~$1706.7 2x ISO',
+      { t: 'AUTO TP +3% (~$1753.5) / SL -1.5% (~$1676.9)', l: 3 },
       { t: 'TG: reply to @MacroDesk in the chat', l: 3 },
     ],
     ftr: '2x TAP UNDO (nothing sent yet)',
@@ -57,42 +59,43 @@ const FLOW: Record<FlowStep, FullFrame> = {
   glance: {
     kind: 'full',
     hdr: '@MacroDesk | Daos Hub Macro Desk 1/4',
+    // Three lines (glanceFrame): the evidence, the message, the price and your position.
     main: [
-      'FOLLOW: caller 7/10, odds agree',
-      { t: '"ETH breaking 3,450 on ETF inflow - adding 2x long"', l: 3 },
-      { t: 'ETH $3452.4 +4.8% | You: LONG 0.18 +$312', l: 3 },
-      { t: 'Odds 68c (+9c 1h): ETH > $4k Dec 2026', l: 3 },
+      'EVIDENCE FOR: caller 7/10, odds agree',
+      { t: '"ETH breaking 1,700 on ETF inflow - adding 2x long"', l: 3 },
+      { t: 'ETH $1702.4 +4.8% | You: LONG 0.18 +$312', l: 3 },
     ],
     ftr: 'TAP drafts  SWIPE next  HOLD voice',
-    caption: "The verdict first, with the sender's record in it, then the message, the live price, your position and the odds, in four lines.",
+    caption: 'Three lines: what the evidence says, the message, then the live price and your position.',
     duration: 4600,
   },
   drafts: {
     kind: 'full',
     hdr: 'DRAFTS | @MacroDesk',
     main: [
-      '> 1. HL TESTNET: LONG $250 ETH @ $3452 TP/SL + Reply',
+      '> 1. HL TESTNET: LONG $250 ETH @ $1702 TP/SL + Reply',
       { t: '  2. HL TESTNET: Close 50% ETH (+$156) + Reply', l: 2 },
-      { t: '  3. TG REPLY: "Watching ETH @ $3452 key level"', l: 2 },
+      { t: '  3. TG REPLY: "Watching ETH @ $1702 key level"', l: 2 },
       { t: 'SIZE $250 = 1x | proven caller 70% (7/10)', l: 3 },
       { t: 'Reply: "Glint: going LONG $250 ETH-PERP on..."', l: 3 },
     ],
     ftr: 'SWIPE pick  TAP safety gate  2x TAP back',
-    caption: "Three ready-made actions, the entry sized by the sender's record. Swipe to pick one, or hold and say it.",
+    caption: "Three ready-made actions, the entry within the size limit you set for the sender's record. Swipe to pick one, or hold and say it.",
     duration: 3800,
   },
   gate: {
     kind: 'full',
     hdr: 'CONFIRM | SERVER CHECKED',
     main: [
-      'HL TESTNET BUY $250 ETH ~$3461.0 2x ISO',
-      { t: 'AUTO TP +3% (~$3556.0) / SL -1.5% (~$3400.6)', l: 3 },
-      { t: 'FOLLOW: caller 7/10, odds agree', l: 3 },
-      'TG: reply to @MacroDesk in the chat',
+      'HL TESTNET BUY $250 ETH ~$1706.7 2x ISO',
+      { t: 'AUTO TP +3% (~$1753.5) / SL -1.5% (~$1676.9)', l: 3 },
+      // The verdict names the caller, so the evidence line under it is the odds (gateFrame).
+      { t: 'EVIDENCE FOR: caller 7/10, odds agree', l: 3 },
+      'Odds 68c (+9c 1h): ETH > $4k Dec 2026',
       { t: 'SERVER: RISK PASS: 9/9 CHECKS', l: 3 },
     ],
     ftr: 'TAP send (3s undo)  2x TAP cancel',
-    caption: 'Exactly what will be sent, with stop-loss, take-profit, the verdict for this trade and the result of every check.',
+    caption: 'Exactly what will be sent, with stop-loss, take-profit, the evidence for this trade, the odds and the result of every check.',
     duration: 4200,
   },
   undo: undoFrame(UNDO_MS),
@@ -100,9 +103,9 @@ const FLOW: Record<FlowStep, FullFrame> = {
     kind: 'full',
     hdr: 'FILLED LONG ETH | oid 123456789',
     main: [
-      'LONG 0.0724 ETH @ $3452.1 (mark $3452.4)',
+      'LONG 0.1468 ETH @ $1702.1 (mark $1702.4)',
       { t: 'Explorer: tx 0x7e57...c3d4', l: 3 },
-      { t: 'TP $3556.0 / SL $3400.6 attached', l: 3 },
+      { t: 'TP $1753.5 / SL $1676.9 attached', l: 3 },
       'TG: reply sent to Daos Hub Macro Desk (msg 77)',
     ],
     ftr: 'TAP back to feed',
@@ -142,17 +145,18 @@ const STRIPS: Record<string, StripFrame> = {
   },
 
   // Features
+  // The safety gate's evidence line when the verdict above it does not name the caller (gateFrame).
   'strip-track': {
     kind: 'strip',
-    lines: [{ t: '@MacroDesk | Daos Hub Macro Desk 1/4', l: 2 }, 'Call LONG | caller 7/10 green 30d'],
+    lines: [{ t: 'CONFIRM | SERVER CHECKED', l: 2 }, 'caller 7/10 green 30d | Odds 68c (+9c 1h): ETH > $4k Dec 2026'],
   },
   // Verdict: 3 of 8 green is under the 45% line and this side pays funding, so more evidence is
   // against the call than for it (buildCallVerdict in src/domain/call_verdict.ts).
   'strip-opinion': {
     kind: 'strip',
-    lines: [{ t: '@FastCalls | Alpha Desk 1/4', l: 2 }, 'SKIP: caller 3/8, funding against you'],
+    lines: [{ t: '@FastCalls | Alpha Desk 1/4', l: 2 }, 'EVIDENCE AGAINST: caller 3/8, funding against you'],
   },
-  // Size by record: $250 default at 1x, and at 0.25x rounded down to a multiple of $5.
+  // Size limit by record: $250 default at 1x, and at 0.25x rounded down to a multiple of $5.
   'strip-size': {
     kind: 'strip',
     lines: [{ t: 'SIZE $250 = 1x | proven caller 70% (7/10)', l: 2 }, 'SIZE $60 = 0.25x | weak caller 38% (3/8)'],
@@ -185,7 +189,7 @@ const STRIPS: Record<string, StripFrame> = {
     kind: 'strip',
     lines: [
       { t: 'VOICE Q: "How is my ETH?"', l: 2 },
-      'ETH $3,452 | 24h +4.80%',
+      'ETH $1,702 | 24h +4.80%',
       { t: 'ETH LONG 0.18 | uPnL +$312 | liq 48.0% away', l: 3 },
     ],
   },
@@ -381,7 +385,7 @@ function initHero(): void {
     elapsed += dt;
     const frame = frameFor(step(), Math.min(elapsed, UNDO_MS));
     if (step() === 'undo') renderFrame(host!, frame);
-    setProgress(Math.min(1, elapsed / frame.duration));
+    setProgress(Math.min(1, Math.max(0, elapsed / frame.duration)));
     if (elapsed >= frame.duration) show(index + 1);
     raf = requestAnimationFrame(tick);
   }
@@ -422,6 +426,7 @@ function initHero(): void {
   }
 
   show(0, false);
+  elapsed = -INTRO_MS; // hold the first frame while the power-on plays (motion.ts)
   sync();
 }
 
