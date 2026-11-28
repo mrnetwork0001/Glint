@@ -1110,21 +1110,7 @@ svg {
   padding: var(--cell-pad);
 }
 
-/* ---------------------------------------------------------------------- */
-/* 03 Features                                                            */
-/* ---------------------------------------------------------------------- */
-
-.cells--feat .cell {
-  padding-block: calc(var(--cell-pad) * 0.8);
-}
-
-.cells--feat .cell__title {
-  margin-top: 0.8rem;
-}
-
-.cells--feat .cell > p:not([class]) {
-  padding-bottom: 1.25rem;
-}
+/* 03 Features: src/landing/features.css */
 
 /* ---------------------------------------------------------------------- */
 /* 04 Safety                                                              */
@@ -1258,39 +1244,51 @@ svg {
 .footer {
   border-top: 1px solid var(--line);
   background: var(--surface-page);
-}
-
-.footer__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr);
-  gap: 2rem var(--col-gap);
-  padding-block: 3rem 2rem;
   font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--text-muted);
 }
 
-.footer__brand p {
-  max-width: 34rem;
-  margin-top: 0.9rem;
+/* A wide brand column, then three link columns. */
+.footer__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) repeat(3, minmax(0, 2fr));
+  gap: 2.5rem var(--col-gap);
+  padding-block: clamp(3rem, 2rem + 3vw, 4.5rem) clamp(2.5rem, 2rem + 2vw, 3.5rem);
+}
+
+.wordmark--footer {
+  gap: 0.9rem;
+}
+
+.wordmark--footer .wordmark__mark {
+  width: 3.25rem;
+}
+
+.wordmark--footer .wordmark__name {
+  font-size: 2.25rem;
+  line-height: 1;
+  letter-spacing: -0.03em;
 }
 
 .footer__about {
-  color: var(--text-body);
+  max-width: 30rem;
+  margin-top: 1.5rem;
+  color: var(--text-muted);
+  text-wrap: pretty;
 }
 
-.footer__made {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  letter-spacing: var(--tracking-eyebrow);
-  text-transform: uppercase;
-  color: var(--text-muted);
+.footer__h {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.55;
+  color: var(--accent);
 }
 
 .footer__links {
   display: grid;
-  gap: 0.5rem;
-  align-content: start;
+  gap: 0.85rem;
+  margin-top: 1.1rem;
 }
 
 .footer__links a {
@@ -1304,15 +1302,29 @@ svg {
   text-decoration-color: var(--accent);
 }
 
-.footer__colophon {
-  grid-column: 1 / -1;
-  padding-top: 1.25rem;
+/* The hackathon line and the fine print, under one hairline. */
+.footer__base {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem var(--col-gap);
+  padding-block: 1.5rem 2rem;
   border-top: 1px solid var(--line);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  letter-spacing: 0.06em;
+  font-size: var(--text-xs);
+}
+
+.footer__made {
   color: var(--text-muted);
 }
+
+.footer__fine {
+  max-width: 36rem;
+  color: var(--text-faint);
+  text-align: right;
+  text-wrap: pretty;
+}
+
 
 /* ---------------------------------------------------------------------- */
 /* Responsive                                                             */
@@ -1321,6 +1333,25 @@ svg {
 @media (max-width: 1180px) {
   .nav__links {
     gap: 1rem;
+  }
+}
+
+/* Footer: the brand block across the top, the three link columns in one row under it. */
+@media (max-width: 1100px) {
+  .footer__grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .footer__brand {
+    grid-column: 1 / -1;
+  }
+
+  .footer__base {
+    flex-direction: column;
+  }
+
+  .footer__fine {
+    text-align: left;
   }
 }
 
@@ -1374,14 +1405,6 @@ svg {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .cells--feat {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .cells--feat > :last-child {
-    grid-column: 1 / -1;
-  }
-
   /* The display leads, so it stays in view while the steps change it. */
   .how__fig {
     order: -1;
@@ -1394,9 +1417,12 @@ svg {
 }
 
 @media (max-width: 760px) {
+  /* Brand on top, link groups in two columns. */
   .footer__grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 2.25rem;
   }
+
 
   /* Drawing text is sized in viewBox units; make it legible when the plate is small. */
   .hero-plate__tags {
@@ -1417,13 +1443,8 @@ svg {
     font-size: var(--text-base);
   }
 
-  .cells--feat {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   /* One column: tighter cells and a shorter strip keep the page short. */
-  .cell,
-  .cells--feat .cell {
+  .cell {
     padding-block: 1rem 1.1rem;
   }
 
@@ -1431,8 +1452,7 @@ svg {
     margin-top: 0.6rem;
   }
 
-  .cell > p:not([class]),
-  .cells--feat .cell > p:not([class]) {
+  .cell > p:not([class]) {
     padding-bottom: 1rem;
   }
 
@@ -1458,11 +1478,11 @@ svg {
   }
 
   /* A lone number is not worth a row here. */
-  .cells:not(.cells--feat) .cell__n {
+  .cells .cell__n {
     display: none;
   }
 
-  .cells:not(.cells--feat) .cell__title {
+  .cells .cell__title {
     margin-top: 0;
   }
 
@@ -1814,7 +1834,7 @@ svg {
   .m-on .cells.is-seen .cell::after { transform: none; }
 }
 
-/* --- Features: a scan line passes over a strip on hover ----------------- */
+/* --- What it is for: a scan line passes over a strip on hover ----------- */
 
 .m-on .g2--strip::after {
   content: '';

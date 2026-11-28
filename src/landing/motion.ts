@@ -519,25 +519,23 @@ function initGrids(): void {
   onEnter($$('.sec'), (s) => s.classList.add('is-seen'));
 }
 
-/** Strips type their lines in when they enter, one strip after another. */
+/** The "What it is for" strips type their lines in when they enter, one after another (Features: features.ts). */
 function initStrips(): void {
-  for (const sel of ['#uses', '#features']) {
-    let end = 0;
-    onEnter($$(`${sel} .g2--strip`), (strip) => {
-      const t0 = now();
-      let t = Math.max(0, end - t0);
-      for (const line of $$('.g2__line', strip)) {
-        const n = Math.max(1, (line.textContent ?? '').length);
-        const dur = Math.min(640, Math.max(200, n * 13));
-        line.style.setProperty('--ld', `${t}ms`);
-        line.style.setProperty('--lt', `${dur}ms`);
-        line.style.setProperty('--ls', String(n));
-        t += dur * 0.8;
-      }
-      end = t0 + t * (sel === '#uses' ? 1 : 0.55);
-      strip.classList.add('is-in');
-    }, 0.6);
-  }
+  let end = 0;
+  onEnter($$('#uses .g2--strip'), (strip) => {
+    const t0 = now();
+    let t = Math.max(0, end - t0);
+    for (const line of $$('.g2__line', strip)) {
+      const n = Math.max(1, (line.textContent ?? '').length);
+      const dur = Math.min(640, Math.max(200, n * 13));
+      line.style.setProperty('--ld', `${t}ms`);
+      line.style.setProperty('--lt', `${dur}ms`);
+      line.style.setProperty('--ls', String(n));
+      t += dur * 0.8;
+    }
+    end = t0 + t;
+    strip.classList.add('is-in');
+  }, 0.6);
 }
 
 /** How it works: auto-advance while in view, with a progress line under the active step. */

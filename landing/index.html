@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="/src/design/tokens.css" />
     <link rel="stylesheet" href="/src/landing/landing.css" />
     <link rel="stylesheet" href="/src/landing/integrations.css" />
+    <link rel="stylesheet" href="/src/landing/features.css" />
     <!-- Motion: hold the hero in its pre-power-on state until src/landing/motion.ts runs (failsafe 5 s). -->
     <script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('m-pre');setTimeout(function(){document.documentElement.classList.remove('m-pre')},5000)}</script>
     <noscript><style>.how__body[hidden]{display:block}</style></noscript>
@@ -359,18 +360,21 @@
           <header class="sec__head sec__head--row">
             <p class="eyebrow"><b>03</b> <i>·</i> Features</p>
             <h2 class="sec__title" id="features-title">What it knows, and what it <em>does.</em></h2>
-            <p class="sec__lede">Each strip is a crop of the display with sample values. A value that is not live is shown as <code>n/a</code>, never guessed.</p>
+            <p class="sec__lede">The display shows a frame from the glasses with sample values. A value that is not live is shown as <code>n/a</code>, never guessed.</p>
           </header>
-          <div class="cells cells--3 cells--feat">
-            <article class="cell"><p class="cell__n">01 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Sender track record</h3><p>Every directional call from a followed chat is graded four hours later. The sender's last 30 days and the odds are on the safety gate, before you confirm.</p><div class="g2 g2--strip" data-g2 data-frame="strip-track" role="img"></div></article>
-            <article class="cell"><p class="cell__n">02 <span class="tag">Fixed rules</span></p><h3 class="cell__title">Evidence first</h3><p>The first line says evidence for, leans for, mixed or evidence against, with the two strongest reasons. It counts the caller's record, funding, the Polymarket odds, the 24-hour move and the position you already hold. It describes the evidence; it does not tell you what to trade.</p><div class="g2 g2--strip" data-g2 data-frame="strip-opinion" role="img"></div></article>
-            <article class="cell"><p class="cell__n">03 <span class="tag">Fixed rules</span></p><h3 class="cell__title">A size limit by the sender's record</h3><p>A risk limit you can turn off: the one-tap draft keeps your full default size only for a proven caller, half for a mixed record and a quarter for a weak or new one.</p><div class="g2 g2--strip" data-g2 data-frame="strip-size" role="img"></div></article>
-            <article class="cell"><p class="cell__n">04 <span class="tag">Read only</span></p><h3 class="cell__title">Wallet and liquidation meter</h3><p>Each testnet position has a ten-cell meter of its distance to liquidation, most at risk first. Your TON balance and your Trust Wallet balances on Ethereum, Arbitrum, Base and BNB Chain are read from the public chains. A Trust Wallet payment link is checked against that balance, and a payment that arrives shows up on the glasses.</p><div class="g2 g2--strip" data-g2 data-frame="strip-meter" role="img"></div></article>
-            <article class="cell"><p class="cell__n">05 <span class="tag">Every 10 s</span></p><h3 class="cell__title">Position alerts</h3><p>The server watches your positions and interrupts the glasses near liquidation or at your profit or loss line; when Glint is not open, urgent alerts arrive as a Telegram message from your bot.</p><div class="g2 g2--strip" data-g2 data-frame="strip-guardian" role="img"></div></article>
-            <article class="cell"><p class="cell__n">06 <span class="tag">Every 10 s</span></p><h3 class="cell__title">Voice price alerts</h3><p>Say &ldquo;tell me when ETH hits 3500&rdquo; and the glasses interrupt when the testnet price crosses that level.</p><div class="g2 g2--strip" data-g2 data-frame="strip-alert" role="img"></div></article>
-            <article class="cell"><p class="cell__n">07 <span class="tag">Read only</span></p><h3 class="cell__title">Ask Glint</h3><p>Hold and ask about your own positions, signals, callers or alerts, and get at most three lines written from your live data.</p><div class="g2 g2--strip" data-g2 data-frame="strip-ask" role="img"></div></article>
-            <article class="cell"><p class="cell__n">08 <span class="tag">Reply, never an order</span></p><h3 class="cell__title">Thread summary and replies</h3><p>Say &ldquo;summarize&rdquo; for one line on what the chat is discussing and three replies to pick from.</p><div class="g2 g2--strip" data-g2 data-frame="strip-summary" role="img"></div></article>
-            <article class="cell"><p class="cell__n">09</p><h3 class="cell__title">Busy mode</h3><p>Say &ldquo;busy mode on&rdquo; and new calls are held and counted; only a liquidation or stop alert still interrupts.</p><div class="g2 g2--strip" data-g2 data-frame="strip-busy" role="img"></div></article>
+          <div class="feat" data-features>
+            <!-- The copy lives here once; on wide screens features.ts builds the tab list and readout from it. -->
+            <ol class="feat__stack">
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">01</span><span class="tag">Fixed rules</span></p><h3 class="feat__item-t">Sender track record</h3><p class="feat__item-b">Every directional call from a followed chat is graded four hours later. The sender's last 30 days and the odds are on the safety gate, before you confirm.</p><div class="feat__strip" data-frame="strip-track"></div></li>
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">02</span><span class="tag">Fixed rules</span></p><h3 class="feat__item-t">Evidence first</h3><p class="feat__item-b">The first line says evidence for, leans for, mixed or evidence against, with the two strongest reasons. It counts the caller's record, funding, the Polymarket odds, the 24-hour move and the position you already hold. It describes the evidence; it does not tell you what to trade.</p><div class="feat__strip" data-frame="strip-opinion"></div></li>
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">03</span><span class="tag">Fixed rules</span></p><h3 class="feat__item-t">A size limit by the sender's record</h3><p class="feat__item-b">A risk limit you can turn off: the one-tap draft keeps your full default size only for a proven caller, half for a mixed record and a quarter for a weak or new one.</p><div class="feat__strip" data-frame="strip-size"></div></li>
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">04</span><span class="tag">Read only</span></p><h3 class="feat__item-t">Wallet and liquidation meter</h3><p class="feat__item-b">Each testnet position has a ten-cell meter of its distance to liquidation, most at risk first. Your TON balance and your Trust Wallet balances on Ethereum, Arbitrum, Base and BNB Chain are read from the public chains. A Trust Wallet payment link is checked against that balance, and a payment that arrives shows up on the glasses.</p><div class="feat__strip" data-frame="strip-meter"></div></li>
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">05</span><span class="tag">Every 10 s</span></p><h3 class="feat__item-t">Position alerts</h3><p class="feat__item-b">The server watches your positions and interrupts the glasses near liquidation or at your profit or loss line; when Glint is not open, urgent alerts arrive as a Telegram message from your bot.</p><div class="feat__strip" data-frame="strip-guardian"></div></li>
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">06</span><span class="tag">Every 10 s</span></p><h3 class="feat__item-t">Voice price alerts</h3><p class="feat__item-b">Say &ldquo;tell me when ETH hits 2000&rdquo; and the glasses interrupt when the testnet price crosses that level.</p><div class="feat__strip" data-frame="strip-alert"></div></li>
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">07</span><span class="tag">Read only</span></p><h3 class="feat__item-t">Ask Glint</h3><p class="feat__item-b">Hold and ask about your own positions, signals, callers or alerts, and get at most three lines written from your live data.</p><div class="feat__strip" data-frame="strip-ask"></div></li>
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">08</span><span class="tag">Reply, never an order</span></p><h3 class="feat__item-t">Thread summary and replies</h3><p class="feat__item-b">Say &ldquo;summarize&rdquo; for one line on what the chat is discussing and three replies to pick from.</p><div class="feat__strip" data-frame="strip-summary"></div></li>
+              <li class="feat__item"><p class="feat__item-meta"><span class="feat__n">09</span></p><h3 class="feat__item-t">Busy mode</h3><p class="feat__item-b">Say &ldquo;busy mode on&rdquo; and new calls are held and counted; only a liquidation or stop alert still interrupts.</p><div class="feat__strip" data-frame="strip-busy"></div></li>
+            </ol>
           </div>
         </div>
       </section>
@@ -444,37 +448,63 @@
     </main>
 
     <footer class="footer">
-      <div class="page footer__grid">
-        <div class="footer__brand">
-          <span class="wordmark wordmark--static">
-            <svg class="wordmark__mark" viewBox="0 0 22 14" aria-hidden="true">
-              <rect x="0.5" y="0.5" width="21" height="13" fill="none" stroke="currentColor" stroke-width="1" />
-              <rect x="12.5" y="4" width="5.5" height="6" class="wordmark__pixel" />
-            </svg>
-            <span class="wordmark__name">Glint</span>
-          </span>
-          <p class="footer__about">
-            Glint puts the trade calls from your Telegram groups on Even Realities G2 glasses. Each call
-            arrives as one line that says where the evidence points: the caller's graded record, funding,
-            Polymarket odds, the day's move and your own position. Act on it with one tap or one sentence:
-            a Hyperliquid testnet order with stop-loss and take-profit, a Polymarket paper trade, a wallet
-            link you sign yourself, or a reply in the thread. Nine server checks and a three-second undo
-            stand between every tap and anything being sent.
-          </p>
-          <p class="footer__made">Built for the Even Realities &times; TVM Ventures &times; Daos Hub &ldquo;Heads Up&rdquo; hackathon.</p>
+      <div class="page">
+        <div class="footer__grid">
+          <div class="footer__brand">
+            <span class="wordmark wordmark--footer">
+              <svg class="wordmark__mark" viewBox="0 0 22 14" aria-hidden="true">
+                <rect x="0.5" y="0.5" width="21" height="13" fill="none" stroke="currentColor" stroke-width="1" />
+                <rect x="12.5" y="4" width="5.5" height="6" class="wordmark__pixel" />
+              </svg>
+              <span class="wordmark__name">Glint</span>
+            </span>
+            <p class="footer__about">
+              Glint puts the trade calls from your Telegram groups on Even Realities G2 glasses. Each call
+              arrives as one line that says where the evidence points: the caller's graded record, funding,
+              Polymarket odds, the day's move and your own position. Act on it with one tap or one sentence:
+              a Hyperliquid testnet order with stop-loss and take-profit, a Polymarket paper trade, a wallet
+              link you sign yourself, or a reply in the thread. Nine server checks and a three-second undo
+              stand between every tap and anything being sent.
+            </p>
+          </div>
+          <nav class="footer__col" aria-labelledby="footer-product">
+            <h2 class="footer__h" id="footer-product">Product</h2>
+            <ul class="footer__links">
+              <li><a href="/">Launch app</a></li>
+              <li><a href="#how">How it works</a></li>
+              <li><a href="#features">Features</a></li>
+              <li><a href="#safety">Safety</a></li>
+              <li><a href="#start">Get started</a></li>
+            </ul>
+          </nav>
+          <nav class="footer__col" aria-labelledby="footer-built">
+            <h2 class="footer__h" id="footer-built">Built on</h2>
+            <ul class="footer__links">
+              <li><a href="https://hub.evenrealities.com" rel="noopener">Even Hub</a></li>
+              <li><a href="https://app.hyperliquid-testnet.xyz" rel="noopener">Hyperliquid testnet</a></li>
+              <li><a href="https://polymarket.com" rel="noopener">Polymarket</a></li>
+              <li><a href="https://core.telegram.org/bots/api" rel="noopener">Telegram Bot API</a></li>
+              <li><a href="https://trustwallet.com" rel="noopener">Trust Wallet</a></li>
+            </ul>
+          </nav>
+          <nav class="footer__col" aria-labelledby="footer-resources">
+            <h2 class="footer__h" id="footer-resources">Resources</h2>
+            <ul class="footer__links">
+              <li><a href="https://github.com/mrnetwork0001/Glint" rel="noopener">Source on GitHub</a></li>
+              <li><a href="https://github.com/mrnetwork0001/Glint#readme" rel="noopener">Setup guide</a></li>
+              <li><a href="https://github.com/mrnetwork0001/Glint/blob/main/ARCHITECTURE.md" rel="noopener">Architecture</a></li>
+              <li><a href="https://github.com/mrnetwork0001/Glint/blob/main/docs/FEATURE_REQUESTS.md" rel="noopener">API feature requests</a></li>
+              <li><a href="https://github.com/mrnetwork0001/Glint/blob/main/LICENSE" rel="noopener">Apache 2.0 licence</a></li>
+            </ul>
+          </nav>
         </div>
-        <ul class="footer__links">
-          <li><a href="/">Launch app</a></li>
-          <li><a href="https://github.com/mrnetwork0001/Glint" rel="noopener">GitHub</a></li>
-          <li><a href="https://github.com/mrnetwork0001/Glint/blob/main/LICENSE" rel="noopener">Apache 2.0 licence</a></li>
-        </ul>
-        <p class="footer__fine">
-          Hyperliquid testnet only. Polymarket actions are paper trades. Not financial advice.
-          Not affiliated with Telegram, Hyperliquid, Polymarket, TON or Even Realities.
-        </p>
-        <p class="footer__colophon">
-          Set in Geist, Instrument Serif and IBM Plex Mono, under the SIL Open Font License 1.1.
-        </p>
+        <div class="footer__base">
+          <p class="footer__made">Built for the Even Realities &times; TVM Ventures &times; Daos Hub &ldquo;Heads Up&rdquo; hackathon.</p>
+          <p class="footer__fine">
+            Hyperliquid testnet only. Polymarket actions are paper trades. Not financial advice.
+            Not affiliated with Telegram, Hyperliquid, Polymarket, TON or Even Realities.
+          </p>
+        </div>
       </div>
     </footer>
 

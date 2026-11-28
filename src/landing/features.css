@@ -1,0 +1,413 @@
+/*
+ * 03 Features (#features): the console. A list of the nine features drives one large glasses
+ * display; under 760 px the same items are a stacked list with a strip under each.
+ * Script in src/landing/features.ts. Loaded after landing.css, so the section head, .tag,
+ * the .g2 display and the motion keyframes are the landing page's own.
+ * Tokens only; no shadows, glows, blur or decorative gradients.
+ */
+
+/* ---------------------------------------------------------------------- */
+/* Fitted displays                                                        */
+/* ---------------------------------------------------------------------- */
+
+.g2--fit {
+  aspect-ratio: auto;
+}
+
+/* Font size is set by features.ts between --fs-min and --fs-max to fit the longest line. */
+.g2--fit .g2__screen {
+  --fs-min: 11;
+  --fs-max: 13;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-inline: 1rem;
+  font-size: 13px;
+  line-height: 1.5rem;
+}
+
+.g2__body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Lines wait, unwritten, until their display enters. */
+.m-on .g2--fit:not(.is-in) .g2__line {
+  clip-path: inset(0 100% 0 0);
+}
+
+/* A refresh line passes once when the display powers on: a 1 px rule, no gradient. */
+.g2--fit::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: var(--g2-phosphor-1);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes feat-refresh {
+  0% { opacity: 1; transform: translateY(0); }
+  90% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(var(--refresh-h, 6rem)); }
+}
+
+.m-on .g2--fit.is-scan::after {
+  animation: feat-refresh 520ms var(--ease-in-out) both;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Wide: the index and one display                                        */
+/* ---------------------------------------------------------------------- */
+
+.feat__deck {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--col-gap);
+  align-items: start;
+}
+
+.feat[data-ready] .feat__stack {
+  display: none;
+}
+
+.feat__list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.feat__tab {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3.5rem;
+  padding: 1rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+}
+
+.feat__tab:hover {
+  color: var(--text-body);
+}
+
+.feat__tab[aria-selected='true'] {
+  background: var(--surface-raised);
+  color: var(--text-strong);
+}
+
+.feat__tab:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--radius-xs);
+}
+
+.feat__n {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.feat__tab[aria-selected='true'] .feat__n {
+  color: var(--accent);
+}
+
+.feat__tab-t {
+  font-size: var(--text-lg);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.feat__tab-tag {
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text-faint);
+}
+
+/* The orange line under the selected row; it fills while the console advances by itself. */
+.feat__prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--accent);
+  transform: scaleX(var(--p, 0));
+  transform-origin: left;
+}
+
+.feat__tab[aria-selected='false'] .feat__prog {
+  visibility: hidden;
+}
+
+/* Chosen by the reader: the line is drawn whole. */
+.feat[data-auto='off'] .feat__prog {
+  transform: none;
+}
+
+/* Rows reveal in order. */
+.m-on .feat:not(.is-seen) .feat__tab > * {
+  opacity: 0;
+}
+
+.m-on .feat .feat__tab > * {
+  transition: opacity 500ms var(--ease-out) calc(var(--i, 0) * 50ms);
+}
+
+.m-on .feat:not(.is-seen) .feat__list {
+  border-top-color: transparent;
+}
+
+/* The display stays in view, under the sticky nav, while the list is read. */
+.feat__stage {
+  position: sticky;
+  top: calc(var(--nav-h) + 1.5rem);
+}
+
+.feat__bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+  margin-bottom: 0.875rem;
+}
+
+.feat__count {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nine parts, one per feature. */
+.feat__segs {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.feat__seg {
+  position: relative;
+  height: 1px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+
+.feat__seg-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--text-muted);
+  transform: scaleX(var(--p, 0));
+  transform-origin: left;
+}
+
+.feat__seg[data-state='on'] .feat__seg-fill {
+  background: var(--accent);
+}
+
+.feat[data-auto='off'] .feat__seg[data-state='on'] .feat__seg-fill {
+  transform: none;
+}
+
+.feat__panel:focus-visible {
+  outline-offset: 4px;
+}
+
+.feat__housing {
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+
+.feat__display {
+  --refresh-h: 24rem;
+  border-radius: var(--radius-xs);
+  outline-color: var(--line-strong);
+}
+
+/* A whole frame, laid out as the HUD does: header, body, footer hints. */
+.feat__display .g2__screen {
+  --fs-min: 11;
+  --fs-max: 17;
+  --pad-y: clamp(0.9rem, 0.5rem + 1.2vw, 1.5rem);
+  --pad-x: clamp(1rem, 0.6rem + 1.2vw, 1.75rem);
+  position: relative;
+  inset: auto;
+  aspect-ratio: 2 / 1;
+  justify-content: flex-start;
+  padding: var(--pad-y) var(--pad-x);
+  line-height: 1.75;
+}
+
+.feat__display .g2__head {
+  margin-bottom: 0.55em;
+}
+
+.feat__display .g2__foot {
+  margin-top: auto;
+  padding-top: 0.5em;
+}
+
+.feat__readout {
+  min-height: 11rem;
+  padding: 1.5rem 0.25rem 0;
+}
+
+.feat__readout-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  min-height: 1.375rem;
+}
+
+.feat__readout-t {
+  margin-top: 0.8rem;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-light);
+  line-height: 1.1;
+  letter-spacing: var(--tracking-heading);
+}
+
+.feat__readout-b {
+  max-width: 40rem;
+  margin-top: 0.7rem;
+  font-size: 0.9375rem;
+  line-height: 1.58;
+  color: var(--text-body);
+  text-wrap: pretty;
+}
+
+@keyframes feat-readout-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.m-on .feat__readout-in.is-new {
+  animation: feat-readout-in 360ms var(--ease-out) both;
+}
+
+.m-on .feat:not(.is-seen) .feat__stage {
+  opacity: 0;
+}
+
+.m-on .feat .feat__stage {
+  transition: opacity 600ms var(--ease-out) 150ms;
+}
+
+.feat__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Narrow (and without script): a stacked list, one strip per item        */
+/* ---------------------------------------------------------------------- */
+
+.feat__stack {
+  border-top: 1px solid var(--line);
+}
+
+.feat__item {
+  display: flex;
+  flex-direction: column;
+  padding-block: 1.25rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.feat__item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 1.375rem;
+}
+
+.feat__item-t {
+  margin-top: 0.6rem;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-regular);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.feat__item-b {
+  margin-top: 0.5rem;
+  font-size: 0.9375rem;
+  line-height: 1.58;
+  color: var(--text-body);
+  text-wrap: pretty;
+}
+
+.feat__strip {
+  --refresh-h: 4.75rem;
+  height: 4.75rem;
+  margin-top: 1rem;
+}
+
+.feat__strip .g2__screen {
+  line-height: 1.375rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Breakpoints                                                            */
+/* ---------------------------------------------------------------------- */
+
+@media (max-width: 1180px) {
+  .feat__tab-tag {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  .feat__deck {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  }
+
+  .feat__tab {
+    min-height: 3rem;
+    padding-block: 0.8rem;
+  }
+
+  .feat__tab-t {
+    font-size: var(--text-base);
+  }
+}
+
+@media (max-width: 760px) {
+  .feat__deck {
+    display: none;
+  }
+
+  .feat[data-ready] .feat__stack {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feat__tab {
+    transition: none;
+  }
+}
