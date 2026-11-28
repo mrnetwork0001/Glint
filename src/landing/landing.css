@@ -281,19 +281,6 @@ svg {
   font-size: var(--text-sm);
 }
 
-.btn__arw {
-  width: 0.875rem;
-  height: 0.625rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  transition: transform var(--duration-base) var(--ease-out);
-}
-
-.btn:hover .btn__arw {
-  transform: translateX(3px);
-}
-
 .cta-row {
   display: flex;
   flex-wrap: wrap;
@@ -355,8 +342,7 @@ svg {
   margin-left: auto;
 }
 
-.nav__links a,
-.nav__gh {
+.nav__links a {
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   letter-spacing: var(--tracking-eyebrow);
@@ -367,17 +353,8 @@ svg {
 }
 
 .nav__links a:hover,
-.nav__gh:hover,
 .nav__links a[aria-current='true'] {
   color: var(--text-strong);
-}
-
-.nav__actions {
-  display: flex;
-  align-items: center;
-  gap: 1.25rem;
-  padding-left: clamp(1rem, 2vw, 2rem);
-  border-left: 1px solid var(--line);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1339,12 +1316,6 @@ svg {
     display: none;
   }
 
-  .nav__actions {
-    margin-left: auto;
-    padding-left: 0;
-    border-left: 0;
-  }
-
   .hero__grid,
   .sec__head--row,
   .split,
@@ -1492,10 +1463,6 @@ svg {
 }
 
 @media (max-width: 560px) {
-  .nav__gh {
-    display: none;
-  }
-
   .eyebrow--status i {
     display: none;
   }
@@ -1561,4 +1528,420 @@ svg {
   .how__body {
     padding-left: var(--cell-pad);
   }
+}
+
+/* ====================================================================== */
+/* MOTION (src/landing/motion.ts)                                         */
+/* One system from the product's own physics: the display is written     */
+/* line by line; light leaves the lens for the display; hairlines draw    */
+/* from a corner; the server runs its checks. Every rule below is keyed   */
+/* on a class motion.ts adds only when prefers-reduced-motion is not set  */
+/* (.m-on, .m-boot) or on .m-pre (inline script in the head), so with      */
+/* reduced motion the page shows its final state. Only transform,         */
+/* opacity, clip-path and stroke properties are animated.                 */
+/* ====================================================================== */
+
+@keyframes m-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes m-lens { from { opacity: 0.15; } to { opacity: 1; } }
+@keyframes m-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes m-rise {
+  from { clip-path: inset(100% 0 -25% 0); transform: translateY(0.18em); }
+  to { clip-path: inset(-25% -5% -25% -5%); transform: none; }
+}
+@keyframes m-em { from { opacity: 0; transform: translateY(0.12em); } to { opacity: 1; transform: none; } }
+@keyframes m-glint {
+  from { clip-path: inset(-30% 100% -30% -30%); }
+  to { clip-path: inset(-30% -30% -30% 100%); }
+}
+@keyframes m-draw-x { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes m-draw-y { from { transform: scaleY(0); } to { transform: none; } }
+@keyframes m-prog { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes m-crawl { to { stroke-dashoffset: -6; } }
+@keyframes m-scan {
+  0% { transform: translateY(-101%); opacity: 1; }
+  82% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(0); opacity: 0; }
+}
+@keyframes m-scanline { from { transform: translateY(-101%); } to { transform: translateY(101%); } }
+@keyframes m-tick { from { opacity: 0.35; transform: translateY(-0.25em); } to { opacity: 1; transform: none; } }
+@keyframes m-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes m-ripple {
+  0% { opacity: 0; transform: scale(0.3); }
+  4% { opacity: 1; }
+  28%, 100% { opacity: 0; transform: scale(2.8); }
+}
+@keyframes m-swipe {
+  0% { opacity: 0; stroke-dashoffset: 0.45; }
+  4% { opacity: 1; }
+  34% { opacity: 1; }
+  42%, 100% { opacity: 0; stroke-dashoffset: -1; }
+}
+@keyframes m-refl {
+  0% { opacity: 0; transform: translateX(-60px); }
+  6% { opacity: 1; }
+  30% { opacity: 1; }
+  36%, 100% { opacity: 0; transform: translateX(560px); }
+}
+
+/* --- Hero: power-on ---------------------------------------------------- */
+
+.m-pre .hero__title { clip-path: inset(100% 0 -25% 0); }
+.m-pre .hero__title em { opacity: 0; }
+.m-pre .disp-hot { opacity: 0.15; }
+.m-pre .proj,
+.m-pre .reg-mark,
+.m-pre .dimset,
+.m-pre .g2--hero .g2__screen { opacity: 0; }
+
+.m-boot .hero__title { animation: m-rise 900ms var(--ease-out) 60ms both; }
+.m-boot .hero__title .glint { animation: m-em 600ms var(--ease-out) 520ms both; }
+.m-boot .hero__title .glint__lit { animation: m-glint 1000ms var(--ease-in-out) 760ms both; }
+.m-boot .disp-hot { animation: m-lens 380ms var(--ease-out) both; }
+.m-boot .reg-mark { animation: m-in 160ms steps(2, end) 820ms both; }
+.m-boot .dimset { animation: m-in 500ms var(--ease-out) 1700ms both; }
+.m-boot .g2--hero .g2__spk { animation: m-in 240ms steps(3, end) 980ms both; }
+.m-boot .g2-fx__scan { animation: m-scan 520ms var(--ease-in-out) 760ms both; }
+
+/* --- Hero: the glasses, always quietly at work ------------------------- */
+
+/* Light crawls from the lens to the display along the projection. */
+.m-on .proj { animation: m-crawl 0.9s linear infinite; }
+.m-boot .proj { animation: m-in 400ms var(--ease-out) 450ms both, m-crawl 0.9s linear infinite; }
+
+/* A brighter photon per line written; a write pulse from the Bluetooth side. */
+.m-photon,
+.m-link,
+.m-swipe {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  vector-effect: none;
+  opacity: 0;
+}
+.drawing .m-photon,
+.drawing .m-link,
+.drawing .m-swipe { vector-effect: none; }
+.m-photon { stroke-dasharray: 0.14 2; }
+.m-link { stroke-dasharray: 0.3 2; stroke-width: 1.2; }
+.m-swipe { stroke-dasharray: 0.45 2; stroke-width: 1.4; }
+
+/* Temple touch: the gesture the current frame waits for. */
+.m-ripple {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.hero-plate.is-frame[data-gesture='tap'] .m-ripple--a,
+.hero-plate.is-frame[data-gesture='double'] .m-ripple--a { animation: m-ripple 2.4s var(--ease-out) 1.4s infinite both; }
+.hero-plate.is-frame[data-gesture='double'] .m-ripple--b { animation: m-ripple 2.4s var(--ease-out) 1.64s infinite both; }
+.hero-plate.is-frame[data-gesture='swipe'] .m-swipe { animation: m-swipe 2.4s var(--ease-in-out) 1.4s infinite both; }
+.m-on .hero-plate.is-frame .m-gesture { animation: m-in 300ms var(--ease-out) 1.2s both; }
+
+/* A slow reflection across both lenses. */
+.m-refl {
+  fill: var(--text-strong);
+  fill-opacity: 0.07;
+  stroke: none;
+  opacity: 0;
+  animation: m-refl 8s var(--ease-in-out) 3s infinite both;
+}
+
+/* Off screen or in a hidden tab, the loop stops. */
+.hero-plate.is-idle *,
+.hero-plate.is-idle *::before,
+.hero-plate.is-idle *::after { animation-play-state: paused !important; }
+
+/* Display overlay: power-on scan and a faint glare that follows the pointer. */
+.m-on .hero-plate { container-type: inline-size; will-change: transform; }
+.g2-fx {
+  position: absolute;
+  left: calc(28 / 720 * 100%);
+  top: calc(196 / 566 * 100%);
+  width: calc(648 / 720 * 100%);
+  aspect-ratio: 2 / 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.g2-fx__scan {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, transparent 0, transparent 55%, rgba(77, 240, 143, 0.12) calc(100% - 1px), rgba(77, 240, 143, 0.8) 100%);
+  transform: translateY(-101%);
+}
+.g2-fx__glare {
+  position: absolute;
+  inset: -40%;
+  background: radial-gradient(closest-side, rgba(241, 236, 225, 0.045), transparent);
+}
+
+/* The raw Telegram message, before it is distilled into one HUD line. */
+.tg {
+  position: absolute;
+  left: 12.5%;
+  right: 12.5%;
+  top: calc(131 / 566 * 100%);
+  opacity: 0;
+  pointer-events: none;
+}
+.tg.is-on { opacity: 1; }
+.tg__box {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-page);
+}
+.tg__text {
+  position: relative;
+  padding: 0.4em 0.75em;
+  font-family: var(--font-mono);
+  font-size: max(8px, calc(10.5 * 100cqw / 720));
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.tg__from { color: var(--accent); margin-right: 0.6em; }
+.tg__core {
+  display: inline-block;
+  white-space: nowrap;
+  color: var(--text-strong);
+  transform-origin: left top;
+}
+
+/* --- Display writes ----------------------------------------------------- */
+
+.m-on .g2__line { width: fit-content; max-width: 100%; }
+.m-on .g2.is-in .g2__main { animation: none; }
+.m-on .g2.is-in .g2__line { animation: m-type var(--lt, 320ms) steps(var(--ls, 18), end) var(--ld, 0ms) both; }
+.m-on .g2.is-in .g2__hdr,
+.m-on .g2.is-in .g2__ftr { animation: m-in 220ms steps(3, end) var(--ld, 0ms) both; }
+.m-on .g2 .g2__line.m-tick { animation: m-type 360ms steps(14, end) both; }
+.m-on [data-how-display] .g2__line:nth-child(2) { --ld: 120ms; }
+.m-on [data-how-display] .g2__line:nth-child(3) { --ld: 240ms; }
+.m-on [data-how-display] .g2__line:nth-child(4) { --ld: 360ms; }
+.m-on [data-how-display] .g2__line:nth-child(5) { --ld: 480ms; }
+.m-on [data-how-display] .g2__ftr { --ld: 620ms; }
+.m-on .g2--strip:not(.is-in) .g2__line { clip-path: inset(0 100% 0 0); }
+
+/* --- Headlines: a mask reveal, then the accent word and its light ------- */
+
+.glint { display: inline-grid; }
+.glint > span { grid-area: 1 / 1; }
+.glint__lit { color: #ffe3d1; clip-path: inset(-30% 100% -30% -30%); }
+.m-on .sec__head:not(.is-seen) .sec__title { clip-path: inset(100% 0 -25% 0); }
+.m-on .sec__head:not(.is-seen) .sec__title .glint { opacity: 0; }
+.m-on .sec__head.is-seen .sec__title { animation: m-rise 900ms var(--ease-out) both; }
+.m-on .sec__head.is-seen .sec__title .glint { animation: m-em 600ms var(--ease-out) 450ms both; }
+.m-on .sec__head.is-seen .sec__title .glint__lit { animation: m-glint 1000ms var(--ease-in-out) 760ms both; }
+
+/* --- Hairlines draw themselves from the top-left corner ----------------- */
+
+.m-on .sec { position: relative; border-top-color: transparent; }
+.m-on .cells,
+.m-on .cell { position: relative; border-color: transparent; }
+.m-on .sec::after,
+.m-on .cells::before,
+.m-on .cells::after,
+.m-on .cell::before,
+.m-on .cell::after {
+  content: '';
+  position: absolute;
+  background: var(--line);
+  pointer-events: none;
+}
+.m-on .sec::after { top: -1px; left: 0; right: 0; height: 1px; transform-origin: left; }
+.m-on .cells::before { top: -1px; left: -1px; right: 0; height: 1px; transform-origin: left; }
+.m-on .cells::after { top: -1px; left: -1px; bottom: 0; width: 1px; transform-origin: top; }
+.m-on .cell::before { left: 0; right: -1px; bottom: -1px; height: 1px; transform-origin: left; }
+.m-on .cell::after { top: 0; right: -1px; bottom: -1px; width: 1px; transform-origin: top; }
+
+@supports (animation-timeline: view()) {
+  .m-on .sec::after,
+  .m-on .cells::before,
+  .m-on .cell::before {
+    animation: m-draw-x linear both;
+    animation-timeline: view();
+  }
+  .m-on .cells::after,
+  .m-on .cell::after {
+    animation: m-draw-y linear both;
+    animation-timeline: view();
+  }
+  .m-on .sec::after { animation-range: entry 0% entry 40%; }
+  .m-on .cells::before,
+  .m-on .cells::after { animation-range: entry 0% entry 50%; }
+  .m-on .cell::before,
+  .m-on .cell::after {
+    animation-range: entry calc(var(--col, 0) * 15%) entry calc(65% + var(--col, 0) * 15%);
+  }
+}
+
+@supports not (animation-timeline: view()) {
+  .m-on .sec::after,
+  .m-on .cells::before,
+  .m-on .cell::before { transform: scaleX(0); }
+  .m-on .cells::after,
+  .m-on .cell::after { transform: scaleY(0); }
+  .m-on .sec::after,
+  .m-on .cells::before,
+  .m-on .cells::after,
+  .m-on .cell::before,
+  .m-on .cell::after {
+    transition: transform 900ms var(--ease-out) calc(var(--col, 0) * 110ms + var(--row, 0) * 70ms);
+  }
+  .m-on .sec.is-seen::after,
+  .m-on .cells.is-seen::before,
+  .m-on .cells.is-seen::after,
+  .m-on .cells.is-seen .cell::before,
+  .m-on .cells.is-seen .cell::after { transform: none; }
+}
+
+/* --- Features: a scan line passes over a strip on hover ----------------- */
+
+.m-on .g2--strip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, transparent 0, rgba(77, 240, 143, 0.05) 80%, rgba(77, 240, 143, 0.3) calc(100% - 1px), transparent 100%);
+  transform: translateY(-101%);
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .m-on .cell:hover .g2--strip::after { animation: m-scanline 1100ms var(--ease-in-out) both; }
+}
+
+/* --- How it works: progress under the active step ----------------------- */
+
+.m-on .how__step { position: relative; }
+.m-on .how:not(.is-seen) [data-how-display] .g2__screen { opacity: 0; }
+.how__prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  pointer-events: none;
+}
+.how__prog.is-run { animation: m-prog 5200ms linear forwards; }
+.how.is-paused .how__prog,
+.how:focus-within .how__prog { animation-play-state: paused; }
+@media (hover: hover) {
+  .how:hover .how__prog { animation-play-state: paused; }
+}
+@media (max-width: 1000px) {
+  .how__prog { display: none; }
+}
+
+/* --- Safety: the checks run one by one ---------------------------------- */
+
+.checks li {
+  position: relative;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto 2.5rem;
+}
+.checks__state {
+  grid-column: 4;
+  grid-row: 1 / span 2;
+  align-self: center;
+  justify-self: end;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.1em;
+  color: var(--text-strong);
+}
+.checks li[data-check='wait'] .checks__state { color: var(--text-faint); }
+.checks li[data-check='run'] .checks__state { color: var(--accent); }
+.checks li[data-check='run']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: m-prog 280ms linear both;
+}
+.checks__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem var(--cell-pad);
+  border-top: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.checks__tally { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+
+/* --- Launch app: the lens light passes across the button ---------------- */
+
+.m-on .btn--primary { position: relative; isolation: isolate; overflow: hidden; }
+.m-on .btn--primary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 236, 220, 0.5) 50%, transparent 70%);
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+.m-on .btn--primary:hover::before,
+.m-on .btn--primary:focus-visible::before {
+  transform: translateX(100%);
+  transition: transform 800ms var(--ease-in-out);
+}
+
+/* --- Live status under the hero display -------------------------------- */
+
+.live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  min-height: 3em;
+  margin-top: 0.9rem;
+  padding-inline: calc(28 / 720 * 100%);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.live__dot {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 0.42em;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+}
+.live[data-state='live'] .live__dot { background: var(--accent); }
+.m-on .live[data-state='live'] .live__dot { animation: m-breathe 2.4s var(--ease-in-out) infinite; }
+.live__val {
+  display: inline-block;
+  color: var(--text-strong);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.live__val:empty { display: none; }
+.live__val.m-tick { animation: m-tick 420ms var(--ease-out); }
+.live__src { flex: 1 1 20rem; }
+
+@media (max-width: 560px) {
+  .live { padding-inline: 0; min-height: 4.5em; }
+  .tg { left: 3%; right: 3%; }
+  .tg__text { font-size: 8px; line-height: 1.3; padding: 0.3em 0.6em; }
+  .tg__pre { display: none; }
+}
+
+@media (max-width: 640px) {
+  .checks__state { grid-row: 1; }
 }
