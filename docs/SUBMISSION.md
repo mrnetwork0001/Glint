@@ -16,6 +16,8 @@ See whether the person posting a trade call is any good, on your glasses, before
 
 ## Short description
 
+**What Glint does that Even AI can't do on its own:** read your trading group, grade every caller in the open, and turn one tap into a checked testnet order.
+
 Trading groups on Telegram are full of calls like "ETH breaking out, longing now". You rarely know whether the person posting has been right before, and checking means taking your phone out.
 
 Glint is for people who trade from group chats and wear Even Realities G2 glasses. It follows the Telegram groups you choose and grades every call with a coin and a direction 4 hours later against Hyperliquid prices, so each sender builds a record. When a new call arrives, the glasses show three lines: an evidence line built from the caller's record, Hyperliquid funding, Polymarket odds and the day's move, then the message, then the live price and your position. One tap or one short sentence turns it into a Hyperliquid testnet order, a Polymarket paper trade, a paper wallet payment, or a threaded Telegram reply, after 9 server-side checks and a 3-second undo. The one-tap size shrinks for callers without a good record. In the group, /record and /leaderboard show everyone the same numbers.
