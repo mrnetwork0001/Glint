@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Glint: act on a Telegram trade call from your G2 glasses</title>
     <meta
       name="description"
@@ -50,8 +50,37 @@
           <a href="#safety">Safety</a>
           <a href="#start">Get started</a>
         </nav>
+        <button type="button" class="burger" id="burger" aria-expanded="false" aria-controls="mnav" aria-label="Open the menu">
+          <span></span><span></span><span></span>
+        </button>
       </div>
     </header>
+
+    <!-- Phone and tablet menu (up to 1000 px): a drawer from the left. Wired in src/landing/landing.ts. -->
+    <div class="mnav-backdrop" id="mnav-backdrop" aria-hidden="true"></div>
+    <div class="mnav" id="mnav" role="dialog" aria-modal="true" aria-label="Menu" aria-hidden="true" inert>
+      <div class="mnav__head">
+        <a class="wordmark" href="#top" aria-label="Glint, back to top">
+          <svg class="wordmark__mark" viewBox="0 0 22 14" aria-hidden="true">
+            <rect x="0.5" y="0.5" width="21" height="13" fill="none" stroke="currentColor" stroke-width="1" />
+            <rect x="12.5" y="4" width="5.5" height="6" class="wordmark__pixel" />
+          </svg>
+          <span class="wordmark__name">Glint</span>
+        </a>
+        <button type="button" class="mnav__close" id="mnav-close">Close</button>
+      </div>
+      <nav class="mnav__links" aria-label="Sections">
+        <a href="#uses"><span class="mnav__n">01</span>What it is for</a>
+        <a href="#integrations"><span class="mnav__n">Stack</span>Integrations</a>
+        <a href="#how"><span class="mnav__n">02</span>How it works</a>
+        <a href="#features"><span class="mnav__n">03</span>Features</a>
+        <a href="#safety"><span class="mnav__n">04</span>Safety</a>
+        <a href="#start"><span class="mnav__n">05</span>Get started</a>
+      </nav>
+      <div class="mnav__foot">
+        <a class="btn btn--primary" href="/">Launch app</a>
+      </div>
+    </div>
 
     <main id="main">
       <!-- ================================================================ -->

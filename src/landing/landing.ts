@@ -495,7 +495,67 @@ function initNav(): void {
   window.addEventListener('scroll', update, { passive: true });
 }
 
+/**
+ * Phone and tablet menu (up to 1000 px, where the section links are hidden): the burger opens a drawer
+ * from the left. It closes on the backdrop, Esc, the Close button, after a link is followed and when
+ * the window grows past 1000 px. Focus moves into the drawer and stays there while it is open, and
+ * returns to the burger when it closes (after a link it stays with the section the link went to).
+ */
+function initMenu(): void {
+  const burger = document.getElementById('burger');
+  const drawer = document.getElementById('mnav');
+  const backdrop = document.getElementById('mnav-backdrop');
+  const closeBtn = document.getElementById('mnav-close');
+  if (!burger || !drawer || !backdrop || !closeBtn) return;
+  const wide = window.matchMedia('(min-width: 1000.02px)');
+  let open = false;
+
+  const set = (next: boolean, returnFocus = true) => {
+    if (next === open) return;
+    open = next;
+    document.documentElement.classList.toggle('menu-open', open);
+    burger.classList.toggle('is-open', open);
+    drawer.classList.toggle('is-open', open);
+    backdrop.classList.toggle('is-open', open);
+    burger.setAttribute('aria-expanded', String(open));
+    burger.setAttribute('aria-label', open ? 'Close the menu' : 'Open the menu');
+    drawer.setAttribute('aria-hidden', String(!open));
+    drawer.toggleAttribute('inert', !open);
+    if (open) closeBtn.focus();
+    else if (returnFocus) burger.focus();
+  };
+
+  burger.addEventListener('click', () => set(!open));
+  backdrop.addEventListener('click', () => set(false));
+  closeBtn.addEventListener('click', () => set(false));
+  drawer.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => set(false, false)));
+  document.addEventListener('keydown', (e) => {
+    if (!open) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      set(false);
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    // Keep Tab inside the drawer while it is open.
+    const items = [...drawer.querySelectorAll<HTMLElement>('a[href], button')];
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+  wide.addEventListener('change', () => {
+    if (wide.matches) set(false, false);
+  });
+}
+
 initStrips();
 initHero();
 initHow();
 initNav();
+initMenu();

@@ -439,7 +439,8 @@ function initHero(): void {
     y += (ty - y) * 0.08;
     plate.style.transform = `perspective(1600px) rotateX(${(-y * 2).toFixed(3)}deg) rotateY(${(x * 2.5).toFixed(3)}deg)`;
     chip.style.translate = `${(x * 6).toFixed(2)}px ${(y * 4).toFixed(2)}px`;
-    glare.style.translate = `${(x * 40).toFixed(2)}% ${(y * 30).toFixed(2)}%`;
+    // Same travel as a 180% glare moved by 40% / 30% of its size, drawn inside the display box (see .g2-fx__glare).
+    glare.style.backgroundPosition = `${(50 - x * 90).toFixed(2)}% ${(50 - y * 67.5).toFixed(2)}%`;
     raf = Math.abs(tx - x) + Math.abs(ty - y) > 0.002 ? requestAnimationFrame(loop) : 0;
   };
   const kick = () => {

@@ -31,6 +31,7 @@
 }
 
 html {
+  overflow-x: clip;
   scroll-behavior: smooth;
   scroll-padding-top: calc(var(--nav-h) + 1.5rem);
   -webkit-text-size-adjust: 100%;
@@ -1475,8 +1476,10 @@ svg {
 
   /* Let the display use the full column: drop the dimension lines. */
   .hero-plate {
-    width: calc(720 / 648 * 100%);
-    margin-left: calc(-28 / 648 * 100%);
+    /* As wide as lets the display fill the column, but never past the right edge of the screen. */
+    --plate-w: min(calc(720 / 648 * 100%), calc((100% + var(--page-inset-lg)) * 720 / 692));
+    width: var(--plate-w);
+    margin-left: calc(var(--plate-w) * -28 / 720);
   }
 
   .hero-plate .dimset {
@@ -1672,10 +1675,11 @@ svg {
   background: linear-gradient(to bottom, transparent 0, transparent 55%, rgba(77, 240, 143, 0.12) calc(100% - 1px), rgba(77, 240, 143, 0.8) 100%);
   transform: translateY(-101%);
 }
+/* The glare is 180% of the display, painted inside the display's own box so nothing extends past the page. */
 .g2-fx__glare {
   position: absolute;
-  inset: -40%;
-  background: radial-gradient(closest-side, rgba(241, 236, 225, 0.045), transparent);
+  inset: 0;
+  background: radial-gradient(closest-side, rgba(241, 236, 225, 0.045), transparent) no-repeat 50% 50% / 180% 180%;
 }
 
 /* The raw Telegram message, before it is distilled into one HUD line. */
@@ -1944,4 +1948,182 @@ svg {
 
 @media (max-width: 640px) {
   .checks__state { grid-row: 1; }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Phone and tablet menu: burger in the bar, drawer from the left          */
+/* ---------------------------------------------------------------------- */
+
+.burger,
+.mnav,
+.mnav-backdrop {
+  display: none;
+}
+
+@media (max-width: 1000px) {
+  .burger {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin-left: auto;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-xs);
+    background: none;
+    color: var(--text-strong);
+    cursor: pointer;
+  }
+
+  .burger span {
+    display: block;
+    width: 18px;
+    height: 1.5px;
+    background: currentColor;
+    transition:
+      transform var(--duration-base) var(--ease-out),
+      opacity var(--duration-fast);
+  }
+
+  .burger.is-open span:nth-child(1) {
+    transform: translateY(6.5px) rotate(45deg);
+  }
+
+  .burger.is-open span:nth-child(2) {
+    opacity: 0;
+  }
+
+  .burger.is-open span:nth-child(3) {
+    transform: translateY(-6.5px) rotate(-45deg);
+  }
+
+  .mnav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-overlay) - 1);
+    background: rgba(0, 0, 0, 0.6);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s var(--ease-out);
+  }
+
+  .mnav-backdrop.is-open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .mnav {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-overlay);
+    width: min(88vw, 320px);
+    height: 100dvh;
+    padding-left: env(safe-area-inset-left);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-right: 1px solid var(--line);
+    background: var(--surface-page);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition:
+      transform 0.28s cubic-bezier(0.2, 0.7, 0.2, 1),
+      visibility 0s linear 0.28s;
+  }
+
+  .mnav.is-open {
+    transform: none;
+    visibility: visible;
+    transition:
+      transform 0.28s cubic-bezier(0.2, 0.7, 0.2, 1),
+      visibility 0s;
+  }
+
+  .mnav__head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    height: var(--nav-h);
+    padding: 0 1rem 0 1.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .mnav__close {
+    min-height: 2.75rem;
+    padding: 0 1rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-xs);
+    background: none;
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    letter-spacing: var(--tracking-eyebrow);
+    text-transform: uppercase;
+    color: var(--text-strong);
+    cursor: pointer;
+  }
+
+  .mnav__links {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mnav__links a {
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
+    min-height: 3.75rem;
+    padding: 1.1rem 1.25rem;
+    border-bottom: 1px solid var(--line);
+    font-size: var(--text-md);
+    color: var(--text-strong);
+    text-decoration: none;
+  }
+
+  .mnav__links a:active,
+  .mnav__close:active {
+    background: var(--surface-raised);
+  }
+
+  .mnav__n {
+    min-width: 2.75rem;
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    letter-spacing: var(--tracking-eyebrow);
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .mnav__foot {
+    margin-top: auto;
+    padding: 1.25rem 1.25rem calc(1.25rem + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+  }
+
+  .mnav__foot .btn {
+    width: 100%;
+    min-height: 3rem;
+  }
+
+  /* The page under an open drawer does not scroll. */
+  html.menu-open {
+    overflow: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .burger span,
+  .mnav,
+  .mnav.is-open,
+  .mnav-backdrop {
+    transition: none;
+  }
 }
