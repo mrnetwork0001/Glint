@@ -1009,340 +1009,340 @@
    "lines": [
     {
      "voice": "narrator",
-     "text": "Now live, in the official Even Hub simulator, on real data. A new call lands in the group. The evidence is against it: the caller is two for six. Tap for three drafts. Tap again, and the server runs its nine checks. Tap to send, with three seconds to undo. Then the testnet order fills, with take-profit and stop-loss, and the bot replies in the thread.",
+     "text": "This is the official Even Hub simulator, running on real data. A new call lands in the group. The evidence is against it: the caller is two for six. Tap for three drafts. Tap again, and the server runs its nine checks. Tap to send, with three seconds to undo. Then the testnet order fills, with take-profit and stop-loss, and the bot replies in the thread.",
      "file": "audio/vo/live_0.mp3",
      "startFrame": 1642,
-     "durationFrames": 764,
+     "durationFrames": 789,
      "words": [
       {
-       "word": "Now",
+       "word": "This",
        "start": 1642,
-       "end": 1648
+       "end": 1650
       },
       {
-       "word": "live,",
-       "start": 1651,
-       "end": 1664
-      },
-      {
-       "word": "in",
-       "start": 1666,
-       "end": 1670
+       "word": "is",
+       "start": 1653,
+       "end": 1658
       },
       {
        "word": "the",
-       "start": 1671,
-       "end": 1673
+       "start": 1659,
+       "end": 1662
       },
       {
        "word": "official",
-       "start": 1675,
-       "end": 1688
+       "start": 1664,
+       "end": 1680
       },
       {
        "word": "Even",
-       "start": 1694,
-       "end": 1701
+       "start": 1687,
+       "end": 1694
       },
       {
        "word": "Hub",
-       "start": 1703,
-       "end": 1709
+       "start": 1696,
+       "end": 1701
       },
       {
        "word": "simulator,",
-       "start": 1711,
-       "end": 1734
+       "start": 1704,
+       "end": 1729
+      },
+      {
+       "word": "running",
+       "start": 1737,
+       "end": 1745
       },
       {
        "word": "on",
-       "start": 1739,
-       "end": 1743
+       "start": 1747,
+       "end": 1751
       },
       {
        "word": "real",
-       "start": 1746,
-       "end": 1752
+       "start": 1754,
+       "end": 1760
       },
       {
        "word": "data.",
-       "start": 1754,
-       "end": 1770
+       "start": 1762,
+       "end": 1778
       },
       {
        "word": "A",
-       "start": 1781,
-       "end": 1783
-      },
-      {
-       "word": "new",
        "start": 1785,
        "end": 1789
       },
       {
+       "word": "new",
+       "start": 1792,
+       "end": 1796
+      },
+      {
        "word": "call",
-       "start": 1791,
-       "end": 1799
+       "start": 1798,
+       "end": 1805
       },
       {
        "word": "lands",
-       "start": 1803,
-       "end": 1812
+       "start": 1809,
+       "end": 1818
       },
       {
        "word": "in",
-       "start": 1814,
-       "end": 1817
+       "start": 1820,
+       "end": 1822
       },
       {
        "word": "the",
-       "start": 1818,
-       "end": 1820
+       "start": 1823,
+       "end": 1825
       },
       {
        "word": "group.",
-       "start": 1821,
-       "end": 1834
+       "start": 1827,
+       "end": 1839
       },
       {
        "word": "The",
-       "start": 1842,
-       "end": 1845
+       "start": 1849,
+       "end": 1852
       },
       {
        "word": "evidence",
-       "start": 1847,
-       "end": 1860
+       "start": 1854,
+       "end": 1868
       },
       {
        "word": "is",
-       "start": 1862,
-       "end": 1866
+       "start": 1870,
+       "end": 1874
       },
       {
        "word": "against",
-       "start": 1867,
-       "end": 1876
+       "start": 1876,
+       "end": 1884
       },
       {
        "word": "it:",
-       "start": 1878,
-       "end": 1889
+       "start": 1886,
+       "end": 1895
       },
       {
        "word": "the",
-       "start": 1896,
-       "end": 1899
+       "start": 1905,
+       "end": 1908
       },
       {
        "word": "caller",
-       "start": 1901,
-       "end": 1911
+       "start": 1911,
+       "end": 1920
       },
       {
        "word": "is",
-       "start": 1913,
-       "end": 1916
+       "start": 1922,
+       "end": 1927
       },
       {
        "word": "two",
-       "start": 1918,
-       "end": 1926
+       "start": 1930,
+       "end": 1938
       },
       {
        "word": "for",
-       "start": 1929,
-       "end": 1933
+       "start": 1943,
+       "end": 1947
       },
       {
        "word": "six.",
-       "start": 1935,
-       "end": 1949
+       "start": 1949,
+       "end": 1964
       },
       {
        "word": "Tap",
-       "start": 1959,
-       "end": 1969
+       "start": 1974,
+       "end": 1984
       },
       {
        "word": "for",
-       "start": 1974,
-       "end": 1978
+       "start": 1988,
+       "end": 1993
       },
       {
        "word": "three",
-       "start": 1980,
-       "end": 1988
+       "start": 1995,
+       "end": 2001
       },
       {
        "word": "drafts.",
-       "start": 1989,
-       "end": 2008
+       "start": 2002,
+       "end": 2021
       },
       {
        "word": "Tap",
-       "start": 2018,
-       "end": 2027
+       "start": 2028,
+       "end": 2036
       },
       {
        "word": "again,",
-       "start": 2030,
-       "end": 2047
+       "start": 2038,
+       "end": 2050
       },
       {
        "word": "and",
-       "start": 2051,
-       "end": 2055
+       "start": 2056,
+       "end": 2061
       },
       {
        "word": "the",
-       "start": 2056,
-       "end": 2058
+       "start": 2062,
+       "end": 2064
       },
       {
        "word": "server",
-       "start": 2060,
-       "end": 2071
+       "start": 2066,
+       "end": 2076
       },
       {
        "word": "runs",
-       "start": 2075,
-       "end": 2084
+       "start": 2082,
+       "end": 2089
       },
       {
        "word": "its",
-       "start": 2086,
-       "end": 2090
+       "start": 2090,
+       "end": 2094
       },
       {
        "word": "nine",
-       "start": 2092,
-       "end": 2098
+       "start": 2097,
+       "end": 2105
       },
       {
        "word": "checks.",
-       "start": 2099,
-       "end": 2113
+       "start": 2106,
+       "end": 2121
       },
       {
        "word": "Tap",
-       "start": 2121,
-       "end": 2130
+       "start": 2129,
+       "end": 2138
       },
       {
        "word": "to",
-       "start": 2134,
-       "end": 2137
+       "start": 2140,
+       "end": 2143
       },
       {
        "word": "send,",
-       "start": 2139,
-       "end": 2155
+       "start": 2145,
+       "end": 2161
       },
       {
        "word": "with",
-       "start": 2161,
-       "end": 2166
+       "start": 2166,
+       "end": 2171
       },
       {
        "word": "three",
-       "start": 2168,
-       "end": 2175
+       "start": 2172,
+       "end": 2178
       },
       {
        "word": "seconds",
-       "start": 2176,
-       "end": 2190
+       "start": 2179,
+       "end": 2193
       },
       {
        "word": "to",
-       "start": 2192,
-       "end": 2195
+       "start": 2198,
+       "end": 2201
       },
       {
        "word": "undo.",
-       "start": 2198,
-       "end": 2214
+       "start": 2204,
+       "end": 2219
       },
       {
        "word": "Then",
-       "start": 2221,
-       "end": 2230
+       "start": 2229,
+       "end": 2233
       },
       {
        "word": "the",
        "start": 2234,
-       "end": 2238
+       "end": 2237
       },
       {
        "word": "testnet",
-       "start": 2239,
+       "start": 2238,
        "end": 2251
       },
       {
        "word": "order",
-       "start": 2253,
-       "end": 2259
+       "start": 2254,
+       "end": 2263
       },
       {
        "word": "fills,",
-       "start": 2261,
-       "end": 2276
+       "start": 2266,
+       "end": 2283
       },
       {
        "word": "with",
-       "start": 2281,
-       "end": 2286
+       "start": 2292,
+       "end": 2296
       },
       {
        "word": "take-profit",
-       "start": 2288,
-       "end": 2307
+       "start": 2299,
+       "end": 2322
       },
       {
        "word": "and",
-       "start": 2309,
-       "end": 2312
+       "start": 2325,
+       "end": 2330
       },
       {
        "word": "stop-loss,",
-       "start": 2314,
-       "end": 2336
+       "start": 2331,
+       "end": 2354
       },
       {
        "word": "and",
-       "start": 2341,
-       "end": 2345
+       "start": 2363,
+       "end": 2366
       },
       {
        "word": "the",
-       "start": 2346,
-       "end": 2348
+       "start": 2367,
+       "end": 2369
       },
       {
        "word": "bot",
-       "start": 2350,
-       "end": 2357
+       "start": 2371,
+       "end": 2380
       },
       {
        "word": "replies",
-       "start": 2359,
-       "end": 2375
+       "start": 2383,
+       "end": 2399
       },
       {
        "word": "in",
-       "start": 2378,
-       "end": 2381
+       "start": 2403,
+       "end": 2407
       },
       {
        "word": "the",
-       "start": 2382,
-       "end": 2384
+       "start": 2408,
+       "end": 2410
       },
       {
        "word": "thread.",
-       "start": 2386,
-       "end": 2405
+       "start": 2411,
+       "end": 2431
       }
      ]
     }

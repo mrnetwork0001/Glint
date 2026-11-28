@@ -111,6 +111,9 @@ export const Live: React.FC = () => {
       <div style={{ position: "absolute", left: 520, top: 840, fontFamily: mono, fontSize: 16, color: C.muted, opacity: ease(f, at("live.send") + 210, 14) }}>
         {o.side} {o.sz} {o.coin} @ ${o.fillPx} · oid {o.oid} · TP ${o.tp} / SL ${o.sl} · {o.timeISO.slice(0, 10)} {o.timeISO.slice(11, 16)} UTC · Hyperliquid testnet
       </div>
+      <div style={{ position: "absolute", left: 520, top: 872, fontFamily: mono, fontSize: 15, color: C.faint, opacity: ease(f, 30, 20) }}>
+        Taps sent through the simulator's input API, the same events as a temple or R1 ring tap · recorded window by window, not edited
+      </div>
     </Fill>
   );
 };
