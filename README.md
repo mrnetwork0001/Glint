@@ -4,11 +4,11 @@
 
 **Glint shows a trade call from your Telegram group on Even Realities G2 glasses, with one line that says whether the person who posted it has been any good, before you tap.**
 
-Glint follows the Telegram groups you choose. Every call with a coin and a direction is graded 4 hours later against Hyperliquid prices, so each sender builds a record. When a new call arrives, the glasses show three lines: an evidence line built from the caller's record, Hyperliquid funding, Polymarket odds, the 24-hour move and your own position (`EVIDENCE FOR`, `LEANS FOR`, `MIXED`, `EVIDENCE AGAINST` or `NO DATA`), then the message, then the live price. One tap or one spoken sentence turns it into a Hyperliquid **testnet** order, a Polymarket **paper** trade, a wallet payment link you sign yourself, or a threaded Telegram reply, behind 9 server-side checks and a 3-second undo. Everything is measured by one idea: **is this caller any good, shown in one line before the wearer acts.**
+Glint follows the Telegram groups you choose. Every call with a coin and a direction is graded 4 hours later against Hyperliquid prices, so each sender builds a record. When a new call arrives, the glasses show three lines: an evidence line built from the caller's record, Hyperliquid funding, Polymarket odds, the 24-hour move and your own position (`EVIDENCE FOR`, `LEANS FOR`, `MIXED`, `EVIDENCE AGAINST` or `NO DATA`), then the message, then the live price. One tap or one spoken sentence turns it into a Hyperliquid **testnet** order, a Polymarket **paper** trade, a **paper** wallet payment, or a threaded Telegram reply, behind 9 server-side checks and a 3-second undo. Everything is measured by one idea: **is this caller any good, shown in one line before the wearer acts.**
 
-Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon · Main track 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON, Trust Wallet), second track 01 Messaging & News (Telegram), and the Best Telegram integration prize · **Testnet and paper only, not financial advice** · App: `<LIVE_APP_URL>` (no hosted deployment yet; it runs locally in demo mode with no keys) · Demo: `<VIDEO_URL>` · Code: [github.com/mrnetwork0001/Glint](https://github.com/mrnetwork0001/Glint)
+Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon · Main track 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON, Trust Wallet), second track 01 Messaging & News (Telegram), and the Best Telegram integration prize · **Testnet and paper only, not financial advice** · **Live: [glint.mrnetwork.tech](https://glint.mrnetwork.tech)** (landing page; the console is at [/app](https://glint.mrnetwork.tech/app), the Telegram Mini App at [/miniapp/](https://glint.mrnetwork.tech/miniapp/)) · Demo: `<VIDEO_URL>` · Code: [github.com/mrnetwork0001/Glint](https://github.com/mrnetwork0001/Glint)
 
-**Judges, start here:** run it with no keys in about two minutes. `npm install`, then `npm run dev:server` and `npm run dev:web` in two terminals, and open [http://127.0.0.1:5173](http://127.0.0.1:5173): the console with a live copy of the 576 x 288 glasses display, fed by 4 `DEMO` cards that carry real Hyperliquid testnet prices and real Polymarket odds. The landing page is at [http://127.0.0.1:5173/landing/](http://127.0.0.1:5173/landing/), and the same HUD (heads-up display) code loads in the official Even Hub simulator with `npm run sim`. The file-by-file design is in [ARCHITECTURE.md](ARCHITECTURE.md), the 3-minute demo script in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
+**Judges, start here:** open the live console at [glint.mrnetwork.tech/app](https://glint.mrnetwork.tech/app), or run it with no keys in about two minutes. `npm install`, then `npm run dev:server` and `npm run dev:web` in two terminals, and open [http://127.0.0.1:5173](http://127.0.0.1:5173): the console with a live copy of the 576 x 288 glasses display, fed by 4 `DEMO` cards that carry real Hyperliquid testnet prices and real Polymarket odds. The landing page is at [http://127.0.0.1:5173/landing/](http://127.0.0.1:5173/landing/), and the same HUD (heads-up display) code loads in the official Even Hub simulator with `npm run sim`. The file-by-file design is in [ARCHITECTURE.md](ARCHITECTURE.md), the 3-minute demo script in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
 
 ---
 
@@ -18,7 +18,7 @@ Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon · M
 | --- | --- | --- |
 | **Read** | A message from a followed chat becomes a three-line card: the evidence line, the message (cut to 74 characters), then the Hyperliquid testnet mark, its 24h change and your open position, with a sparkline. Only messages with a coin and a direction, urgency or a price level (or a payment request) reach the glasses; the rest are counted in a digest. | `http://127.0.0.1:5173/#/signals`. On the display: **swipe** for the next card. |
 | **Check** | The **safety gate** is the one frame every action passes through. It shows the draft the *server* rebuilt, the take-profit and stop-loss (TP/SL) prices, the verdict for the side you would actually trade, the caller's record (`caller 7/10 green 30d`, or `caller has no graded calls`) and the closest Polymarket question with its YES price. A caller without 5 graded calls is *unproven*, and an unproven caller never reads `EVIDENCE FOR`. | **Tap** a card for 3 drafts, **swipe** to pick, **tap** for the gate. Unpaired, it shows `SAFETY VETO \| PAIRING_SESSION_ACTIVE`; the 9 checks are listed at `/#/safety`. |
-| **Act** | Three drafts built from the card: a Hyperliquid testnet entry with TP/SL (or a 50% close when you hold that coin), a Polymarket paper trade (or a TON payment link), and a Telegram reply. Or hold and say one sentence: "Long ETH 250", "Bet 100 yes", "Reply I'm in". The one-tap size shrinks with the caller's record: full size for a proven caller, half for a mixed one, a quarter for a weak or unproven one. *The server ignores any price or size the glasses send: it rebuilds the draft and refuses with `409 DRAFT_CHANGED` if it no longer matches what you confirmed.* | Pair with the demo code printed in the server log, then tap through. Draft 2 on the ETH demo card logs a paper trade at the live odds. Typed commands use the "Type a command or a question" box in the console. |
+| **Act** | Three drafts built from the card: a Hyperliquid testnet entry with TP/SL (or a 50% close when you hold that coin), a Polymarket paper trade (or a paper payment), and a Telegram reply. Or hold and say one sentence: "Long ETH 250", "Bet 100 yes", "Reply I'm in". The one-tap size shrinks with the caller's record: full size for a proven caller, half for a mixed one, a quarter for a weak or unproven one. *The server ignores any price or size the glasses send: it rebuilds the draft and refuses with `409 DRAFT_CHANGED` if it no longer matches what you confirmed.* | Pair with the demo code printed in the server log, then tap through. Draft 2 on the ETH demo card logs a paper trade at the live odds. Typed commands use the "Type a command or a question" box in the console. |
 | **Learn** | When a call you acted on has been graded, the glasses show `RESULT \| ETH LONG` with the move over 4 hours and the caller's record after it, and the bot sends the same result as a Telegram direct message (DM), worded as the market move after the call and never as your PnL. In the group, `/record` and `/leaderboard` give every member the same graded numbers. | Needs a real Telegram call and 4 hours: demo cards are never graded. `GET /api/track-record` and `GET /api/outcomes` show the stores. |
 | **Ask** | "How is my ETH?", "what did I miss?", "is this caller any good?": a language model answers in at most 3 lines of 48 characters using 9 read-only tools. It has no trading tool. "Summarize" gives one line about the chat and 3 replies to pick from. | With no key the answers come from fixed rules, labelled `RULES (no AI model)`. Console: `/#/ask`. |
 
@@ -31,8 +31,8 @@ Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon · M
 | **Alerts when Glint is closed** | The G2 shows an app only while it is the open app. So urgent alerts also go as a Telegram DM from your bot, which the glasses show as a notification: at most once per alert, at most 6 per 10 minutes. | Needs a bot and a Telegram pairing. `/api/health` → `alertDm`. |
 | **Voice price alerts** | "Tell me when ETH hits 1700." Checked against Hyperliquid testnet mid prices every 10 s, at most 20 active, each expires after 7 days. | Works with no keys: type it in the console. `/#/price-alerts`. |
 | **Busy mode** | "Busy mode on" or "quiet for 30 minutes": only near-liquidation and stop-level alerts interrupt. Everything else is held and summed up in a `WHILE YOU WERE BUSY` frame. | Glasses menu item 4. |
-| **Trust Wallet payments** | "Send 50 USDC on Arbitrum to 0x..." becomes the documented `link.trustwallet.com/send` link with the Universal Asset ID (UAI), checked against your live balance on that chain. When USDC or USDT arrives, the glasses say `RECEIVED 180 USDC on Arbitrum (Trust)`. | Needs your public address. |
-| **TON payments** | "Settle 180 USDT" becomes a pre-filled `ton://transfer` and Tonkeeper link, sent to your Telegram DM. | Shown on the TON demo card. |
+| **Trust Wallet payments (paper)** | "Send 50 USDC on Arbitrum to 0x..." is checked against your live balance on that chain and logged as a **paper** payment: no link is built and nothing moves. With `GLINT_PAYMENT_LINKS=live` it becomes the documented `link.trustwallet.com/send` link with the Universal Asset ID (UAI) instead. When USDC or USDT arrives, the glasses say `RECEIVED 180 USDC on Arbitrum (Trust)`. | Needs your public address. |
+| **TON payments (paper)** | "Settle 180 USDT" is checked and logged as a **paper** payment. With `GLINT_PAYMENT_LINKS=live` it becomes a pre-filled `ton://transfer` and Tonkeeper link, sent to your Telegram DM. | Shown on the TON demo card. |
 | **Telegram Mini App** | Pairing code, followed chats, risk limits (they can only tighten the hard ceilings), guardian thresholds, noise filter, the size-by-record switch and execution history. | `/miniapp/`, opened from the bot's menu button over HTTPS. |
 | **Chat export backfill** | Import a Telegram Desktop JSON export so senders start with a graded record. | `npm run import:telegram` |
 
@@ -78,8 +78,8 @@ The same four gestures work on the R1 ring and the temple touch area. The footer
 | "Long ETH 250", "Short SOL 200", "Buy 300" | Hyperliquid testnet entry at the spoken amount, with TP/SL, to the safety gate |
 | "Close half", "Close" | Reduce-only close of 50% or 100%, to the safety gate |
 | "Bet 100 yes" | Polymarket paper trade at the live odds |
-| "Send 180 USDT", "Settle" | TON payment link |
-| "Pay 50 USDC on Arbitrum" (on a Trust Wallet payment card) | That card's Trust Wallet link at the spoken amount |
+| "Send 180 USDT", "Settle" | TON payment (paper) |
+| "Pay 50 USDC on Arbitrum" (on a Trust Wallet payment card) | That card's Trust Wallet payment at the spoken amount (paper) |
 | "Reply I'm in", "Tell him I'm watching" | Telegram reply, never an order |
 | "How is my ETH?", "What did I miss?", "Is this caller any good?" | Ask Glint |
 | "Tell me when ETH hits 1700", "Alert me if bitcoin drops below 60k" | Price alert |
@@ -165,7 +165,7 @@ flowchart LR
   TMA -- "settings, initData" --> Server
   EXE -- "agent key, testnet only" --> HLT
   EXE -- "threaded reply, link DM" --> TG
-  TG -. "payment link" .-> WAL
+  TG -. "payment link (only with GLINT_PAYMENT_LINKS=live)" .-> WAL
   HYD -- "mark, funding" --> HLT
   HYD -- "odds" --> PM
   LOOP -- "grade calls" --> HLM
@@ -196,7 +196,7 @@ flowchart LR
 | Telegram bot token (`TELEGRAM_BOT_TOKEN`) | The server's `.env` | Read the chats the bot is in, reply in a thread, DM the paired owner, validate Mini App `initData` | Pair, change what is followed or open the Mini App for anyone outside `GLINT_TELEGRAM_OWNER_IDS` (empty means nobody) |
 | AI and speech-to-text (STT) keys (`ANTHROPIC_API_KEY`, `ZEROG_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`) | The server's `.env` | Answer questions, summarize a chat, transcribe up to 10 s of audio | Place, change or cancel anything: the model gets 9 read-only tools and no route turns its output into an action |
 | Device session token | The paired device's memory, issued by `POST /api/pair` | Call the action routes for that device | Survive re-pairing, unpairing or a restart, or be guessed (6-digit codes live 120 s, are single use and rate limited) |
-| The wearer's Trust Wallet and TON wallets | The wearer's own wallet apps | Sign a payment link, or ignore it | Be held by Glint: only the public address is configured, Glint never asks for a key or sends a transaction |
+| The wearer's Trust Wallet and TON wallets | The wearer's own wallet apps | Nothing by default (payments are paper). With `GLINT_PAYMENT_LINKS=live`: sign a payment link, or ignore it | Be held by Glint: only the public address is configured, Glint never asks for a key or sends a transaction |
 
 Secrets are read only from `process.env` by code under `server/`; nothing under `src/` reads them. `/api/health` shows the provider, model and the agent's public address, never a key.
 
@@ -371,6 +371,8 @@ With no bot token the server adds 4 `DEMO` cards (chat id `demo`) and a demo pai
 - **Trust Wallet reader (2026-11-27).** One read of a published Binance exchange hot wallet ([`0xF977…aceC`](https://etherscan.io/address/0xF977814e90dA44bFA03b6295A0616a897441aceC)) over public RPCs answered on all four chains in one parallel read of 284 ms: Ethereum block 26,505,727 (142.297508 USDC and 13,999,999,999.000668 USDT, 6 decimals read from the contracts), Arbitrum block 527,973,459 from ArbSys (0.050059 USDC), Base block 62,911,600 (0 USDC) and BNB Chain block 136,016,823 (200,000,215.03 USDT, 18 decimals read from the contract). Arbitrum's `block.number` turned out to be the Ethereum block, which is why the reader asks ArbSys.
 - **A real call, graded (as of 2026-11-28).** `GET /api/track-record` on the owner's running backend returns one call from the test group, graded `RED` (-1.09% over 4 hours) against Hyperliquid mainnet candles. The same backend reported Telegram polling live, the assistant on 0G Compute and the Trust Wallet reader `LIVE` on all four chains.
 - **First Hyperliquid testnet order, 2026-11-28.** A real Telegram call ("ETH breaking out, longing now") was taken with one tap on draft 1. The server rebuilt the draft from its own mark ($1,671.8), passed all 9 checks, and the agent key signed an isolated 2x order: **filled 0.0358 ETH at $1,672.9** (order id 66089547578), with a reduce-only take-profit at $1,722 (+3%) and stop-loss at $1,646.7 (-1.5%) resting on the book. The bot then posted the threaded reply with the fill and the link. Explorer: [https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb...](https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2). The fill, the two protective orders and the position were checked independently through Hyperliquid's public `userFills`, `frontendOpenOrders` and `clearinghouseState` endpoints.
+- **Live deployment (2026-11-28).** The landing page, the console, the Mini App and the backend run at [glint.mrnetwork.tech](https://glint.mrnetwork.tech) on one VPS behind nginx with a Let's Encrypt certificate; the bot long-polls from the same server. To callers without the paired session, the public read routes hide the owner's Telegram user id and the used pairing code.
+- **Graded leaderboard and alert DMs (2026-11-28).** Nine calls from two members of the test group were graded 4 hours after posting (@mr_network001 2/6 green, @ifeanyichukwuonwo 1/3 green); `/leaderboard` and `/record` answered with those numbers in the group. Two price alerts set through the live API fired within 10 s and arrived as Telegram DMs from the bot.
 
 ## Safety and security model
 
@@ -378,7 +380,7 @@ With no bot token the server adds 4 `DEMO` cards (chat id `demo`) and a demo pai
 
 | # | Check | Rule |
 |---|-------|------|
-| 1 | `VENUE_TESTNET_OR_PAPER_ONLY` | Hyperliquid **testnet**, Polymarket **paper**, a TON or Trust Wallet link, or a Telegram reply. Nothing else. |
+| 1 | `VENUE_TESTNET_OR_PAPER_ONLY` | Hyperliquid **testnet**, Polymarket **paper**, a **paper** TON or Trust Wallet payment (a wearer-signed link only with `GLINT_PAYMENT_LINKS=live`), or a Telegram reply. Nothing else. |
 | 2 | `PAIRING_SESSION_ACTIVE` | The caller holds the session token issued when this device paired with a 6-digit code. |
 | 3 | `MAX_NOTIONAL_CAP` | At most $500 (hard ceiling, lower through env or the Mini App) and at least Hyperliquid's $10 minimum. TON, ETH and BNB amounts are converted at the server's testnet mark (USDC and USDT at 1); with no mark, or the mark of a delisted market, the payment is refused (`502 TON_PRICE_UNAVAILABLE` / `TRUST_PRICE_UNAVAILABLE`). |
 | 4 | `MAX_LEVERAGE_CAP` | At most 3x, counting the leverage of a position already open in that coin. |
@@ -400,29 +402,29 @@ Limits are the minimum of the hard ceilings, the env values and the Mini App set
 - **Loopback by default.** The backend binds to `127.0.0.1` and allows cross-origin resource sharing (CORS) only for the local Vite origins. **Read routes are open on the bound interface** (`/api/signals`, `/api/digest`, `/api/health`, `/api/wallet`, `/api/alerts`, `/api/positions`, `/api/executions`, `/api/stream`). On loopback that is your machine only; behind an HTTPS tunnel anyone with the URL can read them, including your testnet account value.
 - **Honest errors.** Malformed requests get `{ok:false, error, message}`, never a stack trace. Upstream failures in the wallet and the assistant come back as a status inside the result (`UNAVAILABLE`, `RULES` with a note), never as a made-up value.
 - **Loopback dev server.** Vite also listens on `127.0.0.1` by default, so the web app is not on the local network. `GLINT_WEB_HOST=0.0.0.0` opens it to the LAN when the phone has to load the app by this computer's LAN address.
-- **Tests.** 1030 passing tests in 24 files on 2026-11-28 (see [Test status](#test-status)). Every external call is mocked, so they prove the logic and the request shapes, not the upstream services.
+- **Tests.** 1032 passing tests in 24 files on 2026-11-28 (see [Test status](#test-status)). Every external call is mocked, so they prove the logic and the request shapes, not the upstream services.
 
 ## What's real and what's simulated
 
 | Real | Testnet, paper, demo or rules |
 | --- | --- |
-| Hyperliquid testnet market data: mark, 24h change, funding, sparkline (public API, no key) | Hyperliquid orders go to **testnet** only: signed IOC entry with TP/SL, reduce-only closes, real `oid` and explorer link. Needs the agent key and account. **No live order yet.** |
+| Hyperliquid testnet market data: mark, 24h change, funding, sparkline (public API, no key) | Hyperliquid orders go to **testnet** only: signed IOC entry with TP/SL, reduce-only closes, real `oid` and explorer link. Needs the agent key and account. First live order filled on 2026-11-28 (see What has run live so far). |
 | Polymarket odds: Gamma search, price from the CLOB (central limit order book) midpoint, or last trade when the spread is wider than 10 cents | Polymarket trades are **paper**: logged with the live odds, labelled `PAPER ONLY`, nothing sent to Polymarket |
 | Telegram: long-poll bot, noise filter and digest, `/pair`, `/follow`, `/record`, `/leaderboard`, threaded replies, alert DMs, Mini App | 4 **demo** cards labelled `DEMO` when no bot token is set, filled with real market data and never replied to |
 | The track record: each long or short call graded 4 hours later on Hyperliquid **mainnet** candles (read only), 30-day window | The second opinion, the verdict and the size limit are **fixed rules** over the live values on the card, not a model of the market |
 | Ask Glint and thread summaries through Anthropic, 0G Compute or Groq when a key is set | Without a key: **rule-based** answers over the same data, labelled `RULES (no AI model)` |
 | Speech to text through Groq Whisper (`whisper-large-v3-turbo`), OpenAI `whisper-1` as fallback | Without a key: `503 STT_NOT_CONFIGURED`, never a canned transcript; typed commands still work |
-| Trust Wallet balances: one Multicall3 `aggregate3` call per chain over public RPCs, per-chain `LIVE` / `UNAVAILABLE`, 3 s timeout, 30 s cache | Trust Wallet and TON payments are **links**: money moves only if the wearer signs in their own wallet |
+| Trust Wallet balances: one Multicall3 `aggregate3` call per chain over public RPCs, per-chain `LIVE` / `UNAVAILABLE`, 3 s timeout, 30 s cache | Trust Wallet and TON payments are **paper** by default: checked and logged, no link built, nothing moves. `GLINT_PAYMENT_LINKS=live` turns them into links the wearer signs |
 | Incoming USDC and USDT on the Trust Wallet address, seen as a balance increase between two reads | Busy mode is **client state** on the glasses, saved through the bridge's local storage |
 | TON balance from toncenter `getAddressBalance`, read only | ETH, BNB and TON are valued at Hyperliquid **testnet** marks |
 | Position guardian and price alerts on real testnet positions and mids every 10 s | The 3-second undo is on the glasses; there is no exchange-side cancel of a filled order |
 
 ### Not yet verified with real keys
 
-- The Mini App behind a tunnel. (The full Telegram round trip ran on 2026-11-28: a live message became a card, and typed replies, a paper trade and a Hyperliquid order each posted a threaded reply.)
+- The Mini App opened from the bot's menu button on a phone (the button points at `https://glint.mrnetwork.tech/miniapp/` since 2026-11-28). (The full Telegram round trip ran on 2026-11-28: a live message became a card, and typed replies, a paper trade and a Hyperliquid order each posted a threaded reply.)
 - Ask Glint through the Anthropic API directly (no `ANTHROPIC_API_KEY` has been set). Through 0G Compute it ran live on 2026-11-28 for questions, a spoken question (Groq Whisper on real audio) and a thread summary.
 - The TON balance against toncenter with a real address.
-- How Trust Wallet renders the pre-filled send screen, and an incoming payment on a live chain (that logic ran against a mocked reader only).
+- How Trust Wallet renders the pre-filled send screen (live-links mode only), and an incoming payment on a live chain (that logic ran against a mocked reader only).
 - Physical G2 glasses. One thing follows what the Even team said and was not measured on a device: that about 4 to 5 display updates per second is the ceiling over Bluetooth (Glint keeps its text writes to about 4 per second).
 
 No latency or accuracy figure is claimed anywhere in this repository beyond the dated spot checks above.
@@ -474,9 +476,9 @@ Open `http://127.0.0.1:5173` for the console and the glasses display. To pair in
 | Voice | `GROQ_API_KEY` (or `OPENAI_API_KEY`) | `503 STT_NOT_CONFIGURED`; typed commands still work |
 | Model-written answers and summaries | `ANTHROPIC_API_KEY`, else `ZEROG_API_KEY`, else `GROQ_API_KEY` | Rule-based answers labelled `RULES` |
 | TON balance | `GLINT_TON_WALLET_ADDRESS` | `TON wallet: not set` |
-| TON payment links | `GLINT_TON_RECIPIENT_ADDRESS` | `409 TON_RECIPIENT_MISSING` unless the message carries an address |
+| TON payments (paper, or links with `GLINT_PAYMENT_LINKS=live`) | `GLINT_TON_RECIPIENT_ADDRESS` | `409 TON_RECIPIENT_MISSING` unless the message carries an address |
 | Trust Wallet balances, balance check, incoming notices | `GLINT_TRUST_WALLET_ADDRESS` (your public 0x address) | `Trust Wallet: not set`; the check passes as `balance not checked` |
-| Trust Wallet payment links | `GLINT_TRUST_RECIPIENT_ADDRESS` | `409 TRUST_RECIPIENT_MISSING` unless the message carries a valid 0x address |
+| Trust Wallet payments (paper, or links with `GLINT_PAYMENT_LINKS=live`) | `GLINT_TRUST_RECIPIENT_ADDRESS` | `409 TRUST_RECIPIENT_MISSING` unless the message carries a valid 0x address |
 
 ### Hyperliquid testnet
 
@@ -530,6 +532,7 @@ Orders use isolated margin at the draft leverage (default 2x). If you already ho
 | `ZEROG_API_KEY`, `GLINT_ZEROG_MODEL` | 0G Compute router for the assistant when no Anthropic key is set (default `claude-haiku-5.5`) |
 | `GLINT_GROQ_CHAT_MODEL` | Groq chat model (default `openai/gpt-oss-120b`) |
 | `GLINT_ASSISTANT_PROVIDER` | Force `claude`, `0g`, `groq` or `rules` |
+| `GLINT_PAYMENT_LINKS` | `paper` (default): payments are checked and logged, no link is built or sent. `live`: real Trust Wallet / TON links the wearer signs |
 | `GLINT_TON_RECIPIENT_ADDRESS` | Payee of TON links; wins over an address in the chat |
 | `GLINT_TON_WALLET_ADDRESS` | Your own TON wallet, read only. Unset: `TON wallet: not set` |
 | `TONCENTER_API_KEY` | Optional, for a higher toncenter rate limit |
@@ -558,22 +561,31 @@ npm run verify       # typecheck, vite build, tests, evenhub pack to glint.ehpk,
 
 ```
  Test Files  24 passed (24)
-      Tests  1030 passed | 1 skipped (1031)
+      Tests  1032 passed | 1 skipped (1033)
 ```
 
 The skipped test is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). The per-file counts are in [ARCHITECTURE.md](ARCHITECTURE.md#13-tests). `tests/call_verdict.test.ts` also checks that the evidence disclaimer appears exactly once in this README and once on the landing page.
 
 ## Deploying
 
-**Not done yet.** Glint runs locally today. These are the steps a hosted setup would take:
+**Live at [glint.mrnetwork.tech](https://glint.mrnetwork.tech) since 2026-11-28**, on one Ubuntu VPS that also hosts other sites. The files are in [deploy/](deploy/):
 
-1. **Host the backend.** Run `npm run dev:server` (it runs `tsx server/index.ts`) on a small always-on host, with the env vars above set as secrets and a persistent disk for `data/`. Set `GLINT_HOST=0.0.0.0` only behind a reverse proxy with HTTPS, and add the public origin to `GLINT_CORS_ORIGINS`. Keep one instance: sessions, executions and the digest are in memory, cards and chat history are in one local file, and only one process may long-poll a bot token.
-2. **Serve the web app over HTTPS.** Telegram opens Mini Apps only over HTTPS. Build with `VITE_GLINT_API_BASE=https://<backend-host>` and add that origin to the `network` whitelist in `app.json`, or serve the app and `/api` from one origin.
-3. **Point the bot at it.** In @BotFather set the Menu Button URL to `https://<web-host>/miniapp/`.
-4. **Build the glasses package.** `npm run pack` runs `vite build`, `evenhub pack app.json dist -o glint.ehpk` and `maticsh-urls .` to check every URL against the whitelist.
-5. **Build the landing page.** `npm run build:site` writes it to `dist-site/` (separate from the glasses package).
-6. **Upload to Even Hub.** `evenhub login`, then `evenhub create glint.ehpk` for the first build or `evenhub upload glint.ehpk` for a new version, and `evenhub promote` to move a version to beta or public.
-7. **First live order.** Done on 2026-11-28: [explorer](https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2) (see What has run live so far).
+| Piece | Where | How |
+|---|---|---|
+| Backend and bot | `/opt/glint`, systemd unit [deploy/glint.service](deploy/glint.service) | `npx tsx server/index.ts` on `127.0.0.1:8796`, `.env` mode 600, restarts on failure |
+| Landing, console, Mini App | `/var/www/glint` (the `npm run build:site` output, `dist-site/`) | Static files served by nginx |
+| HTTPS and routing | nginx site [deploy/nginx-glint.conf](deploy/nginx-glint.conf), certificate from certbot | `/` landing, `/app` console, `/miniapp/` Mini App, `/api/*` proxied to the backend; HTTP redirects to HTTPS |
+
+To deploy your own:
+
+1. Point an `A` record at the server, copy the repo to `/opt/glint` with your `.env`, run `npm ci`, install `deploy/glint.service` (set `PORT`) and start it.
+2. Run `npm run build:site` and copy `dist-site/` to the web root; install `deploy/nginx-glint.conf` with your host name, check it with `nginx -t`, reload, then `certbot --nginx -d <host> --redirect`.
+3. Keep **one** instance: sessions, executions and the digest are in memory, and only one process may long-poll a bot token (stop any local backend first).
+4. Point the bot at it: the Menu Button URL (BotFather, or `setChatMenuButton`) is `https://<host>/miniapp/`.
+5. **Glasses package.** `npm run pack` runs `vite build`, `evenhub pack app.json dist -o glint.ehpk` and `maticsh-urls .` to check every URL against the whitelist. For a hosted backend, build with `VITE_GLINT_API_BASE=https://<host>` and add that origin to the `network` whitelist in `app.json`.
+6. **Even Hub.** `evenhub login`, then `evenhub create glint.ehpk` for the first build or `evenhub upload glint.ehpk` for a new version, and `evenhub promote` to move a version to beta or public.
+
+The public read routes (`/api/signals`, `/api/health`, `/api/wallet` and others) are open to anyone with the URL, including your testnet account value; every action route needs the paired session.
 
 ## Repository map
 
@@ -699,4 +711,4 @@ Per the hackathon rule to say what existed before Nov 23:
 
 ---
 
-Glint is an independent entry to the Heads Up hackathon and is not affiliated with the companies whose services it connects to. Orders go to Hyperliquid testnet only, Polymarket trades are paper, and wallet payments happen only when you sign them. A caller's record describes past calls, not future ones.
+Glint is an independent entry to the Heads Up hackathon and is not affiliated with the companies whose services it connects to. Orders go to Hyperliquid testnet only, and Polymarket trades and wallet payments are paper. A caller's record describes past calls, not future ones.
