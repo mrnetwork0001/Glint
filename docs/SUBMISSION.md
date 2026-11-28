@@ -44,7 +44,7 @@ Traders who follow calls in Telegram groups and wear Even Realities G2 glasses w
 
 ### What is real
 
-Shown live with the owner's accounts: a real Telegram message became a card with its evidence line; the safety check passed 9/9; a reply went through the undo and was posted threaded under the message; a Polymarket paper trade was logged at live odds; 0G Compute (Claude Haiku) answered a spoken question from real Trust Wallet balances; every frame runs in the official Even Hub simulator. One tap on a live call placed a real Hyperliquid testnet order through the same gate: filled 0.0358 ETH at $1,672.9 with a reduce-only take-profit and stop-loss on the book, signed by an agent key that cannot withdraw, and the bot posted the threaded reply with the explorer link (https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2). Polymarket bets and wallet payments are paper. 1033 tests pass, network calls mocked.
+Shown live with the owner's accounts: a real Telegram message became a card with its evidence line; the safety check passed 9/9; a reply went through the undo and was posted threaded under the message; a Polymarket paper trade was logged at live odds; 0G Compute (Claude Haiku) answered a spoken question from real Trust Wallet balances; every frame runs in the official Even Hub simulator. One tap on a live call placed a real Hyperliquid testnet order through the same gate: filled 0.0358 ETH at $1,672.9 with a reduce-only take-profit and stop-loss on the book, signed by an agent key that cannot withdraw, and the bot posted the threaded reply with the explorer link (https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2). Polymarket bets and wallet payments are paper. 1034 tests pass, network calls mocked.
 
 ### Tracks
 
@@ -56,7 +56,7 @@ Main track 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON, Trust 
 
 - **Usefulness on G2 (30%).** It answers the question a trader has at the moment a call lands, whether the caller is any good, in one line on a 576 x 288 display, so the phone stays in the pocket.
 - **Read and write (25%).** Read is three measured lines; write is one tap or one short sentence, with defaults chosen for you (size by the caller's record, +3% / -1.5% TP/SL) and model-suggested replies that you pick with a swipe.
-- **Technical execution (20%).** Real Telegram bot, Hyperliquid testnet and mainnet APIs, Polymarket order book, four EVM chains through Multicall3, 0G Compute, Whisper speech to text, a server-side gate with draft fingerprints, and 1033 passing tests.
+- **Technical execution (20%).** Real Telegram bot, Hyperliquid testnet and mainnet APIs, Polymarket order book, four EVM chains through Multicall3, 0G Compute, Whisper speech to text, a server-side gate with draft fingerprints, and 1034 passing tests.
 - **UX for display and voice (15%).** Every line is measured with `@evenrealities/pretext` before it is drawn, every footer names only the gestures that work there, voice is routed by fixed rules, and alerts never steal a tap meant for something else.
 - **Business potential and safety (10%).** Trading groups already exist on Telegram, and a shared, earned record is useful to the whole group. Testnet and paper only, an agent key that cannot withdraw, 9 deterministic checks, a 3-second undo, and an assistant with no trading tool.
 

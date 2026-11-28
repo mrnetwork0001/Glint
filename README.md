@@ -403,7 +403,7 @@ Limits are the minimum of the hard ceilings, the env values and the Mini App set
 - **Loopback by default.** The backend binds to `127.0.0.1` and allows cross-origin resource sharing (CORS) only for the local Vite origins. **Read routes are open on the bound interface** (`/api/signals`, `/api/digest`, `/api/health`, `/api/wallet`, `/api/alerts`, `/api/positions`, `/api/executions`, `/api/stream`). On loopback that is your machine only; behind an HTTPS tunnel or on a public deployment anyone with the URL can read them: the cards (message text and sender handles), the testnet account value and positions, and the configured Trust Wallet address with its balances. What is never served: a sender's numeric Telegram id (dropped from every response and SSE event), and, to a caller without the paired session, the owner's Telegram user id and the pairing code.
 - **Honest errors.** Malformed requests get `{ok:false, error, message}`, never a stack trace. Upstream failures in the wallet and the assistant come back as a status inside the result (`UNAVAILABLE`, `RULES` with a note), never as a made-up value.
 - **Loopback dev server.** Vite also listens on `127.0.0.1` by default, so the web app is not on the local network. `GLINT_WEB_HOST=0.0.0.0` opens it to the LAN when the phone has to load the app by this computer's LAN address.
-- **Tests.** 1033 passing tests in 24 files on 2026-11-28 (see [Test status](#test-status)). Every external call is mocked, so they prove the logic and the request shapes, not the upstream services.
+- **Tests.** 1034 passing tests in 24 files on 2026-11-28 (see [Test status](#test-status)). Every external call is mocked, so they prove the logic and the request shapes, not the upstream services.
 
 ## What's real and what's simulated
 
@@ -567,7 +567,7 @@ npm run verify       # typecheck, vite build, tests, evenhub pack to glint.ehpk,
 
 ```
  Test Files  24 passed (24)
-      Tests  1033 passed | 1 skipped (1034)
+      Tests  1034 passed | 1 skipped (1035)
 ```
 
 The skipped test is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). The per-file counts are in [ARCHITECTURE.md](ARCHITECTURE.md#13-tests). `tests/call_verdict.test.ts` also checks that the evidence disclaimer appears exactly once in this README and once on the landing page.

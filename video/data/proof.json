@@ -183,7 +183,6 @@
  "trackRecord": [
   {
    "sender": "@mr_network001",
-   "senderId": "id:5167550420",
    "green": 0,
    "red": 1,
    "total": 1,
@@ -195,7 +194,6 @@
   },
   {
    "sender": "@ifeanyichukwuonwo",
-   "senderId": "id:8719222235",
    "green": 0,
    "red": 0,
    "total": 0,

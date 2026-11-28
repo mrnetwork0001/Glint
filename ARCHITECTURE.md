@@ -252,7 +252,7 @@ Every store re-validates its file on load; a broken file means an empty store an
 
 ## 13. Tests
 
-`npx vitest run` on 2026-11-28: 24 files, 1034 tests, 1033 passed, 1 skipped (`HL_LIVE=1` opt-in read against the live testnet). Every external call is mocked: Telegram, Hyperliquid, Polymarket, Whisper, the Anthropic SDK (an injected `fetch`), Groq and 0G chat completions, toncenter and the EVM RPCs.
+`npx vitest run` on 2026-11-28: 24 files, 1035 tests, 1034 passed, 1 skipped (`HL_LIVE=1` opt-in read against the live testnet). Every external call is mocked: Telegram, Hyperliquid, Polymarket, Whisper, the Anthropic SDK (an injected `fetch`), Groq and 0G chat completions, toncenter and the EVM RPCs.
 
 | Area | Test file | Tests |
 |---|---|---|
@@ -267,7 +267,7 @@ Every store re-validates its file on load; a broken file means an empty store an
 | Second opinion | `tests/second_opinion.test.ts` | 51 |
 | Track record grading, identity by Telegram user id, no stalls | `tests/track_record.test.ts` | 42 |
 | Call verdict, including the disclaimer once in the README and on the landing page | `tests/call_verdict.test.ts` | 34 |
-| Core server: pairing, execute, gate, guardian, Mini App | `tests/server.test.ts` | 35 |
+| Core server: pairing, execute, gate, guardian, Mini App | `tests/server.test.ts` | 36 |
 | HUD core loop on the SDK test bridge, pixel fit, manifest lint, the unprotected-position frame | `tests/glint.test.ts` | 33 |
 | Hyperliquid venue (1 live test skipped) | `tests/hyperliquid.test.ts` | 32 |
 | Trust Wallet links | `tests/trust_links.test.ts` | 26 |

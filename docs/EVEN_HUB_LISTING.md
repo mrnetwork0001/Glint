@@ -181,7 +181,7 @@ Run them from the repository root. Use `npx evenhub` (the CLI is a dev dependenc
 | # | Command | What it does | Who |
 | --- | --- | --- | --- |
 | 0 | Add the hosted backend's origin to the whitelist (section 7) | Needed for review | **OWNER ONLY** |
-| 1 | `VITE_GLINT_API_BASE=https://<backend-host> npm run verify` | Typecheck, build with the server URL, 1,033 tests, pack `glint.ehpk`, URL scan | anyone |
+| 1 | `VITE_GLINT_API_BASE=https://<backend-host> npm run verify` | Typecheck, build with the server URL, 1,034 tests, pack `glint.ehpk`, URL scan | anyone |
 | 2 | `npx evenhub pack app.json dist -o glint.ehpk -c` | Validates the pack and checks that `io.mrnetwork.glint` is still free | anyone |
 | 3 | `npx evenhub login` | Interactive password prompt. Saves credentials to `~/.config/evenhub/credentials.yaml` | **OWNER ONLY** |
 | 4 | `npx evenhub self-check` | Shows the signed-in account, its role and namespace | **OWNER ONLY** |
