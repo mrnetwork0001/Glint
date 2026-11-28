@@ -82,7 +82,7 @@ No prior Glint code: all application code (`src/`, `server/`, `scripts/`, `minia
 
 - Live app: https://glint.mrnetwork.tech (console at /app)
 - Code: https://github.com/mrnetwork0001/Glint (to be made public before submission)
-- Demo video: <VIDEO_URL>
+- Demo video: https://www.youtube.com/watch?v=buz7FtBYn_Q
 - Glasses package (optional): <EHPK_RELEASE_URL> (the packed app, `glint.ehpk` in the repo root, built with `npm run pack`)
 - Feature requests (optional): `docs/FEATURE_REQUESTS.md` in the repo (five requests for Even Hub SDK, the G2 font, Telegram, Hyperliquid and Polymarket)
 - Run it with no keys: README, "Judges, start here"
