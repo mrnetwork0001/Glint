@@ -35,6 +35,9 @@ export default defineConfig({
     host: process.env.GLINT_WEB_HOST?.trim() || '127.0.0.1',
     // The Telegram Mini App must be opened over HTTPS: allow the usual dev tunnel hosts.
     allowedHosts: ['.trycloudflare.com', '.ngrok-free.app', '.ngrok.app'],
+    // The root is the repository, so keep the backend's stores (data/*.json: Telegram ids, message
+    // text) out of the dev server. Setting deny replaces Vite's defaults, so they are repeated here.
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', `${root}data/**`] },
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8787',

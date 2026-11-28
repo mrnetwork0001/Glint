@@ -352,9 +352,12 @@ describe('audit: the dev web server is not on the LAN by default', () => {
     delete process.env.GLINT_WEB_HOST;
     try {
       const { default: config } = await import('../vite.config.ts');
-      const server = (config as { server: { host: unknown; allowedHosts: string[] } }).server;
+      const server = (config as { server: { host: unknown; allowedHosts: string[]; fs: { deny: string[] } } }).server;
       expect(server.host).toBe('127.0.0.1');
       expect(server.allowedHosts).toContain('.trycloudflare.com');
+      // data/*.json (Telegram ids, message text) is not served, and Vite's own denies are kept.
+      expect(server.fs.deny).toContain('.env');
+      expect(server.fs.deny.some((p) => p.endsWith('data/**'))).toBe(true);
     } finally {
       if (prev !== undefined) process.env.GLINT_WEB_HOST = prev;
     }

@@ -12,7 +12,7 @@ Everything needed to put Glint on Even Hub, the Even Realities G2 app store. Res
 
 Steps marked **OWNER ONLY** need the owner's Even Hub account or a decision only the owner can make. Nothing here has been uploaded.
 
-## 1. Read this first: the app needs a server, and two review blockers remain
+## 1. Read this first: the app needs a server, and one review blocker remains
 
 **The backend.** The glasses app holds no keys. It calls the Glint backend for every card, draft, safety check, order, answer and transcript. By default it calls `/api` on its own origin, which on a developer machine is the Vite proxy. The Even Hub docs do not say which origin a packaged `.ehpk` is loaded from, but it is not a server running Glint. A build uploaded as-is therefore has no backend.
 
@@ -28,13 +28,12 @@ Reviewers install the build as a beta tester and test the core flow on the glass
 4. **CORS on the server:** `GLINT_CORS_ORIGINS=*`. The docs do not say what origin the packaged WebView sends, so a wildcard is the only setting known to work. Glint sends no cookies (no `credentials: 'include'`), so `*` is valid. Requests carry a session header, which triggers a preflight; the `cors` middleware answers it. The docs are explicit that the whitelist does not bypass CORS.
 5. **Pairing a reviewer can complete.** Orders, replies, voice and Ask need a paired session (`SAFETY VETO | PAIRING_SESSION_ACTIVE` otherwise). With a Telegram bot, only ids in `GLINT_TELEGRAM_OWNER_IDS` can pair, so a reviewer cannot. A review backend should run in **demo mode** (no `TELEGRAM_BOT_TOKEN`) with a fixed `GLINT_DEMO_PAIR_CODE`. The reviewer enters that code on the phone page. This also keeps the owner's Telegram chats and handle out of review.
 
-**Review blocker 1, in code: double tap on the first page.** The rubric says: "Root-page double-tap calls `bridge.shutDownPageContainer(1)`" and "Apps that exit silently or do nothing on double-tap are rejected." Glint does nothing on a double tap in the feed and idle frames. `src/hud/glint_hud.ts` returns early for `GLANCE_READ`, assuming the glasses show their own exit dialog, and no file in `src/` calls `shutDownPageContainer`. The fix is a few lines: in that branch of the double-tap handler, call `bridge.shutDownPageContainer(1)` and add a test. It was not made here because this task did not cover changes to `src/`.
+**Double tap on the first page: done.** The feed and idle frames call `bridge.shutDownPageContainer(1)` (`src/hud/glint_hud.ts`, tested in `tests/hud_plus.test.ts`).
 
-**Review blocker 2, in the listing: a privacy policy.** The Confirm button stays disabled until the listing has developer information, product screenshots, permission information and the icon. The privacy policy must cover every permission, and the backend domains must be documented and traceable to the developer. Section 5 has the text.
+**Review blocker, in the listing: a privacy policy.** The Confirm button stays disabled until the listing has developer information, product screenshots, permission information and the icon. The privacy policy must cover every permission, and the backend domains must be documented and traceable to the developer. Section 5 has the text.
 
 **Also check:**
 
-- `supported_languages` is `["en", "it"]`, but the app's text is English only. Release notes are needed "One per `supported_language`". Unless Italian is planned, change it to `["en"]` before packing.
 - The `network` permission `desc` in `app.json` is written for developers ("VITE_GLINT_API_BASE, which must then be whitelisted here") and is shown to users. A user-facing version is in section 4.
 - First-run rubric: "First launch needing setup shows an on-glasses message that explains what to do. Never a black screen." Today the glasses show only `OFFLINE` in the footer when the server is missing, and the phone shows the explanation. A glasses line such as "Glint server not reachable" would meet the rubric more clearly. This is a suggestion, not a confirmed rejection reason.
 - Content rubric: "No ... financial advice". Glint is testnet and paper only, and the listing says it is not financial advice. Keep that wording.
@@ -177,12 +176,12 @@ For `evenhub upload -m` and the release notes (1 to 3 lines; one per supported l
 
 ## 10. Commands in order
 
-Run them from `/Users/mrnetwork/Glint`. Use `npx evenhub` (the CLI is a dev dependency), or install it globally.
+Run them from the repository root. Use `npx evenhub` (the CLI is a dev dependency), or install it globally.
 
 | # | Command | What it does | Who |
 | --- | --- | --- | --- |
-| 0 | Fix the double tap (section 1), host the backend, add its origin to the whitelist (section 7) | Clears both review blockers | Code fix: anyone; hosting: **OWNER ONLY** |
-| 1 | `VITE_GLINT_API_BASE=https://<backend-host> npm run verify` | Typecheck, build with the server URL, 1,031 tests, pack `glint.ehpk`, URL scan | anyone |
+| 0 | Add the hosted backend's origin to the whitelist (section 7) | Needed for review | **OWNER ONLY** |
+| 1 | `VITE_GLINT_API_BASE=https://<backend-host> npm run verify` | Typecheck, build with the server URL, 1,033 tests, pack `glint.ehpk`, URL scan | anyone |
 | 2 | `npx evenhub pack app.json dist -o glint.ehpk -c` | Validates the pack and checks that `io.mrnetwork.glint` is still free | anyone |
 | 3 | `npx evenhub login` | Interactive password prompt. Saves credentials to `~/.config/evenhub/credentials.yaml` | **OWNER ONLY** |
 | 4 | `npx evenhub self-check` | Shows the signed-in account, its role and namespace | **OWNER ONLY** |
