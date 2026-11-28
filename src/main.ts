@@ -3052,7 +3052,9 @@ async function applyPairing(p: PairingSession | undefined | null): Promise<void>
   if (!p.paired) api.clearSession();
   pairing = p.paired && !api.hasSession() ? { ...p, paired: false } : p;
   renderPairing();
-  await hud.updatePairing(p);
+  // The glasses get the same view: on a device without the session they show NOT PAIRED and their
+  // local pre-check blocks, instead of passing locally and being refused by the server.
+  await hud.updatePairing(pairing);
 }
 
 async function applyDigest(d: unknown): Promise<void> {
