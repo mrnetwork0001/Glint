@@ -83,7 +83,7 @@ describe('gradeRecord', () => {
 
   it('survives junk counts', () => {
     const g = gradeRecord(rec(Number.NaN, -3, { windowDays: Number.NaN, sender: '' }));
-    expect(g).toMatchObject({ tier: 'UNPROVEN', green: 0, graded: 0, winPct: null, windowDays: null, sender: '@unknown' });
+    expect(g).toMatchObject({ tier: 'UNPROVEN', green: 0, graded: 0, winPct: null, windowDays: null, sender: 'unknown' });
   });
 });
 
@@ -257,6 +257,7 @@ describe('sizeForRecord strings', () => {
       expect(s.hudLine).not.toMatch(/[\u2013\u2014]/);
       expect(s.reason.endsWith('.')).toBe(true);
     }
-    expect(longCases[6].reason).toBe('@MacroDesk is 7 of 10 green over 30 days: full size.');
+    // A display name stays a name (ASCII), never an @handle.
+    expect(longCases[6].reason).toBe('MacroDesk is 7 of 10 green over 30 days: full size.');
   });
 });

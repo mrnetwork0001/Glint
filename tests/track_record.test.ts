@@ -113,7 +113,9 @@ describe('summarizeSender', () => {
 
   it('ignores other senders (case-insensitive match) and calls outside the window', () => {
     const calls = [
-      call({ sender: 'macrodesk', horizonPx: 3100, messageId: 1 }),
+      call({ sender: '@macrodesk', horizonPx: 3100, messageId: 1 }),
+      // A display name without "@" is someone else, never the @MacroDesk handle.
+      call({ sender: 'MacroDesk', horizonPx: 3100, messageId: 5 }),
       call({ sender: '@Other', horizonPx: 3100, messageId: 2 }),
       call({ timestamp: NOW - 31 * DAY, horizonPx: 3100, messageId: 3 }),
       call({ timestamp: NOW + HOUR, horizonPx: 3100, messageId: 4 }),
@@ -472,7 +474,8 @@ describe('per-chat records (store)', () => {
     const b = await store.getChatRecords('B');
     expect(b.senders.map((s) => [s.sender, s.green, s.total])).toEqual([
       ['@OnlyB', 1, 1],
-      ['@macrodesk', 0, 3],
+      // Shown under the label used most recently.
+      ['@MacroDesk', 0, 3],
     ]);
     expect((await store.getChatRecords('C')).senders).toEqual([]);
     // The cross-chat summary (what the wearer's HUD shows) still counts both chats.
@@ -517,7 +520,7 @@ describe('Telegram export import', () => {
     name: 'Alpha Desk',
     messages: [
       { id: 1, type: 'service', date_unixtime: '1795000000', from: 'Macro Desk', text: 'joined' },
-      { id: 2, type: 'message', date_unixtime: '1795000100', from: 'Macro Desk', text: 'Long ETH here' },
+      { id: 2, type: 'message', date_unixtime: '1795000100', from: 'Macro Desk', from_id: 'user77', text: 'Long ETH here' },
       {
         id: 3,
         type: 'message',
@@ -550,6 +553,9 @@ describe('Telegram export import', () => {
       [6, 'Bob', 'BTC', 'LONG', '4242'],
     ]);
     expect(calls[0].timestamp).toBe(1795000100 * 1000);
+    // The export's user id keys the call like a live one ("id:77"); without it, the handle does.
+    expect(calls[0].senderId).toBe('id:77');
+    expect(calls[2].senderId).toBeUndefined();
     expect(calls.every((c) => c.source === 'TELEGRAM_EXPORT')).toBe(true);
     expect(extractCallsFromExport(exportData, { includeForwarded: true })).toHaveLength(4);
     expect(extractCallsFromExport(exportData, { sinceMs: 1795000150 * 1000 })).toHaveLength(2);
@@ -564,5 +570,105 @@ describe('Telegram export import', () => {
     });
     expect(() => parseCliArgs([])).toThrow(/Usage/);
     expect(() => parseCliArgs(['r.json', '--bogus'])).toThrow(/Unknown option/);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Release audit regressions: identity by Telegram id, no stalls             */
+/* ------------------------------------------------------------------------ */
+
+describe('audit: caller identity and grading stalls', () => {
+  const T0 = Date.UTC(2026, 10, 1, 0, 0, 0);
+  const AT = T0 + 48 * HOUR;
+  let dir: string;
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'glint-audit-tr-'));
+  });
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  /** ETH rises steadily: every LONG is green, every SHORT red. */
+  const risingFetch = (async (_url: string, init?: RequestInit) => {
+    const { startTime, endTime, interval } = JSON.parse(String(init?.body)).req;
+    const step = interval === '15m' ? MIN15 : interval === '1h' ? HOUR : 4 * HOUR;
+    const out = [];
+    for (let t = Math.floor(startTime / step) * step; t <= endTime; t += step) {
+      const px = String(1000 + (t - T0) / HOUR);
+      out.push({ t, T: t + step - 1, o: px, c: px, h: px, l: px });
+    }
+    return new Response(JSON.stringify(out));
+  }) as FetchLike;
+
+  it('a display name "Macro Desk" never shares @MacroDesk record, in any chat', async () => {
+    const store = createTrackRecordStore({ filePath: path.join(dir, 'tr.json'), fetchImpl: risingFetch, now: () => AT });
+    for (let i = 0; i < 6; i++) {
+      await store.recordCall({ sender: '@MacroDesk', senderId: 'id:1', chatId: '-100A', coin: 'ETH', direction: 'LONG', timestamp: T0 + i * HOUR, messageId: i + 1 });
+    }
+    await store.resolvePending();
+    const impostor = await store.getSenderSummary('Macro Desk', { resolveFirst: false });
+    expect(impostor.green).toBe(0);
+    expect(impostor.sender).toBe('Macro Desk');
+    expect(impostor.hudLabel).toBe('Macro Desk new sender');
+    await store.recordCall({ sender: 'Macro Desk', senderId: 'id:2', chatId: '-100B', coin: 'ETH', direction: 'SHORT', timestamp: T0 + 7 * HOUR, messageId: 1 });
+    await store.resolvePending();
+    const real = await store.getSenderSummary('@MacroDesk', { resolveFirst: false });
+    expect(real).toMatchObject({ green: 6, red: 0, sender: '@MacroDesk' });
+    expect((await store.getSenderSummary('Macro Desk', { senderId: 'id:2', resolveFirst: false })).red).toBe(1);
+  });
+
+  it('keys by Telegram id: a renamed caller keeps one record, shown under the current username', async () => {
+    const store = createTrackRecordStore({ filePath: path.join(dir, 'tr.json'), fetchImpl: risingFetch, now: () => AT });
+    await store.recordCall({ sender: '@old_name', senderId: 'id:9', chatId: '-1', coin: 'ETH', direction: 'LONG', timestamp: T0, messageId: 1 });
+    await store.recordCall({ sender: '@new_name', senderId: 'id:9', chatId: '-1', coin: 'ETH', direction: 'LONG', timestamp: T0 + HOUR, messageId: 2 });
+    await store.resolvePending();
+    const s = await store.getSenderSummary('@new_name', { resolveFirst: false });
+    expect(s).toMatchObject({ green: 2, sender: '@new_name', hudLabel: '@new_name 2/2 green 30d' });
+    const chat = await store.getChatRecords('-1');
+    expect(chat.senders).toHaveLength(1);
+    expect(chat.senders[0]).toMatchObject({ sender: '@new_name', senderId: 'id:9', green: 2 });
+  });
+
+  it('a legacy call stored by handle (no id) still counts for the id that now holds that handle', async () => {
+    const filePath = path.join(dir, 'tr.json');
+    const legacy = createTrackRecordStore({ filePath, fetchImpl: risingFetch, now: () => AT });
+    await legacy.recordCall({ sender: '@owner', chatId: '-1', coin: 'ETH', direction: 'SHORT', timestamp: T0, messageId: 1 });
+    await legacy.resolvePending();
+    const store = createTrackRecordStore({ filePath, fetchImpl: risingFetch, now: () => AT });
+    // Before any id-keyed call exists: the hydrate lookup by id + handle finds the old graded call.
+    expect(await store.getSenderSummary('@owner', { senderId: 'id:42', resolveFirst: false })).toMatchObject({ red: 1, total: 1 });
+    await store.recordCall({ sender: '@owner', senderId: 'id:42', chatId: '-1', coin: 'ETH', direction: 'LONG', timestamp: T0 + HOUR, messageId: 2 });
+    await store.resolvePending();
+    expect(await store.getSenderSummary('@owner', { senderId: 'id:42', resolveFirst: false })).toMatchObject({ green: 1, red: 1, total: 2 });
+    expect(await store.getSenderSummary('@owner', { resolveFirst: false })).toMatchObject({ total: 2 });
+    const chat = await store.getChatRecords('-1');
+    expect(chat.senders).toHaveLength(1);
+    expect(chat.senders[0].total).toBe(2);
+    // A different id that claims the same display name without a username gets nothing.
+    expect((await store.getSenderSummary('owner', { senderId: 'id:666', resolveFirst: false })).total).toBe(0);
+  });
+
+  it('a hung candle fetch never blocks getSenderSummary or recordCall', async () => {
+    let fetched = false;
+    const hang = (async () => {
+      fetched = true;
+      return new Promise<Response>(() => {});
+    }) as FetchLike;
+    const store = createTrackRecordStore({ filePath: path.join(dir, 'tr.json'), fetchImpl: hang, now: () => AT });
+    await store.recordCall({ sender: '@x', chatId: '-1', coin: 'ETH', direction: 'LONG', timestamp: T0, messageId: 1 });
+    void store.resolvePending();
+    const race = <T,>(p: Promise<T>) => Promise.race([p.then(() => 'answered'), new Promise((r) => setTimeout(() => r('blocked'), 300))]);
+    expect(await race(store.getSenderSummary('@x', { resolveFirst: false }))).toBe('answered');
+    expect(fetched).toBe(true);
+    expect(await race(store.recordCall({ sender: '@y', chatId: '-1', coin: 'ETH', direction: 'LONG', timestamp: T0, messageId: 2 }))).toBe('answered');
+  });
+
+  it('fetchCandles gives up after 5 s (AbortSignal.timeout)', async () => {
+    let signal: AbortSignal | null | undefined;
+    const spy = (async (_u: string, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Response('[]');
+    }) as FetchLike;
+    await fetchCandles('ETH', '15m', 0, 1, spy);
+    expect(signal).toBeInstanceOf(AbortSignal);
   });
 });

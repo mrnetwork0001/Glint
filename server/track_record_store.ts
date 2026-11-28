@@ -25,11 +25,14 @@ import {
   DEFAULT_WINDOW_DAYS,
   evaluateCall,
   horizonTimestamp,
+  callSenderKey,
+  lookupSenderKey,
   senderKey,
   summarizeSender,
   type CallDirection,
   type CallOutcome,
   type ChatRecords,
+  type GradedCallInput,
   type SenderSummary,
   type TrackedCall,
 } from '../src/domain/track_record.ts';
@@ -58,6 +61,9 @@ const INTERVAL_MAX_AGE_MS: Record<CandleInterval, number> = {
   '1h': 200 * DAY_MS,
   '4h': 800 * DAY_MS,
 };
+
+/** One candleSnapshot request gives up after this long. */
+export const CANDLE_FETCH_TIMEOUT_MS = 5_000;
 
 /** Hyperliquid caps one candleSnapshot response at 5000 candles; stay below it. */
 const MAX_CANDLES_PER_REQUEST = 4000;
@@ -137,6 +143,8 @@ export async function fetchCandles(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ type: 'candleSnapshot', req: { coin, interval, startTime, endTime } }),
+    // A hung request must not hold the grading pass (and the store's write queue) forever.
+    signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new Error(`candleSnapshot ${coin} ${interval} failed: HTTP ${res.status}`);
@@ -217,7 +225,10 @@ interface TrackRecordFile {
 }
 
 export interface RecordCallInput {
+  /** Label: "@username" or a display name. */
   sender: string;
+  /** Telegram identity ("id:42"); calls are keyed by it when present. */
+  senderId?: string | null;
   chatId: string | number;
   coin: string;
   /** NEUTRAL (or anything else) is ignored and returns null. */
@@ -249,6 +260,8 @@ export interface TrackRecordStoreOptions {
 
 export interface SenderSummaryOptions {
   windowDays?: number;
+  /** The sender's Telegram identity ("id:42"): matched first, the label is then only for display. */
+  senderId?: string | null;
   /** Try to grade open calls for this sender first (network). Default true. */
   resolveFirst?: boolean;
 }
@@ -304,8 +317,10 @@ export function toStoredCall(input: RecordCallInput, horizonHours: number, now: 
   if (!Number.isFinite(input.timestamp) || input.timestamp <= 0) return null;
   if (!Number.isInteger(input.messageId)) return null;
   if (!input.sender || !String(input.sender).trim()) return null;
+  const senderId = typeof input.senderId === 'string' && /^id:-?\d+$/.test(input.senderId) ? input.senderId : null;
   return {
     sender: String(input.sender).trim(),
+    ...(senderId ? { senderId } : {}),
     chatId: String(input.chatId),
     coin,
     direction: input.direction,
@@ -360,12 +375,22 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
     return calls;
   }
 
-  async function save(): Promise<void> {
+  // Writes are serialized on their own chain, so a call recorded while a resolve pass is waiting
+  // for prices is saved at once instead of queueing behind the network.
+  let saving: Promise<unknown> = Promise.resolve();
+
+  async function writeFile(): Promise<void> {
     const data: TrackRecordFile = { version: 1, calls: calls ?? [] };
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     const tmp = `${filePath}.${process.pid}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
     await fs.rename(tmp, filePath);
+  }
+
+  function save(): Promise<void> {
+    const run = saving.then(writeFile, writeFile);
+    saving = run.catch(() => undefined);
+    return run;
   }
 
   function addUnlocked(input: RecordCallInput, now: number): StoredCall | null {
@@ -401,7 +426,7 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
     const all = await load();
     const now = clock();
     const report: ResolveReport = { resolved: 0, unresolvable: 0, stillOpen: 0, errors: [] };
-    const wanted = filter?.sender ? senderKey(filter.sender) : null;
+    const wanted = filter?.sender ? lookupSenderKey(filter.sender) : null;
     const wantedChat = filter?.chatId !== undefined ? String(filter.chatId) : null;
     const countAttempts = !filter?.bestEffort;
 
@@ -409,7 +434,7 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
     const groups = new Map<string, { coin: string; interval: CandleInterval; calls: StoredCall[] }>();
     for (const call of all) {
       if (call.status !== 'OPEN') continue;
-      if (wanted && senderKey(call.sender) !== wanted) continue;
+      if (wanted && senderKey(call.sender) !== wanted && callSenderKey(call) !== wanted) continue;
       if (wantedChat !== null && call.chatId !== wantedChat) continue;
       const horizonAt = horizonTimestamp(call, call.horizonHours);
       if (horizonAt >= now) {
@@ -491,29 +516,89 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
     call.resolvedAt = now;
   }
 
+  /** "@handle" -> the id of the most recent id-keyed call posted under that handle. */
+  function handleOwners(all: readonly StoredCall[]): Map<string, { id: string; at: number }> {
+    const owners = new Map<string, { id: string; at: number }>();
+    for (const c of all) {
+      if (!c.senderId || !c.sender.trim().startsWith('@')) continue;
+      const k = senderKey(c.sender);
+      const cur = owners.get(k);
+      if (!cur || c.timestamp >= cur.at) owners.set(k, { id: c.senderId, at: c.timestamp });
+    }
+    return owners;
+  }
+
+  /**
+   * The identity a call is counted under. A legacy call stored by "@handle" without an id counts
+   * for whoever posted under that handle with an id; a display name never borrows a handle.
+   */
+  function identityOf(c: StoredCall, owners: Map<string, { id: string; at: number }>): string {
+    if (c.senderId) return c.senderId;
+    if (c.sender.trim().startsWith('@')) return owners.get(senderKey(c.sender))?.id ?? senderKey(c.sender);
+    return senderKey(c.sender);
+  }
+
+  /** Which identities a lookup means: by id (plus its legacy handle), else by the current @handle or name. */
+  function targetIdentities(all: readonly StoredCall[], sender: string, senderId: string | null | undefined, owners: Map<string, { id: string; at: number }>): Set<string> {
+    const keys = new Set<string>();
+    if (senderId) {
+      keys.add(senderId);
+      if (sender.trim().startsWith('@')) {
+        const h = senderKey(sender);
+        const owner = owners.get(h);
+        if (!owner || owner.id === senderId) keys.add(h);
+      }
+      return keys;
+    }
+    const k = lookupSenderKey(sender);
+    keys.add(k.startsWith('@') ? (owners.get(k)?.id ?? k) : k);
+    // A display name typed as a query also finds id-keyed senders currently shown with that name.
+    if (!k.startsWith('@')) {
+      let latest: StoredCall | undefined;
+      for (const c of all) if (c.senderId && senderKey(c.sender) === k && (!latest || c.timestamp >= latest.timestamp)) latest = c;
+      if (latest?.senderId) keys.add(latest.senderId);
+    }
+    return keys;
+  }
+
   function chatRecords(all: readonly StoredCall[], chatId: string, windowDays: number): ChatRecords {
     const now = clock();
     // Per-chat isolation: everything below sees only this chat's calls.
     const own = all.filter((c) => c.chatId === chatId);
-    const senders = new Map<string, string>();
+    const owners = handleOwners(all);
+    const ids = new Set<string>();
     for (const c of own) {
       if (c.status === 'UNRESOLVABLE') continue;
-      if (c.timestamp >= now - windowDays * DAY_MS && c.timestamp <= now) senders.set(senderKey(c.sender), c.sender);
+      if (c.timestamp >= now - windowDays * DAY_MS && c.timestamp <= now) ids.add(identityOf(c, owners));
     }
     return {
       chatId,
       windowDays,
       horizonHours,
-      senders: [...senders.values()]
-        .map((s) => summarize(own, s, windowDays))
+      senders: [...ids]
+        .map((id) => summarizeIdentities(own, new Set([id]), owners, windowDays, id))
         .sort((a, b) => (b.winRatePct ?? -1) - (a.winRatePct ?? -1) || b.total - a.total),
     };
   }
 
-  function summarize(all: readonly StoredCall[], sender: string, windowDays: number): SenderSummary {
+  function summarizeIdentities(
+    all: readonly StoredCall[],
+    ids: Set<string>,
+    owners: Map<string, { id: string; at: number }>,
+    windowDays: number,
+    sender: string,
+  ): SenderSummary {
     // UNRESOLVABLE calls are excluded entirely: they are neither wins, losses, nor pending.
     const gradable = all.filter((c) => c.status !== 'UNRESOLVABLE');
-    return summarizeSender(gradable, clock(), windowDays, { sender, horizonHours, minMovePct });
+    const belongs = (c: GradedCallInput) => ids.has(identityOf(c as StoredCall, owners));
+    const summary = summarizeSender(gradable, clock(), windowDays, { sender, horizonHours, minMovePct, belongs });
+    const id = [...ids].find((k) => k.startsWith('id:'));
+    return id && !summary.senderId ? { ...summary, senderId: id } : summary;
+  }
+
+  function summarize(all: readonly StoredCall[], sender: string, windowDays: number, senderId?: string | null): SenderSummary {
+    const owners = handleOwners(all);
+    return summarizeIdentities(all, targetIdentities(all, sender, senderId, owners), owners, windowDays, sender);
   }
 
   return {
@@ -521,6 +606,11 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
     horizonHours,
 
     recordCall(input) {
+      // Once loaded, add in memory and save at once: never wait behind a resolve pass.
+      if (calls) {
+        const stored = addUnlocked(input, clock());
+        return stored ? save().then(() => stored) : Promise.resolve(null);
+      }
       return exclusive(async () => {
         await load();
         const stored = addUnlocked(input, clock());
@@ -546,12 +636,16 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
 
     getSenderSummary(sender, opts = {}) {
       const windowDays = opts.windowDays ?? DEFAULT_WINDOW_DAYS;
+      if (!(opts.resolveFirst ?? true) && calls) {
+        // Read what is already graded, like getChatRecords: never wait behind a resolve pass.
+        return Promise.resolve(summarize(calls, sender, windowDays, opts.senderId));
+      }
       return exclusive(async () => {
         if (opts.resolveFirst ?? true) {
           // Best effort: a pricing outage must not block the HUD card.
           await resolveUnlocked({ sender }).catch(() => undefined);
         }
-        return summarize(await load(), sender, windowDays);
+        return summarize(await load(), sender, windowDays, opts.senderId);
       });
     },
 
@@ -559,12 +653,13 @@ export function createTrackRecordStore(options: TrackRecordStoreOptions = {}): T
       return exclusive(async () => {
         const all = await load();
         const now = clock();
-        const senders = new Map<string, string>();
+        const owners = handleOwners(all);
+        const ids = new Set<string>();
         for (const c of all) {
-          if (c.timestamp >= now - windowDays * DAY_MS) senders.set(senderKey(c.sender), c.sender);
+          if (c.timestamp >= now - windowDays * DAY_MS) ids.add(identityOf(c, owners));
         }
-        return [...senders.values()]
-          .map((s) => summarize(all, s, windowDays))
+        return [...ids]
+          .map((id) => summarizeIdentities(all, new Set([id]), owners, windowDays, id))
           .sort((a, b) => (b.winRatePct ?? -1) - (a.winRatePct ?? -1) || b.total - a.total);
       });
     },

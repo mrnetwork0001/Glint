@@ -20,8 +20,16 @@ export type CallOutcome = 'GREEN' | 'RED' | 'PENDING';
 
 /** One directional call made by a sender. Timestamps are epoch milliseconds. */
 export interface TrackedCall {
-  /** Sender handle as shown on the HUD, e.g. "@MacroDesk" (leading @ optional). */
+  /**
+   * Sender label as shown on the HUD: "@MacroDesk" for a username, else a display name such as
+   * "Macro Desk" (which never counts as a handle).
+   */
   sender: string;
+  /**
+   * Identity the call counts under: "id:<Telegram user id>" ("id:<chat id>" for a channel post).
+   * Absent on calls stored before ids were recorded; those are keyed by their handle.
+   */
+  senderId?: string;
   chatId: string;
   /** Hyperliquid perp coin symbol, upper-case, e.g. "ETH". */
   coin: string;
@@ -97,8 +105,10 @@ export function evaluateCall(
 }
 
 export interface SenderSummary {
-  /** Normalized handle, always starting with "@". */
+  /** Label: "@handle" (the latest one seen for this sender) or a plain display name. */
   sender: string;
+  /** The Telegram identity ("id:42") when the record is keyed by one. */
+  senderId?: string;
   green: number;
   red: number;
   /** Resolved calls in the window (green + red). */
@@ -117,6 +127,10 @@ export interface SenderSummary {
 export interface SummarizeOptions extends Omit<EvaluateCallOptions, 'now'> {
   /** Which sender to summarize (case-insensitive). Defaults to the sender of the first call. */
   sender?: string;
+  /** The sender's Telegram identity ("id:42"). When given, calls are matched by it. */
+  senderId?: string;
+  /** Overrides the matching: which calls belong to this sender (the store resolves identities). */
+  belongs?: (call: GradedCallInput) => boolean;
   /** Max characters of the handle shown on the HUD (excluding "@"). Default 16. */
   maxHandleChars?: number;
 }
@@ -133,15 +147,55 @@ export function normalizeSenderHandle(sender: string): string {
   return `@${ascii || 'unknown'}`;
 }
 
-/** Case-insensitive identity key for a sender. */
+/**
+ * The label a sender is shown with: "@name" for a handle, else the display name in printable
+ * ASCII with single spaces ("Macro Desk"). A display name is never turned into a handle.
+ */
+export function senderLabel(sender: string): string {
+  const s = String(sender ?? '').trim();
+  if (s.startsWith('@')) return normalizeSenderHandle(s);
+  const name = s
+    .normalize('NFKD')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return name || 'unknown';
+}
+
+/**
+ * Case-insensitive identity key for a stored sender label or id: "id:42" stays as is, "@Name"
+ * becomes "@name", a display name becomes "name:macro desk" (its own namespace, so "Macro Desk"
+ * never matches "@MacroDesk").
+ */
 export function senderKey(sender: string): string {
-  return normalizeSenderHandle(sender).toLowerCase();
+  const s = String(sender ?? '').trim();
+  if (/^id:-?\d+$/.test(s)) return s;
+  if (s.startsWith('@')) return normalizeSenderHandle(s).toLowerCase();
+  return `name:${senderLabel(s).toLowerCase()}`;
+}
+
+/** A typed query: a bare username-like word ("MacroDesk") means that @handle. */
+export function lookupSenderKey(query: string): string {
+  const s = String(query ?? '').trim();
+  return /^[A-Za-z0-9_]{1,64}$/.test(s) ? `@${s.toLowerCase()}` : senderKey(s);
+}
+
+/** The label for a typed query: a bare username-like word is that @handle. */
+export function senderQueryLabel(query: string): string {
+  const s = String(query ?? '').trim();
+  return /^[A-Za-z0-9_]{1,64}$/.test(s) ? normalizeSenderHandle(s) : senderLabel(s);
+}
+
+/** The identity key a call counts under: its Telegram id, else (legacy) its handle or name. */
+export function callSenderKey(call: { sender: string; senderId?: string | null }): string {
+  return call.senderId ? call.senderId : senderKey(call.sender);
 }
 
 function truncateHandle(handle: string, maxChars: number): string {
-  const body = handle.slice(1);
+  const at = handle.startsWith('@') ? '@' : '';
+  const body = handle.slice(at.length);
   if (body.length <= maxChars) return handle;
-  return `@${body.slice(0, Math.max(1, maxChars - 1))}~`;
+  return `${at}${body.slice(0, Math.max(1, maxChars - 1)).trimEnd()}~`;
 }
 
 /** Build the short ASCII HUD label for a summary. */
@@ -152,7 +206,7 @@ export function formatTrackRecordLabel(
   windowDays: number,
   maxHandleChars = 16,
 ): string {
-  const handle = truncateHandle(normalizeSenderHandle(sender), maxHandleChars);
+  const handle = truncateHandle(senderLabel(sender), maxHandleChars);
   if (total === 0) return `${handle} new sender`;
   return `${handle} ${green}/${total} green ${windowDays}d`;
 }
@@ -168,11 +222,19 @@ export function summarizeSender(
   windowDays: number = DEFAULT_WINDOW_DAYS,
   options: SummarizeOptions = {},
 ): SenderSummary {
-  const key = senderKey(options.sender ?? calls[0]?.sender ?? 'unknown');
-  // Display the handle as the sender wrote it, not as the caller typed the query.
-  const sender = normalizeSenderHandle(
-    calls.find((c) => senderKey(c.sender) === key)?.sender ?? options.sender ?? 'unknown',
-  );
+  const first = calls[0];
+  const wantedId = options.senderId ?? (options.sender === undefined ? first?.senderId : undefined);
+  const key = wantedId ?? (options.sender !== undefined ? lookupSenderKey(options.sender) : first ? callSenderKey(first) : '@unknown');
+  // A legacy call (no id) under the same @handle counts for the id that now holds that handle.
+  const handleKey = options.sender !== undefined && String(options.sender).trim().startsWith('@') ? senderKey(options.sender) : null;
+  const belongs =
+    options.belongs ??
+    ((c: GradedCallInput) => callSenderKey(c) === key || (!c.senderId && handleKey !== null && senderKey(c.sender) === handleKey));
+  // Display the label the sender used most recently, not as the caller typed the query.
+  let latest: GradedCallInput | undefined;
+  for (const c of calls) if (belongs(c) && (!latest || c.timestamp >= latest.timestamp)) latest = c;
+  const sender = latest ? senderLabel(latest.sender) : senderQueryLabel(options.sender ?? 'unknown');
+  const senderId = latest?.senderId ?? wantedId;
   const windowStart = now - windowDays * DAY_MS;
   const evalOpts: EvaluateCallOptions = {
     horizonHours: options.horizonHours,
@@ -185,7 +247,7 @@ export function summarizeSender(
   let pending = 0;
   let moveSum = 0;
   for (const call of calls) {
-    if (senderKey(call.sender) !== key) continue;
+    if (!belongs(call)) continue;
     if (call.timestamp < windowStart || call.timestamp > now) continue;
     const outcome = evaluateCall(call, call.horizonPx, evalOpts);
     if (outcome === 'PENDING') {
@@ -200,6 +262,7 @@ export function summarizeSender(
   const total = green + red;
   return {
     sender,
+    ...(senderId ? { senderId } : {}),
     green,
     red,
     total,
@@ -267,7 +330,7 @@ function gradingRule(horizonHours: number): string {
 export function formatCallerRecord(summary: SenderSummary, options: RecordTextOptions = {}): string {
   const horizonHours = options.horizonHours ?? DEFAULT_HORIZON_HOURS;
   const windowDays = options.windowDays ?? summary.windowDays ?? DEFAULT_WINDOW_DAYS;
-  const handle = truncateHandle(normalizeSenderHandle(summary.sender), CHAT_HANDLE_MAX_CHARS);
+  const handle = truncateHandle(senderLabel(summary.sender), CHAT_HANDLE_MAX_CHARS);
   const pending = summary.pending > 0 ? ` ${summary.pending} ${callWord(summary.pending)} not graded yet.` : '';
   if (summary.total === 0 || summary.winRatePct === null) {
     return `${handle}: no graded calls yet. ${gradingRule(horizonHours)}${pending}`;
@@ -319,7 +382,7 @@ export function formatLeaderboard(senders: readonly SenderSummary[], options: Le
   const windowDays = options.windowDays ?? senders[0]?.windowDays ?? DEFAULT_WINDOW_DAYS;
   const minGraded = options.minGraded ?? LEADERBOARD_MIN_GRADED;
   const { ranked, notEnough } = rankLeaderboard(senders, options);
-  const name = (s: SenderSummary) => truncateHandle(normalizeSenderHandle(s.sender), CHAT_HANDLE_MAX_CHARS);
+  const name = (s: SenderSummary) => truncateHandle(senderLabel(s.sender), CHAT_HANDLE_MAX_CHARS);
   const lines = [`Caller records, last ${windowDays} days (graded ${horizonHours}h after each call)`];
   if (ranked.length === 0 && notEnough.length === 0) {
     lines.push(`No calls recorded in this chat yet. A call is a message with a coin and a clear long or short. ${gradingRule(horizonHours)}`);

@@ -113,8 +113,10 @@ export function extractCallsFromExport(data: TelegramExport, options: ExtractOpt
     const text = flattenExportText(msg.text);
     const parsed = parseCallFromText(text);
     if (!parsed) continue;
+    const userId = /^user(\d+)$/.exec(msg.from_id ?? '')?.[1];
     out.push({
       sender: resolveSender(msg.from, options.aliases),
+      ...(userId ? { senderId: `id:${userId}` } : {}),
       chatId,
       coin: parsed.coin,
       direction: parsed.direction,

@@ -25,7 +25,7 @@
  */
 import type { SenderTrackRecord } from '../types/glint.ts';
 import type { RecordSizing, SizingTier } from '../types/glint_plus.ts';
-import { normalizeSenderHandle } from './track_record.ts';
+import { senderLabel } from './track_record.ts';
 
 export const SIZING_RULES = {
   /** Graded calls (green + red) needed before a win rate means anything. */
@@ -77,7 +77,7 @@ export function gradeRecord(record: SenderTrackRecord | null | undefined): Recor
           : 'WEAK';
   return {
     tier,
-    sender: normalizeSenderHandle(String(record.sender ?? '')),
+    sender: senderLabel(String(record.sender ?? '')),
     green,
     graded,
     winPct,

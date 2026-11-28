@@ -34,7 +34,10 @@ export interface TelegramSignal {
   messageId: number;
   chatId: string;
   chatTitle: string;
+  /** Label: "@username", or a display name (never starting with "@"). */
   senderHandle: string;
+  /** Telegram identity the track record keys by ("id:42"). Absent on demo and manual cards. */
+  senderId?: string;
   rawText: string;
   distilledText: string;
   timestamp: number;
