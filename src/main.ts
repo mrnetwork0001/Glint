@@ -48,6 +48,7 @@ import { isHlTestnetExplorerUrl } from './miniapp/api_types.ts';
 import { icon } from './app/icons.ts';
 import { hyperliquidError, polymarketStatus } from './app/service_status.ts';
 import { PHONE_QUERY, startRouter, viewHref, type Router, type ViewId } from './app/router.ts';
+import { mountDisplayPanel, type DisplayPanel } from './app/display_panel.ts';
 import { MARK, brandHtml, moreRowsHtml, mountSidebar, navMeta, rowHtml, setNavState, sidebarHtml, tabbarHtml, type NavCounts } from './app/sidebar.ts';
 import type { ExecutionReceipt, HydratedSignal, PairingSession, SafetyCheckItem, SmartDraft } from './types/glint.ts';
 import type {
@@ -117,6 +118,8 @@ const openOpinionKeys = new Set<string>();
 
 /** The view on screen. Every view stays in the DOM; the router shows one. */
 let router: Router | null = null;
+/** The glasses panel's open or folded state (src/app/display_panel.ts). */
+let displayPanel: DisplayPanel | null = null;
 let currentView: ViewId = 'overview';
 
 /* --------------------------------- helpers -------------------------------- */
@@ -332,6 +335,16 @@ function padButton(
   </button>`;
 }
 
+/**
+ * A compact gesture button for the folded rail and strip: the glyph only, the name and what it does
+ * in its accessible name and tooltip. It presses the full pad's button, so both behave the same.
+ */
+function miniGesture(target: string, glyph: string, label: string): string {
+  return `<button type="button" class="dmini__btn" data-press="${target}" aria-label="${label}" data-tip="${label}">
+    <svg class="pad__glyph" viewBox="0 0 80 48" aria-hidden="true">${GLYPHS[glyph]}</svg>
+  </button>`;
+}
+
 /** Head of a view: mono eyebrow with its number and group, a light title, optional meta and one plain line. */
 function viewHead(view: ViewId, title: string, opts: { meta?: string; lede?: string } = {}): string {
   const m = navMeta(view);
@@ -380,8 +393,11 @@ function renderShell(): void {
         <div id="banner"></div>
 
         <div class="work">
-          <aside class="glasses" aria-labelledby="display-title">
+          <aside class="glasses" id="glasses" data-display="open" aria-labelledby="display-title">
             <div class="glasses__screen">
+              <div class="glasses__head">
+                <button type="button" class="dsp-toggle" id="display-toggle" aria-controls="glasses" aria-expanded="true">${icon('display-hide', 'ico--hide')}${icon('display-show', 'ico--show')}<span class="dsp-toggle__t">Hide display</span><kbd class="dsp-key" aria-hidden="true">]</kbd></button>
+              </div>
               <div class="glasses__bar">
                 <h2 class="eyebrow" id="display-title">G2 display<span class="eyebrow__sep" aria-hidden="true">·</span><span id="device">${native ? 'On the glasses' : 'Browser copy'}</span></h2>
                 <p class="frame"><span class="label">Frame</span><span class="frame__name" id="phase-label"></span></p>
@@ -394,6 +410,24 @@ function renderShell(): void {
                     <div class="g2__main" id="g2-main"></div>
                     <div class="g2__ftr" id="g2-ftr"></div>
                   </div>
+                </div>
+              </div>
+              <div class="dmini" id="display-mini">
+                <button type="button" class="dmini__open" id="display-mini-open" aria-controls="glasses" aria-expanded="true" aria-describedby="dmini-frame dmini-line" data-tip="Show display  ]">
+                  <span class="sr-only">Show display</span>
+                  <span class="dmini__screen" aria-hidden="true">
+                    <span class="dmini__dot" id="dmini-dot"></span>
+                    <span class="dmini__hdr" id="dmini-hdr"></span>
+                    <span class="dmini__line" id="dmini-line"></span>
+                  </span>
+                  <span class="dmini__frame" id="dmini-frame"></span>
+                </button>
+                <div class="dmini__pad" role="group" aria-label="Gestures">
+                  ${miniGesture('btn-tap', 'tap', 'Tap')}
+                  ${miniGesture('btn-double-tap', 'double', 'Double tap')}
+                  ${miniGesture('btn-swipe-down', 'next', 'Swipe down')}
+                  ${miniGesture('btn-swipe-up', 'prev', 'Swipe up')}
+                  ${miniGesture('btn-voice-hold', 'hold', 'Hold to talk')}
                 </div>
               </div>
               <p class="sr-only" id="g2-text" aria-live="polite"></p>
@@ -705,6 +739,7 @@ function showView(next: ViewId, userNavigation: boolean): void {
     el.hidden = el.dataset.view !== next;
   });
   document.body.dataset.view = next;
+  displayPanel?.setView(next);
   const label = next === 'more' ? 'More' : (navMeta(next).item?.label ?? 'Overview');
   document.title = `${label} · Glint console`;
   noteSeen();
@@ -1089,6 +1124,7 @@ function renderHudTwin(snap: HudSnapshot): void {
   if (inputSrc) inputSrc.textContent = `Last input: ${inputLabel(snap.lastInputSourceLabel)}`;
 
   renderPad(snap);
+  renderDisplayMini(snap);
   const micStatus = $('mic-status');
   if (micStatus) {
     micStatus.textContent = bridge.micError
@@ -1117,6 +1153,14 @@ function renderPad(snap: HudSnapshot): void {
     const sub = $(subId);
     if (sub && sub.textContent !== text) sub.textContent = text;
     $(btnId)?.classList.toggle('is-idle', idle);
+    // The compact copy on the folded rail and strip: same state, the hint in its name and tooltip.
+    const mini = document.querySelector<HTMLElement>(`.dmini__btn[data-press="${btnId}"]`);
+    if (mini) {
+      const name = `${mini.dataset.tip?.split(':')[0] ?? ''}: ${text}`;
+      if (mini.getAttribute('aria-label') !== name) mini.setAttribute('aria-label', name);
+      mini.dataset.tip = name;
+      mini.classList.toggle('is-idle', idle);
+    }
   };
   set('btn-tap', 'tap-sub', hints.tap, hints.idle.tap);
   set('btn-double-tap', 'double-sub', hints.double, hints.idle.double);
@@ -1132,6 +1176,7 @@ function renderPad(snap: HudSnapshot): void {
         : 'Click to start';
   set('btn-voice-hold', 'mic-sub', hold, blocked && !snap.micActive);
   $('btn-voice-hold')?.setAttribute('aria-pressed', String(snap.micActive));
+  document.querySelector('.dmini__btn[data-press="btn-voice-hold"]')?.setAttribute('aria-pressed', String(snap.micActive));
 
   const menu: Record<number, string> = {
     1: snap.micActive ? 'Listening now' : 'Start listening',
@@ -1143,6 +1188,62 @@ function renderPad(snap: HudSnapshot): void {
   for (const m of MENU_ITEMS) set(`btn-menu-${m.item}`, `menu-sub-${m.item}`, blocked ? 'Not available now' : menu[m.item], blocked);
 }
 
+
+/**
+ * A frame that wants the wearer: the folded rail or strip names it in the accent colour.
+ * It never unfolds the panel and never changes the view.
+ */
+function attentionLabel(snap: HudSnapshot): string | null {
+  switch (snap.phase) {
+    case 'SAFETY_GATE':
+      return gateVeto(snap) ? 'Check blocked' : 'Safety check';
+    case 'UNDO_COUNTDOWN':
+      return `Undo ${snap.countdownRemaining} s`;
+    case 'EXECUTING':
+      return 'Sending';
+    case 'GUARDIAN_ALERT':
+    case 'PRICE_ALERT':
+    case 'WALLET_RECEIVED':
+    case 'CALL_OUTCOME':
+      return PHASE_NAMES[snap.phase];
+    default:
+      return null;
+  }
+}
+
+let lastMiniKey = '';
+
+/**
+ * The folded display: the header and the first body line of the frame, its name, and a dot that
+ * pulses once per new frame. Written on every frame, folded or not, so it is current when it shows.
+ */
+function renderDisplayMini(snap: HudSnapshot): void {
+  const attn = attentionLabel(snap);
+  const line = snap.mainText.split('\n').find((l) => l.trim()) ?? '';
+  const frame = attn ?? phaseName(snap);
+  const set = (id: string, text: string) => {
+    const el = $(id);
+    if (el && el.textContent !== text) el.textContent = text;
+  };
+  set('dmini-hdr', snap.headerText);
+  set('dmini-line', line);
+  set('dmini-frame', frame);
+  const aside = $('glasses');
+  if (aside) {
+    if (attn) aside.dataset.attn = '';
+    else delete aside.dataset.attn;
+  }
+  const key = `${snap.phase}\n${snap.headerText}\n${snap.mainText}`;
+  if (key !== lastMiniKey) {
+    const dot = $('dmini-dot');
+    if (dot && lastMiniKey) {
+      dot.classList.remove('is-pulse');
+      void dot.offsetWidth; // restart the animation
+      dot.classList.add('is-pulse');
+    }
+    lastMiniKey = key;
+  }
+}
 
 /** A status line with a small printed marker: ink square (ok), orange square (warn), orange triangle (bad), hollow (idle). */
 function status(dot: 'ok' | 'warn' | 'bad' | 'idle' | 'neutral', label: string): string {
@@ -3094,6 +3195,10 @@ function bindStaticEvents(): void {
   gesture('btn-double-tap', 'DOUBLE_TAP');
   gesture('btn-swipe-down', 'SWIPE_DOWN');
   gesture('btn-swipe-up', 'SWIPE_UP');
+  // The compact gesture buttons of the folded rail and strip press the full pad's buttons.
+  document.querySelectorAll<HTMLElement>('.dmini__btn[data-press]').forEach((b) =>
+    b.addEventListener('click', () => $(b.dataset.press ?? '')?.click())
+  );
   $('btn-voice-hold')?.addEventListener('click', () => {
     bridge.emitGesture(lastSnap?.micActive ? 'HOLD_RELEASE' : 'HOLD_START', EventSourceType.TOUCH_EVENT_FROM_GLASSES_R);
   });
@@ -3321,6 +3426,7 @@ async function bootstrap(): Promise<void> {
   placeGesturePad();
   window.matchMedia(PHONE_QUERY).addEventListener('change', placeGesturePad);
   router = startRouter(showView);
+  displayPanel = mountDisplayPanel(router.current());
   renderStatus(null);
   renderReceipts();
   renderPairing();

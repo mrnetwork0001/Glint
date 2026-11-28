@@ -1618,7 +1618,7 @@ select.input {
   }
 
   .glasses__bar {
-    grid-column: 1 / -1;
+    grid-column: 1;
     grid-row: 1;
   }
 
@@ -1670,7 +1670,8 @@ select.input {
 /* Column beside the view. It scrolls by itself; the display stays at its top. */
 @container col (min-width: 1000px) {
   .work {
-    grid-template-columns: minmax(0, 1fr) clamp(26rem, 42cqw, 34rem);
+    --glasses-w: clamp(26rem, 42cqw, 34rem);
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .glasses {
@@ -1678,21 +1679,29 @@ select.input {
     grid-row: 1;
     position: sticky;
     top: 0;
+    width: var(--glasses-w);
     max-height: 100vh;
     max-height: 100dvh;
+    overflow-x: hidden;
     overflow-y: auto;
     padding: 0 var(--space-6) var(--space-8);
     border-bottom: 0;
     border-left: 1px solid var(--line);
     scrollbar-width: thin;
     scrollbar-color: var(--line-strong) transparent;
+    transition: width 0.28s var(--side-ease);
+  }
+
+  /* Fixed to the open width, so opening reveals the column instead of reflowing it on every frame. */
+  .glasses__screen,
+  .glasses__body {
+    width: calc(var(--glasses-w) - 2 * var(--space-6));
   }
 
   .glasses__screen {
     position: sticky;
     top: 0;
     z-index: var(--z-raised);
-    padding-top: var(--space-6);
     padding-bottom: var(--space-1);
     background: var(--surface-page);
   }
@@ -1700,6 +1709,395 @@ select.input {
   .views {
     grid-column: 1;
     grid-row: 1;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Folding the glasses panel (src/app/display_panel.ts)                    */
+/* ---------------------------------------------------------------------- */
+/*
+ * Open: the panel as it is, with "Hide display" at its top.
+ * Folded, wide window: a rail at the right edge of the content with a tiny
+ *   live display, the frame name and the five gestures stacked.
+ * Folded, band above the view (narrower windows, phones): one slim row with
+ *   the first line of the display, the frame name and the gestures.
+ * A frame that wants the wearer outlines the mini display in the accent.
+ * Folding hides markup only: the HUD keeps writing into the hidden display.
+ */
+
+:root {
+  --glasses-rail: 72px;
+}
+
+.glasses__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.dsp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: none;
+  font-size: 0.8125rem;
+  color: var(--text-body);
+  white-space: nowrap;
+  transition: background-color var(--duration-fast), border-color var(--duration-fast);
+}
+
+.dsp-toggle:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+}
+
+.dsp-toggle .ico {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.dsp-toggle .ico--show,
+.glasses[data-display="collapsed"] .dsp-toggle .ico--hide {
+  display: none;
+}
+
+.glasses[data-display="collapsed"] .dsp-toggle .ico--show {
+  display: block;
+}
+
+.dsp-key {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-left: var(--space-1);
+  padding: 0 0.35em;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.6;
+  text-align: center;
+  color: var(--text-faint);
+}
+
+/* Folded: only the toggle and the mini display are left. */
+.dmini {
+  display: none;
+}
+
+.glasses[data-display="collapsed"] .dmini {
+  display: flex;
+}
+
+.glasses[data-display="collapsed"] .glasses__bar,
+.glasses[data-display="collapsed"] .bezel,
+.glasses[data-display="collapsed"] .glasses__body,
+.glasses[data-display="collapsed"] .glasses__screen > .pad,
+.glasses[data-display="collapsed"] .dsp-key,
+.glasses[data-display="collapsed"] .dsp-toggle__t {
+  display: none;
+}
+
+.glasses[data-display="collapsed"] .dsp-toggle {
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+
+.dmini__open {
+  display: flex;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  transition: background-color var(--duration-fast);
+}
+
+.dmini__open:hover {
+  background: var(--surface-raised);
+}
+
+.dmini__open:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The mini display: the glass in black, the frame's text in the display's own green and face. */
+.dmini__screen {
+  position: relative;
+  display: block;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--g2-black);
+  font-family: var(--font-mono);
+  letter-spacing: 0;
+  color: var(--g2-phosphor);
+  font-variant-ligatures: none;
+  overflow: hidden;
+}
+
+.dmini__hdr {
+  display: block;
+  color: var(--g2-phosphor-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+.dmini__line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+/* Lights up once for every new frame, so a folded display still shows it is alive. */
+.dmini__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--g2-phosphor-1);
+}
+
+.dmini__dot.is-pulse {
+  animation: dmini-pulse 0.9s var(--ease-out) 1;
+}
+
+@keyframes dmini-pulse {
+  0% {
+    background: var(--g2-phosphor);
+    transform: scale(1.8);
+  }
+  100% {
+    background: var(--g2-phosphor-1);
+    transform: scale(1);
+  }
+}
+
+.dmini__frame {
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  color: var(--text-strong);
+}
+
+/* Attention: the accent outline and the frame named in the accent. The panel stays folded. */
+.glasses[data-attn] .dmini__screen {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+.glasses[data-attn] .dmini__frame {
+  color: var(--accent);
+}
+
+.dmini__pad {
+  display: flex;
+}
+
+.dmini__btn {
+  display: grid;
+  place-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  transition: background-color var(--duration-fast);
+}
+
+.dmini__btn:hover {
+  background: var(--surface-raised);
+}
+
+.dmini__btn:active {
+  background: var(--surface-raised-2);
+}
+
+.dmini__btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.dmini__btn .pad__glyph {
+  width: 2.5rem;
+}
+
+.dmini__btn.is-idle .g-dot {
+  fill: var(--text-faint);
+}
+
+.dmini__btn[aria-pressed="true"] {
+  background: var(--accent-wash);
+}
+
+/* Wide window: open, the toggle heads the column; folded, the column becomes a rail. */
+@container col (min-width: 1000px) {
+  .glasses__head {
+    height: 64px;
+    margin-inline: calc(-1 * var(--space-6));
+    padding-inline: var(--space-6);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .glasses__bar {
+    padding-top: var(--space-5);
+  }
+
+  .glasses[data-display="collapsed"] {
+    width: var(--glasses-rail);
+    padding: 0;
+    scrollbar-width: none;
+  }
+
+  .glasses[data-display="collapsed"][data-attn] {
+    border-left-color: var(--accent);
+  }
+
+  .glasses[data-display="collapsed"] .glasses__screen {
+    width: auto;
+    padding: 0;
+  }
+
+  .glasses[data-display="collapsed"] .glasses__head {
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+  }
+
+  .dmini {
+    flex-direction: column;
+  }
+
+  .dmini__open {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    padding: var(--space-3) 6px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .dmini__screen {
+    padding: 5px 4px 6px;
+    font-size: 0.625rem;
+    line-height: 1.35;
+  }
+
+  .dmini__hdr {
+    padding-right: 6px;
+    margin-bottom: 3px;
+  }
+
+  .dmini__line {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
+    line-clamp: 6;
+    overflow: hidden;
+  }
+
+  .dmini__frame {
+    font-size: 0.6875rem;
+    line-height: 1.25;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  .dmini__pad {
+    flex-direction: column;
+  }
+
+  .dmini__btn {
+    width: 100%;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .dmini__btn .pad__glyph {
+    width: 2.75rem;
+  }
+}
+
+/* Band above the view: open, the toggle sits over the gestures; folded, one slim row. */
+@container col (max-width: 999.98px) {
+  .glasses__head {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+    align-self: start;
+    margin-top: calc(-1 * var(--space-2));
+  }
+
+  .glasses[data-display="collapsed"] {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+  }
+
+  .glasses[data-display="collapsed"] .glasses__head {
+    margin-top: 0;
+  }
+
+  .dmini {
+    flex: 1;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .dmini__open {
+    flex: 1;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 2.75rem;
+    padding-right: var(--space-2);
+  }
+
+  .dmini__screen {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    height: 2.5rem;
+    padding: 0 var(--space-5) 0 var(--space-3);
+    font-size: 0.8125rem;
+  }
+
+  .dmini__hdr {
+    display: none;
+  }
+
+  .dmini__line {
+    white-space: pre;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dmini__dot {
+    top: 50%;
+    right: var(--space-2);
+    margin-top: -2.5px;
+  }
+
+  .dmini__frame {
+    flex: none;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+
+  .dmini__pad {
+    flex: none;
+    border: 1px solid var(--line);
+  }
+
+  .dmini__btn + .dmini__btn {
+    border-left: 1px solid var(--line);
   }
 }
 
@@ -3481,6 +3879,83 @@ button.row {
 
   .tabbar__item[aria-current="page"]::before {
     transform: scaleX(1);
+  }
+}
+
+/* Phone: the toggle rides in the display band; folded, the band is one strip under the top bar. */
+@media (max-width: 899.98px) {
+  .glasses__head {
+    position: absolute;
+    top: var(--space-2);
+    right: max(var(--view-pad), calc((100% - 34rem) / 2));
+    max-width: none;
+    margin: 0;
+  }
+
+  .glasses__bar {
+    min-height: 2.75rem;
+    align-items: center;
+    padding-right: 9rem;
+    padding-bottom: var(--space-2);
+  }
+
+  .dsp-key {
+    display: none;
+  }
+
+  .dsp-toggle {
+    min-height: 2.75rem;
+    border-color: transparent;
+  }
+
+  .glasses[data-display="collapsed"] .dsp-toggle {
+    border-color: var(--line);
+  }
+
+  .dmini__screen {
+    font-size: 0.75rem;
+  }
+
+  /* The aside stays dissolved when folded, so the strip can stick under the top bar. */
+  .glasses[data-display="collapsed"] {
+    display: contents;
+  }
+
+  .glasses[data-display="collapsed"] ~ .views {
+    padding-bottom: calc(var(--tabbar-h) + var(--space-10) + env(safe-area-inset-bottom));
+  }
+
+  .glasses[data-display="collapsed"] .glasses__screen {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding-block: 6px;
+  }
+
+  .glasses[data-display="collapsed"] .glasses__screen > * {
+    max-width: none;
+    margin-inline: 0;
+  }
+
+  .glasses[data-display="collapsed"] .glasses__head {
+    position: static;
+    flex: none;
+  }
+
+  .glasses[data-display="collapsed"] .dmini {
+    gap: var(--space-2);
+  }
+}
+
+/* The frame's line needs the width on a small phone: the gestures stay in the open band there. */
+@media (max-width: 559.98px) {
+  .glasses__bar .eyebrow__sep,
+  .glasses__bar #device {
+    display: none;
+  }
+
+  .glasses[data-display="collapsed"] .dmini__pad {
+    display: none;
   }
 }
 
