@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildCallVerdict,
@@ -90,9 +91,9 @@ function syntheticOpinion(verdict: OpinionVerdict, stances: Partial<Record<Opini
 describe('the word: every second-opinion verdict x caller tier', () => {
   const EXPECTED: Record<OpinionVerdict, Record<SizingTier, CallVerdictWord>> = {
     NO_DATA: { PROVEN: 'NO DATA', MIXED: 'NO DATA', WEAK: 'NO DATA', UNPROVEN: 'NO DATA' },
-    AGAINST: { PROVEN: 'SKIP', MIXED: 'SKIP', WEAK: 'SKIP', UNPROVEN: 'SKIP' },
-    SUPPORTS: { PROVEN: 'FOLLOW', MIXED: 'FOLLOW SMALL', WEAK: 'FOLLOW SMALL', UNPROVEN: 'FOLLOW SMALL' },
-    MIXED: { PROVEN: 'CAUTION', MIXED: 'CAUTION', WEAK: 'SKIP', UNPROVEN: 'CAUTION' },
+    AGAINST: { PROVEN: 'EVIDENCE AGAINST', MIXED: 'EVIDENCE AGAINST', WEAK: 'EVIDENCE AGAINST', UNPROVEN: 'EVIDENCE AGAINST' },
+    SUPPORTS: { PROVEN: 'EVIDENCE FOR', MIXED: 'LEANS FOR', WEAK: 'LEANS FOR', UNPROVEN: 'LEANS FOR' },
+    MIXED: { PROVEN: 'MIXED', MIXED: 'MIXED', WEAK: 'EVIDENCE AGAINST', UNPROVEN: 'MIXED' },
   };
   const VERDICTS: OpinionVerdict[] = ['NO_DATA', 'AGAINST', 'SUPPORTS', 'MIXED'];
   const TIERS: SizingTier[] = ['PROVEN', 'MIXED', 'WEAK', 'UNPROVEN'];
@@ -124,43 +125,43 @@ describe('the word: every second-opinion verdict x caller tier', () => {
     expect(o.verdict).toBe('AGAINST');
     let v = buildCallVerdict({ opinion: o, sizing: sizing(rec(3, 5)), direction: 'LONG' });
     expect(v).toEqual({
-      word: 'SKIP',
-      hudLine: 'SKIP: caller 3/8, funding against you',
-      reason: 'Skip: the caller is 3 of 8 green and funding is against a long.',
+      word: 'EVIDENCE AGAINST',
+      hudLine: 'EVIDENCE AGAINST: caller 3/8, funding against you',
+      reason: 'Evidence against: the caller is 3 of 8 green and funding is against a long.',
     });
 
     // Proven caller, odds lean with the call: follow.
     o = opinionFor({ trackRecord: rec(7, 3), poly: { yesPriceCents: 72 } });
     expect(o.verdict).toBe('SUPPORTS');
     v = buildCallVerdict({ opinion: o, sizing: sizing(rec(7, 3)), direction: 'LONG' });
-    expect(v?.hudLine).toBe('FOLLOW: caller 7/10, odds agree');
-    expect(v?.reason).toBe('Follow: the caller is 7 of 10 green and Polymarket odds agree with a long.');
+    expect(v?.hudLine).toBe('EVIDENCE FOR: caller 7/10, odds agree');
+    expect(v?.reason).toBe('Evidence for: the caller is 7 of 10 green and Polymarket odds agree with a long.');
 
     // No record yet, odds lean with the call: follow, small.
     o = opinionFor({ trackRecord: null, poly: { yesPriceCents: 72 } });
     expect(o.verdict).toBe('SUPPORTS');
     v = buildCallVerdict({ opinion: o, sizing: sizing(null), direction: 'LONG' });
-    expect(v?.hudLine).toBe('FOLLOW SMALL: caller unproven, odds agree');
-    expect(v?.reason).toBe('Follow small: the caller is unproven and Polymarket odds agree with a long.');
+    expect(v?.hudLine).toBe('LEANS FOR: caller unproven, odds agree');
+    expect(v?.reason).toBe('Leans for: the caller is unproven and Polymarket odds agree with a long.');
 
     // A mixed record that the odds support is still not a full follow.
     o = opinionFor({ trackRecord: rec(5, 5), poly: { yesPriceCents: 72 } });
     expect(o.verdict).toBe('SUPPORTS');
     v = buildCallVerdict({ opinion: o, sizing: sizing(rec(5, 5)), direction: 'LONG' });
-    expect(v?.hudLine).toBe('FOLLOW SMALL: caller 5/10, odds agree');
+    expect(v?.hudLine).toBe('LEANS FOR: caller 5/10, odds agree');
 
     // Proven caller but the day runs against the call: caution, one reason from each side.
     o = opinionFor({ trackRecord: rec(7, 3), hl: { change24hPct: -3.8 } });
     expect(o.verdict).toBe('MIXED');
     v = buildCallVerdict({ opinion: o, sizing: sizing(rec(7, 3)), direction: 'LONG' });
-    expect(v?.hudLine).toBe('CAUTION: 24h -3.8% against you, caller 7/10');
-    expect(v?.reason).toBe('Caution: the 24h move (-3.8%) is against a long and the caller is 7 of 10 green.');
+    expect(v?.hudLine).toBe('MIXED: 24h -3.8% against you, caller 7/10');
+    expect(v?.reason).toBe('Mixed: the 24h move (-3.8%) is against a long and the caller is 7 of 10 green.');
 
     // A tie with a losing record is a skip.
     o = opinionFor({ trackRecord: rec(3, 5), poly: { yesPriceCents: 72 } });
     expect(o.verdict).toBe('MIXED');
     v = buildCallVerdict({ opinion: o, sizing: sizing(rec(3, 5)), direction: 'LONG' });
-    expect(v?.hudLine).toBe('SKIP: caller 3/8, odds agree');
+    expect(v?.hudLine).toBe('EVIDENCE AGAINST: caller 3/8, odds agree');
 
     // Nothing live and no record.
     o = opinionFor({ trackRecord: null, hl: { liveSource: false, positionStatus: 'NOT_CONFIGURED' }, poly: { liveSource: false } });
@@ -178,9 +179,23 @@ describe('the word: every second-opinion verdict x caller tier', () => {
     expect(buildCallVerdict({ opinion: null, sizing: null, direction: 'NEUTRAL' })).toBeNull();
   });
 
-  it('says what it is: a count of evidence, not a prediction', () => {
+  it('says what it is: a count of evidence, not a prediction and not financial advice', () => {
     expect(CALL_VERDICT_DISCLAIMER).toMatch(/counts the evidence/);
+    expect(CALL_VERDICT_DISCLAIMER).toMatch(/fixed rules/);
     expect(CALL_VERDICT_DISCLAIMER).toMatch(/does not predict/);
+    expect(CALL_VERDICT_DISCLAIMER).toMatch(/not financial advice/);
+  });
+
+  it('the disclaimer appears once on the landing page and once in the README', () => {
+    const count = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8').split(CALL_VERDICT_DISCLAIMER).length - 1;
+    expect(count('../landing/index.html')).toBe(1);
+    expect(count('../README.md')).toBe(1);
+  });
+
+  it('describes the evidence and never instructs: no word tells the wearer what to do', () => {
+    const words = new Set(Object.values(CALL_VERDICT_RULES).flatMap((row) => Object.values(row)));
+    for (const w of words) expect(w).not.toMatch(/FOLLOW|SKIP|BUY|SELL|CAUTION|TAKE|AVOID/);
+    expect([...words].sort()).toEqual(['EVIDENCE AGAINST', 'EVIDENCE FOR', 'LEANS FOR', 'MIXED', 'NO DATA']);
   });
 });
 
@@ -193,31 +208,31 @@ describe('the caller standing', () => {
     }
   });
 
-  it('a trade against the call reads the record the other way and never earns FOLLOW', () => {
+  it('a trade against the call reads the record the other way and never reads EVIDENCE FOR', () => {
     // Fading a caller who is usually right: the record argues against this trade.
     let o = opinionFor({ direction: 'SHORT', callerDirection: 'LONG', trackRecord: rec(7, 3), poly: { yesPriceCents: 28 } });
-    expect(o.factors[0].short).toBe('fading caller 70%');
+    expect(o.factors[0].short).toBe('vs caller 70%');
     expect(callerStandingFor(o, sizing(rec(7, 3)))).toBe('WEAK');
     let v = buildCallVerdict({ opinion: o, sizing: sizing(rec(7, 3)), direction: 'SHORT' });
     expect(o.verdict).toBe('MIXED');
-    expect(v?.word).toBe('SKIP');
-    expect(v?.hudLine).toBe('SKIP: fading caller 7/10, odds agree');
-    expect(v?.reason).toBe('Skip: you are trading against a caller who is 7 of 10 green and Polymarket odds agree with a short.');
+    expect(v?.word).toBe('EVIDENCE AGAINST');
+    expect(v?.hudLine).toBe('EVIDENCE AGAINST: vs caller 7/10, odds agree');
+    expect(v?.reason).toBe('Evidence against: you are trading against a caller who is 7 of 10 green and Polymarket odds agree with a short.');
 
     // Fading a caller who is usually wrong: evidence for the trade, but not a record of its own.
     o = opinionFor({ direction: 'SHORT', callerDirection: 'LONG', trackRecord: rec(3, 5) });
     expect(o.verdict).toBe('SUPPORTS');
     expect(callerStandingFor(o, sizing(rec(3, 5)))).toBe('MIXED');
     v = buildCallVerdict({ opinion: o, sizing: sizing(rec(3, 5)), direction: 'SHORT' });
-    expect(v?.word).toBe('FOLLOW SMALL');
-    expect(v?.hudLine).toBe('FOLLOW SMALL: fading caller 3/8, funding flat');
+    expect(v?.word).toBe('LEANS FOR');
+    expect(v?.hudLine).toBe('LEANS FOR: vs caller 3/8, funding flat');
   });
 
   it('a message that is not a call leaves the caller out of it', () => {
     const o = opinionFor({ callerDirection: 'NEUTRAL', trackRecord: rec(7, 3), poly: { yesPriceCents: 72 } });
     expect(callerStandingFor(o, sizing(rec(7, 3)))).toBe('UNPROVEN');
     const v = buildCallVerdict({ opinion: o, sizing: sizing(rec(7, 3)), direction: 'LONG' });
-    expect(v?.hudLine).toBe('FOLLOW SMALL: no call to follow, odds agree');
+    expect(v?.hudLine).toBe('LEANS FOR: not a call, odds agree');
   });
 });
 
@@ -235,10 +250,10 @@ describe('the line: at most two reasons, the strongest first, within 50 characte
   });
 
   it('an AGAINST reason comes before a FOR reason, and the own position before everything', () => {
-    // Odds for, funding against, proven caller: 2 for, 1 against -> MIXED -> CAUTION.
+    // Odds for, funding against, proven caller: 2 for, 1 against -> MIXED -> MIXED.
     let o = opinionFor({ trackRecord: rec(7, 3), hl: { fundingRateBp: 0.9 }, poly: { yesPriceCents: 72 } });
     let v = buildCallVerdict({ opinion: o, sizing: sizing(rec(7, 3)), direction: 'LONG' });
-    expect(v?.hudLine).toBe('CAUTION: funding against you, caller 7/10');
+    expect(v?.hudLine).toBe('MIXED: funding against you, caller 7/10');
 
     // Holding the other side outranks the rest.
     o = opinionFor({
@@ -246,13 +261,13 @@ describe('the line: at most two reasons, the strongest first, within 50 characte
       hl: { fundingRateBp: 0.9, openPosition: { szi: -0.5, entryPx: 3000, unrealizedPnl: -12, leverage: 2, side: 'SHORT' } },
     });
     v = buildCallVerdict({ opinion: o, sizing: sizing(rec(3, 5)), direction: 'LONG' });
-    expect(v?.hudLine).toBe('SKIP: you hold SHORT, caller 3/8');
-    expect(v?.reason).toBe('Skip: you already hold a short and the caller is 3 of 8 green.');
+    expect(v?.hudLine).toBe('EVIDENCE AGAINST: you hold SHORT, caller 3/8');
+    expect(v?.reason).toBe('Evidence against: you already hold a short and the caller is 3 of 8 green.');
 
     // Two reasons at most, even with four against.
     o = opinionFor({ trackRecord: rec(3, 5), hl: { fundingRateBp: 0.9, change24hPct: -12.4 }, poly: { yesPriceCents: 20 } });
     v = buildCallVerdict({ opinion: o, sizing: sizing(rec(3, 5)), direction: 'LONG' });
-    expect(v?.hudLine).toBe('SKIP: caller 3/8, funding against you');
+    expect(v?.hudLine).toBe('EVIDENCE AGAINST: caller 3/8, funding against you');
     expect(v?.hudLine.split(': ')[1].split(', ')).toHaveLength(2);
   });
 
@@ -260,15 +275,15 @@ describe('the line: at most two reasons, the strongest first, within 50 characte
     const o = opinionFor({ trackRecord: null, hl: { fundingRateBp: 0.9, change24hPct: -10.2 } });
     expect(o.verdict).toBe('AGAINST');
     const v = buildCallVerdict({ opinion: o, sizing: sizing(null), direction: 'LONG' });
-    // 49 characters: the long forms of both reasons fit.
+    // The long pair is 61 characters: the second reason takes its shortest form (49 characters).
     expect(v?.hudLine).toHaveLength(49);
-    expect(v?.hudLine).toBe('SKIP: funding against you, 24h -10.2% against you');
+    expect(v?.hudLine).toBe('EVIDENCE AGAINST: funding against you, 24h -10.2%');
 
     const fade = opinionFor({ direction: 'SHORT', callerDirection: 'LONG', trackRecord: rec(30, 50), hl: { change24hPct: -10.2 } });
     const fv = buildCallVerdict({ opinion: fade, sizing: sizing(rec(30, 50)), direction: 'SHORT' });
-    expect(fv?.word).toBe('FOLLOW SMALL');
-    // The long pair is 54 characters, so the second reason takes its short form.
-    expect(fv?.hudLine).toBe('FOLLOW SMALL: fading caller 30/80, 24h -10.2%');
+    expect(fv?.word).toBe('LEANS FOR');
+    // Both long forms fit (47 characters).
+    expect(fv?.hudLine).toBe('LEANS FOR: vs caller 30/80, 24h -10.2% with you');
   });
 
   it('every combination of evidence gives an ASCII line of at most 50 characters and a full sentence', () => {
@@ -300,11 +315,11 @@ describe('the line: at most two reasons, the strongest first, within 50 characte
                   expect(v.reason).toMatch(/^[A-Z][a-z ]+: .+\.$/);
                   // The word follows the table for the standing the module itself reports.
                   expect(v.word).toBe(CALL_VERDICT_RULES[o.verdict][callerStandingFor(o, sizing(trackRecord))]);
-                  // A full FOLLOW needs nothing against the trade.
-                  if (v.word === 'FOLLOW') expect(o.factors.some((f) => f.stance === 'AGAINST')).toBe(false);
+                  // EVIDENCE FOR needs nothing against the trade.
+                  if (v.word === 'EVIDENCE FOR') expect(o.factors.some((f) => f.stance === 'AGAINST')).toBe(false);
                 }
     expect(n).toBe(6 * 3 * 3 * 3 * 3 * 2 * 3);
-    expect([...words].sort()).toEqual(['CAUTION', 'FOLLOW', 'FOLLOW SMALL', 'SKIP']);
+    expect([...words].sort()).toEqual(['EVIDENCE AGAINST', 'EVIDENCE FOR', 'LEANS FOR', 'MIXED']);
   });
 });
 
@@ -327,8 +342,8 @@ describe('callVerdictForSignal', () => {
     expect(h.signal.detectedDirection).toBe('LONG');
     const v = callVerdictForSignal(h);
     expect(v).toEqual(buildCallVerdict({ opinion: h.secondOpinion, sizing: h.sizing, direction: 'LONG' }));
-    expect(v?.word).toBe('SKIP');
-    expect(v?.hudLine).toMatch(/^SKIP: caller 3\/8, /);
+    expect(v?.word).toBe('EVIDENCE AGAINST');
+    expect(v?.hudLine).toMatch(/^EVIDENCE AGAINST: caller 3\/8, /);
     expect(verdictNamesCaller(v)).toBe(true);
     // A card from a server without the opinion field is evaluated from the same evidence.
     expect(callVerdictForSignal({ ...h, secondOpinion: undefined })).toEqual(v);
@@ -341,7 +356,7 @@ describe('callVerdictForSignal', () => {
     const chosen = callVerdictForSignal(h, 'LONG');
     expect(chosen).not.toBeNull();
     expect(chosen?.hudLine).not.toMatch(/caller \d/);
-    expect(chosen?.word).not.toBe('FOLLOW');
+    expect(chosen?.word).not.toBe('EVIDENCE FOR');
   });
 
   it('a payment request has no verdict: an invoice is not a trade call', () => {
@@ -349,15 +364,15 @@ describe('callVerdictForSignal', () => {
     expect(callVerdictForSignal(h)).toBeNull();
     expect(verdictNamesCaller(null)).toBe(false);
     // A trade the wearer dictates on that card is still checked.
-    expect(callVerdictForSignal(h, 'LONG')?.word).toBe('SKIP');
+    expect(callVerdictForSignal(h, 'LONG')?.word).toBe('EVIDENCE AGAINST');
   });
 
   it('another direction than the call is evaluated as a trade against the caller', () => {
     const h = liveSignal();
     const fade = callVerdictForSignal(h, 'SHORT');
     expect(fade).toEqual(buildCallVerdict({ opinion: secondOpinionForSignal(h, 'SHORT'), sizing: h.sizing, direction: 'SHORT' }));
-    expect(fade?.hudLine).toContain('fading caller 3/8');
-    expect(fade?.word).not.toBe('FOLLOW');
+    expect(fade?.hudLine).toContain('vs caller 3/8');
+    expect(fade?.word).not.toBe('EVIDENCE FOR');
   });
 
   it('a demo card with nothing live says NO DATA', () => {

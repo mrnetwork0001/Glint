@@ -320,7 +320,7 @@ const HELP_TEXT = [
   '/leaderboard - who in this group has the best record',
   '',
   'A call is a message with a coin and a clear long or short. Glint grades it 4 hours later against Hyperliquid prices.',
-  'Trades are Hyperliquid TESTNET only.',
+  'Trades are Hyperliquid TESTNET only. Records count past calls: they do not predict and are not financial advice.',
 ].join('\n');
 
 /* ------------------------------------------------------------------------ */

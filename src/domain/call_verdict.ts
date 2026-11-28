@@ -1,51 +1,53 @@
 /**
  * Call verdict: pure domain logic (no I/O, no language model: this is RULES).
  *
- * One line the wearer can act on before reading anything else on the card:
+ * One line that says where the evidence on the card points, before anything else is read:
  *
- *   SKIP: caller 3/8, funding against you
- *   FOLLOW SMALL: caller unproven, odds agree
- *   FOLLOW: caller 7/10, odds agree
- *   CAUTION: 24h -3.8% against you, caller 7/10
+ *   EVIDENCE AGAINST: caller 3/8, funding against you
+ *   LEANS FOR: caller unproven, odds agree
+ *   EVIDENCE FOR: caller 7/10, odds agree
+ *   MIXED: 24h -3.8% against you, caller 7/10
  *   NO DATA: nothing to check this call against
  *
  * It adds no evidence of its own. It reads two things the card already carries: the second
  * opinion (./second_opinion.ts: caller record, funding, Polymarket odds, 24h momentum, own open
  * position, each FOR / AGAINST / NEUTRAL / NA) and the caller's sizing tier (./record_sizing.ts).
- * The word is advice from fixed rules: it COUNTS EVIDENCE, it DOES NOT PREDICT the price.
- * "FOLLOW" means "nothing the card can check argues against this call and the caller has a graded
- * record", never "this trade will win".
+ * The word DESCRIBES THE EVIDENCE from fixed rules. It does not tell the wearer what to do, it
+ * does not predict the price and it is not financial advice. "EVIDENCE FOR" means "nothing the
+ * card can check argues against this call and the caller has a graded record", never "this trade
+ * will win" and never "take this trade".
  *
  * The word (CALL_VERDICT_RULES, by second-opinion verdict, then by the caller's standing):
  *
  *   opinion    caller standing        word
- *   NO_DATA    any                    NO DATA        nothing live to check: said, never guessed
- *   AGAINST    any                    SKIP           more evidence against than for
- *   SUPPORTS   PROVEN                 FOLLOW         nothing against, and a graded record >= 60 %
- *   SUPPORTS   MIXED/WEAK/UNPROVEN    FOLLOW SMALL   nothing against, but the record does not carry it
- *   MIXED      PROVEN/MIXED/UNPROVEN  CAUTION        evidence on both sides, or nothing decisive
- *   MIXED      WEAK                   SKIP           a tie is not enough to follow a losing record
+ *   NO_DATA    any                    NO DATA           nothing live to check: said, never guessed
+ *   AGAINST    any                    EVIDENCE AGAINST  more evidence against than for
+ *   SUPPORTS   PROVEN                 EVIDENCE FOR      nothing against, and a graded record >= 60 %
+ *   SUPPORTS   MIXED/WEAK/UNPROVEN    LEANS FOR         nothing against, but the record does not carry it
+ *   MIXED      PROVEN/MIXED/UNPROVEN  MIXED             evidence on both sides, or nothing decisive
+ *   MIXED      WEAK                   EVIDENCE AGAINST  a tie does not outweigh a losing record
  *
- * "FOLLOW SMALL" matches what the one-tap draft does anyway: ./record_sizing.ts scales the order to
- * 0.5x or 0.25x for every tier but PROVEN.
+ * "LEANS FOR" sits next to the risk limit the wearer set up in ./record_sizing.ts: the one-tap
+ * draft is scaled to 0.5x or 0.25x for every tier but PROVEN.
  *
  * The caller's standing for the trade being considered (callerStandingFor):
  *   - the CALLER factor is NA (too few graded calls, no record, or the message is not a
  *     directional call) -> UNPROVEN, whatever else is known;
  *   - the trade goes AGAINST the caller's call (a spoken "short eth" on a LONG call; the factor
- *     reads "fading caller 70%"): the record is evidence about the opposite trade. Fading a caller
- *     who is usually right -> WEAK. Fading a caller who is usually wrong, or a mixed one -> MIXED:
- *     somebody else's bad record is not a good record for this trade, so a fade never reads FOLLOW;
+ *     reads "vs caller 70%"): the record is evidence about the opposite trade. Trading against
+ *     a caller who is usually right -> WEAK. Against a caller who is usually wrong, or a mixed one
+ *     -> MIXED: somebody else's bad record is not a good record for this trade, so trading against
+ *     the call never reads EVIDENCE FOR;
  *   - otherwise the sizing tier (PROVEN / MIXED / WEAK / UNPROVEN). Without a sizing object the
  *     same tier is read off the CALLER stance: the two modules share their thresholds.
  *
  * The line names at most two reasons, the strongest first (reasonRank): what argues AGAINST the
  * trade, then a caller whose record does not carry the call (unproven or mixed), then what argues
  * FOR it, then neutral facts. Within a rank: own position, caller, funding, odds, momentum.
- * CAUTION shows one reason from each side when both exist, because the conflict is the message.
+ * MIXED shows one reason from each side when both exist, because the conflict is the message.
  * A caller with a graded record is shown as green / graded counts ("caller 3/8"), the form the
  * record is kept in. Factors that are NA are never named, except the unproven caller: that IS the
- * reason for the smaller word.
+ * reason for the weaker word.
  */
 import type { HydratedSignal } from '../types/glint.ts';
 import type {
@@ -66,9 +68,9 @@ type Direction = 'LONG' | 'SHORT';
 /** The word for every second-opinion verdict and caller standing. See the table above. */
 export const CALL_VERDICT_RULES: Readonly<Record<OpinionVerdict, Readonly<Record<SizingTier, CallVerdictWord>>>> = {
   NO_DATA: { PROVEN: 'NO DATA', MIXED: 'NO DATA', WEAK: 'NO DATA', UNPROVEN: 'NO DATA' },
-  AGAINST: { PROVEN: 'SKIP', MIXED: 'SKIP', WEAK: 'SKIP', UNPROVEN: 'SKIP' },
-  SUPPORTS: { PROVEN: 'FOLLOW', MIXED: 'FOLLOW SMALL', WEAK: 'FOLLOW SMALL', UNPROVEN: 'FOLLOW SMALL' },
-  MIXED: { PROVEN: 'CAUTION', MIXED: 'CAUTION', WEAK: 'SKIP', UNPROVEN: 'CAUTION' },
+  AGAINST: { PROVEN: 'EVIDENCE AGAINST', MIXED: 'EVIDENCE AGAINST', WEAK: 'EVIDENCE AGAINST', UNPROVEN: 'EVIDENCE AGAINST' },
+  SUPPORTS: { PROVEN: 'EVIDENCE FOR', MIXED: 'LEANS FOR', WEAK: 'LEANS FOR', UNPROVEN: 'LEANS FOR' },
+  MIXED: { PROVEN: 'MIXED', MIXED: 'MIXED', WEAK: 'EVIDENCE AGAINST', UNPROVEN: 'MIXED' },
 };
 
 /** The line and the sentence when there is nothing live to check the call against. */
@@ -77,16 +79,16 @@ export const NO_DATA_REASON = 'No data: there is no live evidence to check this 
 
 /** One sentence for the companion: what the word is, and what it is not. */
 export const CALL_VERDICT_DISCLAIMER =
-  'The verdict is advice from fixed rules: it counts the evidence on the card. It does not predict the price.';
+  'Glint counts the evidence on the card with fixed rules. It does not predict prices, it does not tell you what to trade and it is not financial advice.';
 
 /** Most reasons one verdict line names. */
 export const CALL_VERDICT_MAX_REASONS = 2;
 
 const WORD_TEXT: Record<CallVerdictWord, string> = {
-  FOLLOW: 'Follow',
-  'FOLLOW SMALL': 'Follow small',
-  CAUTION: 'Caution',
-  SKIP: 'Skip',
+  'EVIDENCE FOR': 'Evidence for',
+  'LEANS FOR': 'Leans for',
+  MIXED: 'Mixed',
+  'EVIDENCE AGAINST': 'Evidence against',
   'NO DATA': 'No data',
 };
 
@@ -97,9 +99,9 @@ function callerFactorOf(opinion: SecondOpinion): OpinionFactor | undefined {
   return opinion.factors.find((f) => f.id === 'CALLER');
 }
 
-/** True when the trade goes against the caller's own call ("fading caller 70%"). */
+/** True when the trade goes against the caller's own call ("vs caller 70%"). */
 function isFade(caller: OpinionFactor | undefined): boolean {
-  return caller !== undefined && caller.stance !== 'NA' && caller.short.startsWith('fading');
+  return caller !== undefined && caller.stance !== 'NA' && caller.short.startsWith('vs caller');
 }
 
 /**
@@ -119,7 +121,7 @@ export function callerStandingFor(opinion: SecondOpinion, sizing: RecordSizing |
 /**
  * How strong a reason is on the line (lower = named first), or null when the factor is not named:
  *   0 it argues against the trade
- *   1 the caller's record does not carry the call (unproven, no call to follow, or mixed)
+ *   1 the caller's record does not carry the call (unproven, not a call, or mixed)
  *   2 it argues for the trade
  *   3 a neutral fact (funding flat, odds near even, a quiet day, adds to your own position)
  */
@@ -146,17 +148,17 @@ function gradedCounts(caller: OpinionFactor, sizing: RecordSizing | null | undef
 
 function callerReason(f: OpinionFactor, sizing: RecordSizing | null | undefined): Reason {
   if (f.stance === 'NA') {
-    return f.short === 'no call to follow'
-      ? { factor: f, hud: ['no call to follow'], clause: 'the message is not a directional call' }
+    return f.short === 'not a call'
+      ? { factor: f, hud: ['not a call'], clause: 'the message is not a directional call' }
       : { factor: f, hud: ['caller unproven'], clause: 'the caller is unproven' };
   }
   const counts = gradedCounts(f, sizing);
   const fade = isFade(f);
   // Without counts (an opinion built elsewhere) the factor's own text is used as it is.
-  const record = counts ? `${counts[0]}/${counts[1]}` : f.short.replace(/^(fading )?caller /, '');
+  const record = counts ? `${counts[0]}/${counts[1]}` : f.short.replace(/^(vs )?caller /, '');
   const said = counts ? `${counts[0]} of ${counts[1]} green` : `${record} green`;
   return fade
-    ? { factor: f, hud: [`fading caller ${record}`], clause: `you are trading against a caller who is ${said}` }
+    ? { factor: f, hud: [`vs caller ${record}`], clause: `you are trading against a caller who is ${said}` }
     : { factor: f, hud: [`caller ${record}`], clause: `the caller is ${said}` };
 }
 
@@ -175,7 +177,7 @@ function reasonFor(f: OpinionFactor, side: string, sizing: RecordSizing | null |
     case 'MOMENTUM': {
       const move = f.short.replace(/^24h\s*/, '');
       if (f.stance === 'AGAINST') {
-        return { factor: f, hud: [`24h ${move} against you`, `24h ${move} against`], clause: `the 24h move (${move}) is against a ${side}` };
+        return { factor: f, hud: [`24h ${move} against you`, `24h ${move} against`, `24h ${move}`], clause: `the 24h move (${move}) is against a ${side}` };
       }
       if (f.stance === 'FOR') return { factor: f, hud: [`24h ${move} with you`, `24h ${move}`], clause: `the 24h move (${move}) is with a ${side}` };
       return { factor: f, hud: [`24h ${move}`], clause: `the 24h move (${move}) is small` };
@@ -232,9 +234,9 @@ export function buildCallVerdict(input: {
     .sort((a, b) => a.rank - b.rank || FACTOR_ORDER.indexOf(a.f.id) - FACTOR_ORDER.indexOf(b.f.id));
 
   const first = ranked[0];
-  // CAUTION shows the conflict: the strongest reason against, then the strongest one for.
+  // MIXED shows the conflict: the strongest reason against, then the strongest one for.
   const second =
-    (word === 'CAUTION' && first?.rank === 0 ? ranked.find((x) => x.f.stance === 'FOR') : undefined) ?? ranked[1];
+    (word === 'MIXED' && first?.rank === 0 ? ranked.find((x) => x.f.stance === 'FOR') : undefined) ?? ranked[1];
   const reasons = [first, second]
     .filter((x): x is { f: OpinionFactor; rank: number } => x !== undefined)
     .slice(0, CALL_VERDICT_MAX_REASONS)
@@ -264,5 +266,5 @@ export function callVerdictForSignal(h: HydratedSignal, direction?: Direction): 
 
 /** True when the verdict line already tells the wearer about the caller (record or "unproven"). */
 export function verdictNamesCaller(v: Pick<CallVerdict, 'hudLine'> | null | undefined): boolean {
-  return !!v && /caller|no call to follow/.test(v.hudLine);
+  return !!v && /caller|not a call/.test(v.hudLine);
 }

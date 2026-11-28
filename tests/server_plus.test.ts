@@ -1050,7 +1050,7 @@ describe('alert Telegram messages', () => {
     await pairViaTelegram(h);
     const stream = await openStream(h);
     expect((await h.glint.runGuardianOnce()).map((a) => a.kind)).toEqual(['LIQ_NEAR']);
-    expect(h.tg!.sent).toEqual([{ chatId: 77, text: 'Glint: ETH LONG is 2.6% from liquidation ($1,640). Open Glint on your glasses to close.' }]);
+    expect(h.tg!.sent).toEqual([{ chatId: 77, text: 'Glint: ETH LONG is 2.6% from liquidation ($1,640). The close action is on your glasses if you want it.' }]);
     const rows = await guardianRows(h);
     expect(rows[0].telegramDm).toEqual(SENT);
     expect(await stream.waitFor('alert_dm', 1)).toBe(true);
@@ -1066,7 +1066,7 @@ describe('alert Telegram messages', () => {
     const stop = await startHarness({ telegram: true, positions: AT_STOP });
     await pairViaTelegram(stop);
     expect((await stop.glint.runGuardianOnce()).map((a) => a.kind)).toEqual(['PNL_STOP']);
-    expect(stop.tg!.sent).toEqual([{ chatId: 77, text: 'Glint: ETH SHORT hit your stop level (-$30). Open Glint on your glasses to close.' }]);
+    expect(stop.tg!.sent).toEqual([{ chatId: 77, text: 'Glint: ETH SHORT hit your stop level (-$30). The close action is on your glasses if you want it.' }]);
     for (const m of [...h.tg!.sent, ...stop.tg!.sent]) {
       expect(m.text).toMatch(/^[\x20-\x7E]+$/);
       expect(m.text.length).toBeLessThanOrEqual(120);
@@ -1482,7 +1482,7 @@ describe('second opinion', () => {
     const fade = await preview({ draftId: 'voice', voiceTranscript: 'Short ETH 80' });
     expect(fade.draft.orderSpec).toMatchObject({ isBuy: false, notionalUsd: 80 });
     expect(fade.secondOpinion).toMatchObject({ direction: 'SHORT', coin: 'ETH' });
-    expect(caller(fade.secondOpinion)).toMatchObject({ stance: 'AGAINST', short: 'fading caller 70%' });
+    expect(caller(fade.secondOpinion)).toMatchObject({ stance: 'AGAINST', short: 'vs caller 70%' });
     expect(fade.secondOpinion!.factors.find((f) => f.id === 'MOMENTUM')).toMatchObject({ stance: 'FOR' });
 
     // Spoken entry on another coin: that coin's own market data; the ETH call and the ETH odds

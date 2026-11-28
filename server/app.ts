@@ -244,7 +244,7 @@ const ALERT_TEXT_MAX = 200;
 export const ALERT_DM_LIMIT = { max: 6, windowMs: 10 * 60_000 } as const;
 /** Alert ids remembered so one alert never produces two messages. */
 const ALERT_DM_REMEMBERED_IDS = 500;
-const ALERT_DM_CLOSE_HINT = 'Open Glint on your glasses to close.';
+const ALERT_DM_CLOSE_HINT = 'The close action is on your glasses if you want it.';
 /** /record and /leaderboard wait at most this long for open calls of the chat to be graded first. */
 export const RECORD_RESOLVE_TIMEOUT_MS = 2_500;
 /** Longest `hudLine` of a call outcome (G2 line budget). */
@@ -346,7 +346,7 @@ export function callOutcomeDmText(o: CallOutcomeTextInput & { outcome: 'GREEN' |
 
 /**
  * Telegram text for an urgent guardian alert, e.g.
- * "Glint: ETH LONG is 4.2% from liquidation ($3,120). Open Glint on your glasses to close."
+ * "Glint: ETH LONG is 4.2% from liquidation ($3,120). The close action is on your glasses if you want it."
  * `position` is the position the alert was raised for (side and liquidation price come from it).
  */
 export function guardianAlertDmText(a: GuardianAlert, position: GuardianPosition | null | undefined): string {

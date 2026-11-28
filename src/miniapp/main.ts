@@ -609,11 +609,11 @@ function renderSizing(draft: MiniAppSettings, operatorEnabled: boolean): HTMLEle
   return card(
     'Order size',
     toggle(
-      "Size by the caller's record",
+      "Limit size by the caller's record",
       draft.sizing?.byRecord ?? true,
       (value) => updateDraft((d) => void (d.sizing = { byRecord: value })),
       operatorEnabled
-        ? 'Proven callers get your full default size; mixed, weak or unproven callers get half or a quarter. An amount you say always wins.'
+        ? 'A risk limit: your full default size only for proven callers, half or a quarter for mixed, weak or unproven ones. An amount you say always wins.'
         : 'Turned off on the server (GLINT_SIZE_BY_RECORD=0): every caller gets your default size.',
     ),
   );

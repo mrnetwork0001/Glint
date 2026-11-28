@@ -53,7 +53,7 @@ export interface SecondOpinionInput {
   /**
    * What the caller actually called, when the trade may not follow it (a spoken "short eth" on a
    * LONG call). Omitted or equal to `direction`: the record counts as written. Opposite: the
-   * wearer is fading the caller, so the CALLER stance flips. NEUTRAL: the message is not a
+   * wearer trades against the caller, so the CALLER stance flips. NEUTRAL: the message is not a
    * directional call, so the record says nothing about this trade (CALLER is NA).
    */
   callerDirection?: Direction | 'NEUTRAL' | null;
@@ -147,7 +147,7 @@ function callerFactor(input: SecondOpinionInput): OpinionFactor {
     return factor(
       'CALLER',
       'NA',
-      'no call to follow',
+      'not a call',
       `The message is not a directional call, so the caller's record says nothing about a ${direction}.`,
     );
   }
@@ -168,7 +168,7 @@ function callerFactor(input: SecondOpinionInput): OpinionFactor {
     ? factor(
         'CALLER',
         flip(following),
-        `fading caller ${g.winPct}%`,
+        `vs caller ${g.winPct}%`,
         `${record} This ${direction} trades against the caller's ${callerDirection} call.`,
       )
     : factor('CALLER', following, `caller ${g.winPct}%`, record);
@@ -314,7 +314,7 @@ export function buildSecondOpinion(input: SecondOpinionInput): SecondOpinion {
 /**
  * Convenience: opinion for a hydrated signal in a given direction (default: the signal's own;
  * NEUTRAL -> null). With an override the caller's record is read against the signal's own
- * direction: trading against the call flips the CALLER stance ("fading caller 70%").
+ * direction: trading against the call flips the CALLER stance ("vs caller 70%").
  */
 export function secondOpinionForSignal(h: HydratedSignal, direction?: Direction): SecondOpinion | null {
   const called = h.signal.detectedDirection;

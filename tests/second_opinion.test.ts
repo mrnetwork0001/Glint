@@ -136,11 +136,11 @@ describe('CALLER factor', () => {
 
   it('flips when the trade goes against the call', () => {
     const fadeProven = f(buildSecondOpinion(input({ trackRecord: rec(7, 3), callerDirection: 'SHORT' })), 'CALLER');
-    expect(fadeProven).toMatchObject({ stance: 'AGAINST', short: 'fading caller 70%' });
+    expect(fadeProven).toMatchObject({ stance: 'AGAINST', short: 'vs caller 70%' });
     expect(fadeProven.detail).toBe("Caller is 7 of 10 green over 30 days (70%). This LONG trades against the caller's SHORT call.");
     expect(f(buildSecondOpinion(input({ trackRecord: rec(3, 5), callerDirection: 'SHORT' })), 'CALLER')).toMatchObject({
       stance: 'FOR',
-      short: 'fading caller 38%',
+      short: 'vs caller 38%',
     });
     expect(f(buildSecondOpinion(input({ trackRecord: rec(5, 5), callerDirection: 'SHORT' })), 'CALLER').stance).toBe('NEUTRAL');
     expect(f(buildSecondOpinion(input({ trackRecord: rec(2, 0), callerDirection: 'SHORT' })), 'CALLER').short).toBe('caller unproven');
@@ -157,7 +157,7 @@ describe('CALLER factor', () => {
 
   it('is NA when the message is not a directional call', () => {
     const c = f(buildSecondOpinion(input({ trackRecord: rec(7, 3), callerDirection: 'NEUTRAL' })), 'CALLER');
-    expect(c).toMatchObject({ stance: 'NA', short: 'no call to follow' });
+    expect(c).toMatchObject({ stance: 'NA', short: 'not a call' });
   });
 });
 
@@ -448,8 +448,8 @@ describe('hudLine', () => {
       input({ trackRecord: rec(7, 3), callerDirection: 'SHORT', hl: hl({ fundingRateBp: 0.8, openPosition: LONG_POS }) }),
     );
     expect(stances(o)).toMatchObject({ CALLER: 'AGAINST', FUNDING: 'AGAINST', POSITION: 'NEUTRAL' });
-    expect(o.hudLine).toBe('2ND: AGAINST | fading caller 70% | funding vs you');
-    expect(o.hudLine.length).toBe(49);
+    expect(o.hudLine).toBe('2ND: AGAINST | vs caller 70% | funding vs you');
+    expect(o.hudLine.length).toBe(45);
   });
 
   it('stays within the limits for long and extreme inputs', () => {
@@ -465,7 +465,7 @@ describe('hudLine', () => {
     );
     expect(o.hudLine.length).toBeLessThanOrEqual(50);
     expect(o.hudLine.startsWith('2ND: AGAINST | you hold LONG | ')).toBe(true);
-    expect(f(o, 'CALLER').short).toBe('fading caller 100%');
+    expect(f(o, 'CALLER').short).toBe('vs caller 100%');
     expect(f(o, 'MOMENTUM').short).toBe('24h +123456.8%');
     for (const x of o.factors) {
       expect(x.short.length).toBeLessThanOrEqual(18);
@@ -616,15 +616,15 @@ describe('secondOpinionForSignal', () => {
     const o = secondOpinionForSignal(hydrated('NEUTRAL'), 'LONG');
     expect(o).not.toBeNull();
     expect(o).toMatchObject({ direction: 'LONG', verdict: 'SUPPORTS' });
-    expect(o?.factors.find((x) => x.id === 'CALLER')).toMatchObject({ stance: 'NA', short: 'no call to follow' });
+    expect(o?.factors.find((x) => x.id === 'CALLER')).toMatchObject({ stance: 'NA', short: 'not a call' });
     expect(o?.hudLine).toBe('2ND: SUPPORTS | odds 68c | 24h +4.2%');
   });
 
   it('an override against the call fades the caller', () => {
     const o = secondOpinionForSignal(hydrated('LONG'), 'SHORT');
     expect(o).toMatchObject({ direction: 'SHORT', verdict: 'AGAINST' });
-    expect(o?.factors.find((x) => x.id === 'CALLER')).toMatchObject({ stance: 'AGAINST', short: 'fading caller 70%' });
-    expect(o?.hudLine).toBe('2ND: AGAINST | fading caller 70% | odds 68c');
+    expect(o?.factors.find((x) => x.id === 'CALLER')).toMatchObject({ stance: 'AGAINST', short: 'vs caller 70%' });
+    expect(o?.hudLine).toBe('2ND: AGAINST | vs caller 70% | odds 68c');
     // An override that agrees with the call changes nothing.
     expect(secondOpinionForSignal(hydrated('LONG'), 'LONG')).toEqual(secondOpinionForSignal(hydrated('LONG')));
   });
