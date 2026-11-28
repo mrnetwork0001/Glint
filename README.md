@@ -12,6 +12,14 @@ Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon · M
 
 **Judges, start here:** open the live console at [glint.mrnetwork.tech/app](https://glint.mrnetwork.tech/app), or run it with no keys in about two minutes. `npm install`, then `npm run dev:server` and `npm run dev:web` in two terminals, and open [http://127.0.0.1:5173](http://127.0.0.1:5173): the console with a live copy of the 576 x 288 glasses display, fed by 4 `DEMO` cards that carry real Hyperliquid testnet prices and real Polymarket odds. The landing page is at [http://127.0.0.1:5173/landing/](http://127.0.0.1:5173/landing/) (its "Launch app" button opens the console at `/app`), and the same HUD (heads-up display) code loads in the official Even Hub simulator with `npm run sim`. With no clone at all, `npx @evenrealities/evenhub-simulator https://glint.mrnetwork.tech/app` loads the live deployment in the simulator: you can read the cards and open the drafts, and only the owner's Telegram account can pair. The file-by-file design is in [ARCHITECTURE.md](ARCHITECTURE.md), the 3-minute demo script in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
 
+
+<p>
+  <img src="docs/images/website-landing.png" alt="The Glint landing page at glint.mrnetwork.tech: 'Act on the call at a glance', with a live copy of the 576 x 288 display" width="49%">
+  <img src="docs/images/website-console.png" alt="The Glint console at glint.mrnetwork.tech/app: the Signals view with the live SOL call, EVIDENCE AGAINST, the caller's 2 of 6 record and the Polymarket odds, next to the glasses display" width="49%">
+</p>
+
+*The live site: the landing page and the console (Signals view, with the browser copy of the glasses display on the right), captured 2026-11-28 from glint.mrnetwork.tech.*
+
 ---
 
 ## Five verbs, no keys needed
@@ -48,6 +56,10 @@ Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon · M
 </p>
 
 *The first demo card and its safety gate in the official Even Hub simulator 0.9.5, captured 2026-11-28 from the no-key backend (live testnet mark, live Polymarket book). The gate is blocked because the simulator was not paired.*
+
+<p><img src="docs/images/telegram.png" alt="Three Telegram screens: the bot's threaded reply with a filled Hyperliquid testnet order under the call, /leaderboard and /record answers in the group, and the Glint Mini App settings" width="100%"></p>
+
+*Telegram, recorded on the owner's phone on 2026-11-28: the bot posts the fill under the call (Hyperliquid testnet, TP/SL, explorer link), `/leaderboard` and `/record` give the group the same graded numbers, and the Mini App holds pairing, followed chats and limits that can only be tightened. Both accounts in the test group are the owner's.*
 
 ### On the glasses: gestures and sentences
 
