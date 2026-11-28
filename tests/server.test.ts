@@ -326,6 +326,36 @@ async function liveSignal(h: Harness, over: Partial<IncomingTelegramMessage> = {
 
 /* ------------------------------ tests ------------------------------------ */
 
+describe('what clients never receive', () => {
+  it('a sender\'s numeric Telegram id is kept on the server: not in /api/signals, the track record or the SSE stream', async () => {
+    const h = await startHarness({ telegram: true });
+    const s = await liveSignal(h, { messageId: 71, text: 'ETH breaking out, longing now' });
+    // The server still keys the record by the id...
+    expect(s.signal.senderId).toBe('id:77');
+    // ...but no client payload carries it.
+    const signals = await fetch(`${h.baseUrl}/api/signals`).then((r) => r.text());
+    expect(signals).toContain('"senderHandle":"@MacroDesk"');
+    expect(signals).not.toContain('senderId');
+    expect(signals).not.toContain('id:77');
+    const record = await fetch(`${h.baseUrl}/api/track-record`).then((r) => r.text());
+    expect(record).not.toContain('senderId');
+    const health = await fetch(`${h.baseUrl}/api/health`);
+    expect(health.headers.get('x-powered-by')).toBeNull();
+    // SSE: connect, then a second message is broadcast to the open stream.
+    const ac = new AbortController();
+    const stream = await fetch(`${h.baseUrl}/api/stream`, { signal: ac.signal });
+    const reader = stream.body!.getReader();
+    await liveSignal(h, { messageId: 72, text: 'SOL long, breakout above resistance' });
+    let seen = '';
+    const dec = new TextDecoder();
+    for (let i = 0; i < 20 && !seen.includes('event: signal'); i++) seen += dec.decode((await reader.read()).value);
+    ac.abort();
+    expect(seen).toContain('event: signal');
+    expect(seen).toContain('@MacroDesk');
+    expect(seen).not.toContain('senderId');
+  });
+});
+
 describe('health + demo mode', () => {
   it('reports integrations truthfully and labels demo seeds (hydrated with live-API data)', async () => {
     const h = await startHarness({ hlConfigured: false, env: { HL_TESTNET_AGENT_PRIVATE_KEY: '' } });

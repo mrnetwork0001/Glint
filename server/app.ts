@@ -489,6 +489,17 @@ const HL_ERROR_STATUS: Record<string, number> = {
 /* Server                                                                   */
 /* ------------------------------------------------------------------------ */
 
+
+/**
+ * What clients never receive. A sender's numeric Telegram id (`senderId`, "id:123...") keys the
+ * track record on the server; the glasses, the console and the Mini App only ever show handles.
+ * On a public deployment the read routes are open, so the id is dropped from every JSON response
+ * and every SSE event instead of route by route.
+ */
+export function clientJsonReplacer(key: string, value: unknown): unknown {
+  return key === 'senderId' ? undefined : value;
+}
+
 export function createGlintServer(deps: GlintDeps): GlintServer {
   const env = deps.env;
   const now = deps.now ?? Date.now;
@@ -612,7 +623,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   const sseClients = new Set<Response>();
   let sseSeq = 0;
   function broadcast(event: string, data: unknown): void {
-    const payload = `event: ${event}\nid: ${++sseSeq}\ndata: ${JSON.stringify(data)}\n\n`;
+    const payload = `event: ${event}\nid: ${++sseSeq}\ndata: ${JSON.stringify(data, clientJsonReplacer)}\n\n`;
     for (const c of sseClients) {
       try {
         c.write(payload);
@@ -2572,6 +2583,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   /* ------------------------------ app ----------------------------------- */
 
   const app = express();
+  app.disable('x-powered-by');
+  // Numeric Telegram user ids stay on the server (see clientJsonReplacer): every res.json and
+  // every SSE event drops them.
+  app.set('json replacer', clientJsonReplacer);
   // Behind the Vite dev proxy (or a local tunnel) req.ip is the real client from X-Forwarded-For.
   app.set('trust proxy', 'loopback');
   // CORS: only the local Vite origins by default (the glasses app calls /api through the Vite

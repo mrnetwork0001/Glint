@@ -101,7 +101,7 @@ if (process.env.NODE_ENV !== 'test') {
     console.log(`[glint] backend listening on http://${host.includes(':') ? `[${host}]` : host}:${port}`);
     console.log(
       `[glint] telegram=${env.TELEGRAM_BOT_TOKEN ? 'on' : 'off'} hl-trading=${hl.isConfigured() ? 'on' : 'off'} ` +
-        `stt=${env.GROQ_API_KEY || env.OPENAI_API_KEY ? 'on' : 'off'} demoSeed=${env.GLINT_DEMO_SEED ?? (env.TELEGRAM_BOT_TOKEN ? '0' : '1')}`,
+        `stt=${env.GROQ_API_KEY || env.OPENAI_API_KEY ? 'on' : 'off'} demoSeed=${env.GLINT_DEMO_SEED?.trim() || (env.TELEGRAM_BOT_TOKEN ? '0' : '1')}`,
     );
   });
   server.start();
