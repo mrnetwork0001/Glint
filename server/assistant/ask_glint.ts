@@ -20,7 +20,8 @@
  */
 import { formatSignedUsd, formatUsdPx } from '../../src/domain/position_guardian.ts';
 import { truncateAtWord } from '../../src/domain/signal_parser.ts';
-import { normalizeSenderHandle } from '../../src/domain/track_record.ts';
+import { senderLabel, senderQueryLabel } from '../../src/domain/track_record.ts';
+import { isUnsafeOutboundText } from './thread_assist.ts';
 import { spokenCoin } from '../../src/domain/voice_compiler.ts';
 import type { GlintCoin } from '../../src/types/glint.ts';
 import type { AskAnswer, TrustAssetSymbol, WalletPosition, WalletTon, WalletTrust } from '../../src/types/glint_plus.ts';
@@ -101,7 +102,30 @@ function wrapLine(line: string, width: number): string[] {
     }
   }
   if (current) out.push(current);
+  // A last line of one word reads badly on the HUD: move one more word down when it fits.
+  const n = out.length;
+  if (n >= 2 && !out[n - 1].includes(' ')) {
+    const prev = out[n - 2];
+    const cut = prev.lastIndexOf(' ');
+    if (cut > 0 && prev.length - cut - 1 + 1 + out[n - 1].length <= width) {
+      out[n - 1] = `${prev.slice(cut + 1)} ${out[n - 1]}`;
+      out[n - 2] = prev.slice(0, cut);
+    }
+  }
   return out;
+}
+
+/**
+ * Cleans model text for the HUD: a run of two or four-plus periods becomes one ("AGAINST...." ->
+ * "AGAINST."; an ellipsis "..." stays), and
+ * talk about tools is dropped ("the tool returned no data" -> "no data").
+ */
+function tidyModelText(text: string): string {
+  return text
+    .replace(/\.{4,}/g, '.')
+    .replace(/(^|[^.])\.\.(?!\.)/g, '$1.')
+    .replace(/\b(?:the\s+)?(?:(?:get_[a-z_]+|tool|tools|function|data\s+block)\s+)+(?:call\s+)?(?:returned|returns|gave|shows|says)\s+/gi, '')
+    .replace(/\bget_[a-z_]+\b/g, 'data');
 }
 
 /**
@@ -114,7 +138,7 @@ export function toHudLines(
   width: number = ASK_LIMITS.lineChars,
 ): string[] {
   const wrapped: string[] = [];
-  for (const raw of toAscii(text).split('\n')) {
+  for (const raw of tidyModelText(toAscii(text)).split('\n')) {
     const line = stripMarkdown(raw).trim();
     if (line) wrapped.push(...wrapLine(line, width));
   }
@@ -148,7 +172,8 @@ export const ASK_SYSTEM_PROMPT = [
   'Facts:',
   "- The tools read live data: the wearer's Hyperliquid TESTNET wallet and positions, the wearer's Trust Wallet balances on Ethereum, Arbitrum, Base and BNB Chain (read from the chains; a chain marked UNAVAILABLE has no number), recent Telegram signals, a sender's graded track record, mark price and funding, Polymarket odds, the message digest, price alerts and recent executions.",
   '- Every number in your answer must come from a tool result or from the data block in this conversation. Do not estimate a value and do not recall prices from memory.',
-  '- When a tool returns null, an empty list, an error, or a status other than LIVE, say "no data" for that part instead of guessing.',
+  '- When a tool returns null, an empty list, an error, or a status other than LIVE, say "no data" for that part instead of guessing. Never mention tools, functions or data blocks in the answer.',
+  '- Signals marked demo: true are sample cards shown on the glasses. They are signals too: count them, name their coin and direction like any other, and say they are demo. get_signals returns every card on the glasses (up to 10), and a null focus signal only means the wearer did not point at one card.',
   `- You have at most ${DEFAULT_MAX_TOOL_ROUNDS} rounds of tool calls. Ask for everything you need in one round when you can.`,
   '',
   'Limits:',
@@ -241,14 +266,14 @@ export function buildAskTools(data: AssistantDataPort, now: () => number = Date.
     {
       name: 'get_signals',
       description:
-        'List the newest Telegram signals shown on the glasses (sender, chat, distilled text, coin, direction, age in minutes, caller record, second opinion, mark). Call this for "what did I miss", for recent calls, or to see what a sender said.',
+        'List the Telegram signals shown on the glasses, newest first (sender, chat, distilled text, coin, direction, age in minutes, caller record, second opinion, mark). Demo cards are included with demo: true; they are signals too. Call this for "what did I miss", for recent calls, for "is there an ETH signal", or to see what a sender said.',
       inputSchema: {
         type: 'object',
-        properties: { limit: { type: 'integer', description: 'How many signals to return, 1 to 10.' } },
-        required: ['limit'],
+        properties: { limit: { type: 'integer', description: 'How many signals to return, 1 to 10. Default 10 (all cards on the glasses).' } },
+        required: [],
         additionalProperties: false,
       },
-      run: async (input) => untrusted((await data.getSignals(intInput(input.limit, 1, 10, 5))).map(signalForModel)),
+      run: async (input) => untrusted((await data.getSignals(intInput(input.limit, 1, 10, 10))).map(signalForModel)),
     },
     {
       name: 'get_sender_record',
@@ -260,7 +285,7 @@ export function buildAskTools(data: AssistantDataPort, now: () => number = Date.
         required: ['handle'],
         additionalProperties: false,
       },
-      run: async (input) => untrusted(await data.getSenderRecord(normalizeSenderHandle(stringInput(input.handle, 'handle', 64)))),
+      run: async (input) => untrusted(await data.getSenderRecord(senderQueryLabel(stringInput(input.handle, 'handle', 64)))),
     },
     {
       name: 'get_market',
@@ -487,8 +512,8 @@ async function callerLines(port: AssistantDataPort, question: string, focusSigna
   const named = /@[A-Za-z0-9_]{3,}/.exec(question)?.[0] ?? null;
   const handle = named ?? (await findFocus(port, focusSignalId))?.sender ?? null;
   if (!handle) return ['No signal on screen: no data.', 'Ask about a sender by @handle.'];
-  const record = await port.getSenderRecord(normalizeSenderHandle(handle));
-  if (!record) return [`${normalizeSenderHandle(handle)}: no data (no record).`];
+  const record = await port.getSenderRecord(senderLabel(handle));
+  if (!record) return [`${senderLabel(handle)}: no data (no record).`];
   const graded = record.green + record.red;
   const rate = record.winRatePct === null ? 'Win rate: no data' : `Win rate ${Math.round(record.winRatePct)}%`;
   const move = record.avgMovePct === null ? '' : ` | avg move ${signedPct(record.avgMovePct)}`;
@@ -628,7 +653,10 @@ export async function askGlint(ctx: AskContext, input: { question: string; focus
       });
       if (result.ok) {
         const lines = toHudLines(result.text);
-        if (lines.length > 0) {
+        if (lines.length > 0 && isUnsafeOutboundText(lines.join(' '), 'ask')) {
+          note = `${name} answer held back by the safety filter: rule-based answer.`;
+          ctx.log?.(`[assistant] ask: ${ctx.llm.provider} answer dropped by the output filter`);
+        } else if (lines.length > 0) {
           return {
             question,
             answer: lines.join(' '),
@@ -640,7 +668,7 @@ export async function askGlint(ctx: AskContext, input: { question: string; focus
             note: null,
           };
         }
-        note = `${name} returned no displayable text: rule-based answer.`;
+        else note = `${name} returned no displayable text: rule-based answer.`;
       } else {
         note = `${describeLlmFailure(ctx.llm, result)}: rule-based answer.`;
         ctx.log?.(`[assistant] ask: ${ctx.llm.provider} ${result.error} after ${result.requests} request(s): ${result.detail}`);

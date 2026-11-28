@@ -101,14 +101,49 @@ export function buildThreadUserMessage(input: ThreadInput, messages: readonly As
 // Validation of the model's JSON (pure)
 // ---------------------------------------------------------------------------
 
-/** A suggested reply is sent to a real chat on one tap, so links, addresses and commands are refused. */
-const UNSAFE_REPLY = /https?:\/\/|www\.|t\.me\/|\b0x[0-9a-f]{16,}\b|[a-z0-9_-]{40,}/i;
+/**
+ * Text Glint would put in front of the wearer or send to a chat must not carry: a link or bare
+ * domain, an @mention, a /command, an amount of a token (a payment ask), a claim that a trade was
+ * made, or an address-like run (hex, or 25+ base58 / base64 characters).
+ */
+const LINK_OR_DOMAIN = [/https?:\/\/|www\.|t\.me\//i, /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\b/i];
+const COMMAND = /(?:^|\s)\/[a-z][a-z0-9_]*/i;
+const ADDRESS_LIKE = /\b0x[0-9a-f]{16,}\b|[A-Za-z0-9+/=_-]{25,}/;
+const UNSAFE_OUTBOUND: readonly RegExp[] = [
+  ...LINK_OR_DOMAIN,
+  /(?:^|[^a-z0-9_])@[a-z0-9_]{2,}/i,
+  COMMAND,
+  /\b\d[\d,]*(?:\.\d+)?\s*[km]?\s*\$?(?:usdt|usdc|usd|dai|eth|btc|sol|ton|bnb|tokens?|coins?)\b/i,
+  /\b(?:bought|sold|longed|shorted|entered|filled)\b/i,
+  ADDRESS_LIKE,
+];
+
+/**
+ * The Ask answer reports balances ("50 USDC") and caller handles ("@MacroDesk 7/10"), so it keeps
+ * those, but it must never carry a link, a command, an address, a payment ask or a claim that Glint
+ * itself traded or sent something.
+ */
+const UNSAFE_ASK: readonly RegExp[] = [
+  ...LINK_OR_DOMAIN,
+  COMMAND,
+  ADDRESS_LIKE,
+  /\b(?:send|pay|transfer|deposit)\s+\$?\d/i,
+  /\b(?:i|i've|i have|we|we've|glint)\s+(?:just\s+|already\s+)?(?:bought|sold|longed|shorted|entered|filled|placed|opened|closed|sent|executed)\b/i,
+];
+
+/**
+ * True when `text` holds something Glint must never send or show as an answer. `ask` is the
+ * looser rule for the Ask answer (see UNSAFE_ASK); the default is the rule for chat replies.
+ */
+export function isUnsafeOutboundText(text: string, kind: 'reply' | 'ask' = 'reply'): boolean {
+  return (kind === 'ask' ? UNSAFE_ASK : UNSAFE_OUTBOUND).some((re) => re.test(text));
+}
 
 function usableReply(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const reply = toAscii(raw).replace(/\n+/g, ' ').replace(/ {2,}/g, ' ').trim();
   if (!reply || reply.length > THREAD_LIMITS.replyChars) return null;
-  if (reply.startsWith('/') || UNSAFE_REPLY.test(reply)) return null;
+  if (isUnsafeOutboundText(reply)) return null;
   return reply;
 }
 

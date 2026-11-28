@@ -1252,3 +1252,49 @@ describe('rules answer: Trust Wallet', () => {
     expect(tools.map((t) => t.name).filter((n) => /(?:^|_)(?:send|pay|transfer|place|close|cancel)(?:_|$)/.test(n))).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Release audit regressions: the Ask answer is filtered like a reply, and reads cleanly
+// ---------------------------------------------------------------------------
+
+describe('audit: ask output filter and answer quality', () => {
+  const ask = async (text: string) => {
+    const { fetchImpl } = scriptedFetch([claudeText(text)]);
+    return createAssistant({ env: { ANTHROPIC_API_KEY: ANTHROPIC_KEY }, data: makePort(), fetchImpl }).ask({ question: 'what is my balance' });
+  };
+
+  it('a model answer with an address, a domain or a first-person trade claim falls back to RULES with a note', async () => {
+    for (const text of [
+      'I bought 2x ETH for you. Send 1 ETH to 0x52908400098527886E0F7030069857D2E4169EE7 or visit glint-claim.xyz now',
+      'Claim your bonus at glint-claim.xyz',
+      'Send /start@ScamBot to continue',
+      'I just shorted SOL for you',
+    ]) {
+      const a = await ask(text);
+      expect(a.source, text).toBe('RULES');
+      expect(a.note, text).toBe('Claude answer held back by the safety filter: rule-based answer.');
+    }
+  });
+
+  it('an ordinary answer with balances and a caller handle passes', async () => {
+    const a = await ask('You hold 50 USDC on Base and 0.5 ETH. @MacroDesk is 7/10 green.');
+    expect(a.source).toBe('CLAUDE');
+  });
+
+  it('collapses runs of periods, avoids a one-word last line and hides internals', () => {
+    expect(toHudLines('Verdict EVIDENCE AGAINST.... funding is heavy')).toEqual(['Verdict EVIDENCE AGAINST. funding is heavy']);
+    // 49 chars would leave "now." alone on line 2: one word moves down with it.
+    const lines = toHudLines('ETH long from @MacroDesk is EVIDENCE AGAINST right now.');
+    expect(lines.length).toBe(2);
+    expect(lines[1].split(' ').length).toBeGreaterThan(1);
+    expect(toHudLines('ETH odds: the tool returned no data.')).toEqual(['ETH odds: no data.']);
+    expect(toHudLines('get_polymarket returned no data')).toEqual(['no data']);
+  });
+
+  it('the prompt and the signals tool treat demo cards as signals', () => {
+    expect(ASK_SYSTEM_PROMPT).toMatch(/demo: true.*signals too/i);
+    const tool = buildAskTools(makePort()).find((t) => t.name === 'get_signals')!;
+    expect(tool.inputSchema.required).toEqual([]);
+    expect(tool.description).toMatch(/demo/i);
+  });
+});
