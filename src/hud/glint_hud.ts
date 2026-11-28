@@ -465,7 +465,7 @@ export function describeDraft(draft: SmartDraft): string {
       return `POLYMARKET PAPER ${o?.isBuy ? 'YES' : 'NO'} $${o?.notionalUsd} (no real bet)`;
     case 'GRAM_TRANSFER_AND_TG_REPLY':
       if (o?.venue === 'TRUST_WALLET' && o.payment) return trustPayLine(o.payment);
-      return `TON WALLET LINK ${o?.notionalUsd} (you sign in your wallet)`;
+      return o?.paper ? `TON PAYMENT ${o.notionalUsd} (paper, nothing moves)` : `TON WALLET LINK ${o?.notionalUsd} (you sign in your wallet)`;
     default:
       return 'TELEGRAM REPLY ONLY (no order)';
   }
@@ -488,6 +488,7 @@ export function protectionLine(draft: SmartDraft): string {
   if (o?.venue === 'TRUST_WALLET' && o.payment) {
     // A chat-supplied address is flagged on the gate: the wearer must look at it before signing.
     if (!o.payment.recipient) return 'NO RECIPIENT: set GLINT_TRUST_RECIPIENT_ADDRESS';
+    if (o.paper) return o.payment.recipientSource === 'MESSAGE' ? 'ADDRESS FROM CHAT, check it (paper payment)' : 'TO your configured payee (paper payment)';
     return o.payment.recipientSource === 'MESSAGE'
       ? 'ADDRESS FROM CHAT, check it in Trust Wallet'
       : 'TO your configured payee; you sign in Trust Wallet';
@@ -2886,6 +2887,15 @@ export class GlintHudController {
           (l) => l.length > 0
         ),
         footer: r.status === 'PROTECTION_FAILED' ? hints('TAP CLOSE POSITION NOW', '2x TAP keep open') : back,
+      };
+    }
+    if (r.status === 'PAPER_LOGGED' && (r.trust || r.ton)) {
+      // Payments are paper by default (GLINT_PAYMENT_LINKS=live restores wallet links).
+      const pay = r.trust ?? r.ton!;
+      return {
+        header: `PAPER ONLY | ${r.trust ? 'TRUST WALLET' : 'TON'} PAYMENT (nothing sent)`,
+        lines: [pay.hudLine, tg, 'Logged only; no wallet link, nothing moved.'],
+        footer: back,
       };
     }
     if (r.status === 'PAPER_LOGGED' && r.paper) {

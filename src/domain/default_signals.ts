@@ -293,6 +293,7 @@ export function getInitialHydratedSignals(now = Date.now()): HydratedSignal[] {
     deepLink: '',
     asset: 'USDT',
     linkStatus: 'DEMO',
+    paper: true, // the server default (GLINT_PAYMENT_LINKS unset): payments are logged on paper
   };
 
   const demoMeta = { demo: true, source: 'DEMO_SEED' as const, trackRecord: null, noise: null, invoice: null };

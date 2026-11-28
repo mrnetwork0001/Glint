@@ -2402,6 +2402,10 @@ describe('Trust Wallet on the HUD', () => {
     expect(describeDraft(d)).toBe('PAY 50 USDC (Arbitrum) to 0x1234...5678 via Trust');
     expect(protectionLine(d)).toBe('ADDRESS FROM CHAT, check it in Trust Wallet');
     expect(protectionLine({ ...d, orderSpec: { ...d.orderSpec!, payment: { ...d.orderSpec!.payment!, recipientSource: 'CONFIG' } } })).toBe('TO your configured payee; you sign in Trust Wallet');
+    // A paper payment (the server default) never talks about signing.
+    const paper = { ...d, orderSpec: { ...d.orderSpec!, paper: true } };
+    expect(protectionLine(paper)).toBe('ADDRESS FROM CHAT, check it (paper payment)');
+    expect(protectionLine({ ...paper, orderSpec: { ...paper.orderSpec, payment: { ...paper.orderSpec.payment!, recipientSource: 'CONFIG' } } })).toBe('TO your configured payee (paper payment)');
   });
 
   it('the realtime client subscribes to wallet_received', () => {

@@ -861,7 +861,7 @@ function gateVeto(snap: HudSnapshot): string | null {
 
 /** What a failed check means, in words. */
 const CHECK_FAILURES: Record<string, string> = {
-  VENUE_TESTNET_OR_PAPER_ONLY: 'Only testnet, paper trades or wallet links are allowed',
+  VENUE_TESTNET_OR_PAPER_ONLY: 'Only testnet orders, paper trades and paper payments are allowed',
   PAIRING_SESSION_ACTIVE: 'This device is not paired with Telegram',
   MAX_NOTIONAL_CAP: 'The order size is outside the limits',
   MAX_LEVERAGE_CAP: 'The leverage is over the limit',
@@ -1509,7 +1509,7 @@ function renderOverview(): void {
        <p class="cell__note"><span class="tag ${r.status === 'PROTECTION_FAILED' || r.status === 'PROTECTION_FAILED_CLOSED' ? 'tag--bad' : 'tag--ok'}">${esc(statusLabel(r.status))}</span><span class="mono">${esc(new Date(r.timestamp).toLocaleTimeString())}</span>${
          receipts.length > 1 ? ` · ${receipts.length - 1} earlier` : ''
        }</p>`
-    : `<p class="cell__figure">${quiet('Nothing sent yet')}</p><p class="cell__note">A receipt appears once the server has sent an order, a paper trade, a wallet link or a reply.</p>`;
+    : `<p class="cell__figure">${quiet('Nothing sent yet')}</p><p class="cell__note">A receipt appears once the server has sent an order, a paper trade, a paper payment or a reply.</p>`;
 
   // Services.
   const items = serviceItems();
@@ -2046,7 +2046,7 @@ function gateSecondOpinion(snap: HudSnapshot): { opinion: SecondOpinion; from: s
 
 /** Plain names for the server's safety checks (src/domain/safety_gate.ts ids). */
 const CHECK_NAMES: Record<string, string> = {
-  VENUE_TESTNET_OR_PAPER_ONLY: 'Testnet, paper or wallet link only',
+  VENUE_TESTNET_OR_PAPER_ONLY: 'Testnet or paper only',
   PAIRING_SESSION_ACTIVE: 'Paired with Telegram',
   MAX_NOTIONAL_CAP: 'Order size within limits',
   MAX_LEVERAGE_CAP: 'Leverage within limit',
@@ -2061,8 +2061,8 @@ const CHECK_NAMES: Record<string, string> = {
 const VENUE_NAMES: Record<string, string> = {
   HYPERLIQUID_TESTNET: 'Hyperliquid testnet',
   POLYMARKET_PAPER: 'Polymarket paper trade',
-  GRAM_WALLET_TON: 'TON wallet link, you sign',
-  TRUST_WALLET: 'Trust Wallet link, you sign',
+  GRAM_WALLET_TON: 'TON payment',
+  TRUST_WALLET: 'Trust Wallet payment',
   TELEGRAM_ONLY: 'Telegram reply only',
 };
 
@@ -2085,11 +2085,13 @@ function describeDraftPlain(d: SmartDraft): string {
     case 'GRAM_TRANSFER_AND_TG_REPLY':
       if (o?.venue === 'TRUST_WALLET' && o.payment) {
         const p = o.payment;
-        return `Trust Wallet link for <span class="mono">${esc(p.amount)} ${esc(p.asset)}</span> on ${esc(p.chainLabel)} to <span class="mono" title="${esc(p.recipient ?? '')}">${esc(p.recipient ? shortAddress(p.recipient) : 'no recipient')}</span>${
+        return `${o.paper ? 'Paper Trust Wallet payment of' : 'Trust Wallet link for'} <span class="mono">${esc(p.amount)} ${esc(p.asset)}</span> on ${esc(p.chainLabel)} to <span class="mono" title="${esc(p.recipient ?? '')}">${esc(p.recipient ? shortAddress(p.recipient) : 'no recipient')}</span>${
           p.recipientSource === 'MESSAGE' ? ' <span class="warn">(address from the chat: check it)</span>' : ''
-        }. You sign in Trust Wallet`;
+        }. ${o.paper ? 'Logged only; nothing moves' : 'You sign in Trust Wallet'}`;
       }
-      return `TON payment link for <span class="mono">${esc(o?.notionalUsd)}</span>. You sign in your own wallet`;
+      return o?.paper
+        ? `Paper TON payment of <span class="mono">${esc(o.notionalUsd)}</span>. Logged only; nothing moves`
+        : `TON payment link for <span class="mono">${esc(o?.notionalUsd)}</span>. You sign in your own wallet`;
     default:
       return 'Telegram reply only, no order';
   }
@@ -2622,7 +2624,7 @@ function statusLabel(s: ExecutionReceipt['status']): string {
     PROTECTION_FAILED: 'Stop-loss rejected',
     PROTECTION_FAILED_CLOSED: 'Stop-loss rejected, closed',
     LINK_READY: 'Wallet link ready',
-    PAPER_LOGGED: 'Paper trade logged',
+    PAPER_LOGGED: 'Paper only, logged',
     REPLY_SENT: 'Reply sent',
   };
   return map[s] ?? s;
@@ -2667,7 +2669,7 @@ function renderReceipts(): void {
   if (receipts.length === 0) {
     setHtml(
       'receipts',
-      `<p class="empty">Nothing sent yet. A receipt appears here once the server has sent an order, a paper trade, a wallet link or a reply.</p>${resultsHtml()}`
+      `<p class="empty">Nothing sent yet. A receipt appears here once the server has sent an order, a paper trade, a paper payment or a reply.</p>${resultsHtml()}`
     );
     return;
   }

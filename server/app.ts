@@ -523,6 +523,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return v.valid ? { address: v.address as string, error: null } : { address: null, error: `GLINT_TRUST_RECIPIENT_ADDRESS is invalid: ${v.reason}` };
   })();
   const trustRecipientEnv = trustRecipientCheck.address;
+  // Payments are PAPER by default (hackathon rule: testnet, paper or read-only only). A payment
+  // draft is checked and logged like a Polymarket paper trade, and no wallet link is built, shown
+  // or sent. GLINT_PAYMENT_LINKS=live restores real, wearer-signed Trust Wallet / TON links.
+  const paperPayments = (env.GLINT_PAYMENT_LINKS ?? '').trim().toLowerCase() !== 'live';
   const accountAddress = accountAddressFromEnv(env);
   const agentAddress = agentAddressFromEnv(env);
   /** Telegram user ids allowed to pair and to use the Mini App. Empty = nobody (deny by default). */
@@ -864,6 +868,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       recipientAddress: null,
       linkStatus: 'NO_RECIPIENT',
       hudLine: null,
+      paper: paperPayments,
       error: null,
       trust: {
         chain: t.chain,
@@ -898,7 +903,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return {
       ...base,
       suggestedUsdt: Number(links.amount),
-      deepLink: links.trustLink,
+      deepLink: paperPayments ? '' : links.trustLink,
       recipientAddress: links.address,
       linkStatus: 'READY',
       hudLine: links.hudLine,
@@ -907,7 +912,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         amount: links.amount,
         recipientAddress: links.address,
         recipientSource: trustRecipientEnv ? 'CONFIG' : 'MESSAGE',
-        trustUri: links.trustUri,
+        trustUri: paperPayments ? '' : links.trustUri,
       },
     };
   }
@@ -924,6 +929,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       linkStatus: invoice ? 'NO_RECIPIENT' : 'NO_INVOICE',
       hudLine: null,
       error: null,
+      paper: paperPayments,
     };
     if (!invoice) return base;
     // The operator's configured wallet wins. An address typed in the chat is only a fallback, and the
@@ -941,8 +947,8 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     }
     return {
       ...base,
-      deepLink: links.tonkeeperUrl,
-      tonUri: links.tonUri,
+      deepLink: paperPayments ? '' : links.tonkeeperUrl,
+      tonUri: paperPayments ? '' : links.tonUri,
       recipientAddress: links.address,
       linkStatus: 'READY',
       hudLine: links.hudLine,
@@ -1735,7 +1741,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           return { status: 422, json: { ok: false, error: 'TRUST_LINK_INVALID', message: links.error, safety, draft } };
         }
         let dmDelivered = false;
-        if (telegram && !pairingSession.demo && pairingSession.telegramUserId) {
+        if (!paperPayments && telegram && !pairingSession.demo && pairingSession.telegramUserId) {
           const dm = await telegram.sendReply(pairingSession.telegramUserId, `Glint payment link (Trust Wallet): ${links.hudLine}\n${links.trustLink}`);
           dmDelivered = dm.ok;
           if (!dm.ok) warnings.push(`Trust Wallet link DM failed: ${dm.error}`);
@@ -1751,18 +1757,20 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           recipientAddress: links.address,
           recipientSource: trustRecipientEnv ? 'CONFIG' : 'MESSAGE',
           chainAssumed: tctx.chainAssumed,
-          trustLink: links.trustLink,
-          trustUri: links.trustUri,
+          trustLink: paperPayments ? '' : links.trustLink,
+          trustUri: paperPayments ? '' : links.trustUri,
           hudLine: links.hudLine,
           balanceChecked: check && check.balanceText !== null ? `${check.balanceText} ${check.asset}` : null,
           dmDelivered,
-          note: 'Non-custodial: the transfer only happens when you sign it in Trust Wallet. Glint never holds a key or sends a transaction.',
+          note: paperPayments
+            ? 'PAPER ONLY: the payment was checked and logged; no wallet link was built or sent and nothing moved on any chain.'
+            : 'Non-custodial: the transfer only happens when you sign it in Trust Wallet. Glint never holds a key or sends a transaction.',
         };
         warnings.push(...links.warnings);
         if (!trustRecipientEnv) warnings.push(`RECIPIENT_FROM_MESSAGE: the address came from the Telegram message (${shortEvmAddress(links.address)}); check it before signing.`);
         if (tctx.chainAssumed) warnings.push(`CHAIN_ASSUMED: the message named no chain, so the link pays on ${links.chainLabel}; check it before signing.`);
         if (check && check.balanceUnits === null) warnings.push(`BALANCE_NOT_CHECKED: ${check.unknownReason ?? 'balance unavailable'}`);
-        status = 'LINK_READY';
+        status = paperPayments ? 'PAPER_LOGGED' : 'LINK_READY';
       } else if (draft.actionType === 'GRAM_TRANSFER_AND_TG_REPLY') {
         const gram = rebuilt.gramWallet;
         const recipient = gram.recipientAddress ?? tonRecipientEnv ?? findTonAddressInText(stored.signal.rawText);
@@ -1780,7 +1788,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           return { status: 422, json: { ok: false, error: 'TON_LINK_INVALID', message: links.error, safety, draft } };
         }
         let dmDelivered = false;
-        if (telegram && !pairingSession.demo && pairingSession.telegramUserId) {
+        if (!paperPayments && telegram && !pairingSession.demo && pairingSession.telegramUserId) {
           const dm = await telegram.sendReply(pairingSession.telegramUserId, `Glint payment link: ${links.hudLine}\n${links.tonkeeperUrl}`);
           dmDelivered = dm.ok;
           if (!dm.ok) warnings.push(`TON link DM failed: ${dm.error}`);
@@ -1789,15 +1797,17 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
           asset,
           amount: order!.notionalUsd,
           recipientAddress: links.address,
-          tonUri: links.tonUri,
-          tonkeeperUrl: links.tonkeeperUrl,
+          tonUri: paperPayments ? '' : links.tonUri,
+          tonkeeperUrl: paperPayments ? '' : links.tonkeeperUrl,
           hudLine: links.hudLine,
           dmDelivered,
-          note: 'Non-custodial: the transfer only happens when you sign it in your own TON wallet.',
+          note: paperPayments
+            ? 'PAPER ONLY: the payment was checked and logged; no wallet link was built or sent and nothing moved on any chain.'
+            : 'Non-custodial: the transfer only happens when you sign it in your own TON wallet.',
         };
         warnings.push(...links.warnings);
         if (!tonRecipientEnv) warnings.push(`RECIPIENT_FROM_MESSAGE: the address came from the Telegram message (${links.hudLine}); check it before signing.`);
-        status = 'LINK_READY';
+        status = paperPayments ? 'PAPER_LOGGED' : 'LINK_READY';
       }
 
       // Threaded Telegram reply, only after the action was accepted.

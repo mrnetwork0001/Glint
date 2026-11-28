@@ -223,8 +223,8 @@ function gramDraft(id: 1 | 2 | 3, gram: GramWalletContext, amount: number, sourc
   const prefix = source === 'VOICE_STT' ? 'VOICE: ' : '';
   return {
     id,
-    label: `${prefix}TON wallet link ${amount} ${asset} + TG Reply`,
-    hudLine: `${source === 'VOICE_STT' ? 'VOICE' : `${id}.`} TON PAY: ${amount} ${asset} wallet link${needsAddr} + Reply`,
+    label: gram.paper ? `${prefix}TON payment ${amount} ${asset} (paper) + TG Reply` : `${prefix}TON wallet link ${amount} ${asset} + TG Reply`,
+    hudLine: `${source === 'VOICE_STT' ? 'VOICE' : `${id}.`} TON PAY: ${amount} ${asset} ${gram.paper ? 'paper' : 'wallet link'}${needsAddr} + Reply`,
     actionType: 'GRAM_TRANSFER_AND_TG_REPLY',
     orderSpec: {
       venue: 'GRAM_WALLET_TON',
@@ -236,8 +236,12 @@ function gramDraft(id: 1 | 2 | 3, gram: GramWalletContext, amount: number, sourc
       leverage: 1.0,
       reduceOnly: false,
       estimatedSlippageBps: 0,
+      ...(gram.paper ? { paper: true } : {}),
     },
-    telegramReplyText: `Glint: settling ${amount} ${asset} via TON wallet link (signing on my phone)`,
+    // On paper nothing is signed or sent, so the group reply must not say a transfer is under way.
+    telegramReplyText: gram.paper
+      ? `Glint paper payment (not a real transfer): ${amount} ${asset} logged`
+      : `Glint: settling ${amount} ${asset} via TON wallet link (signing on my phone)`,
     source,
   };
 }
@@ -260,7 +264,7 @@ function trustDraft(id: 1 | 2 | 3, gram: GramWalletContext, amountText: string, 
     : [`${pfx} TRUST PAY ${amountText} ${t.asset} (${t.chainShort}) (no wallet addr)`, `${pfx} TRUST PAY ${amountText} ${t.asset} (no addr)`];
   return {
     id,
-    label: `${source === 'VOICE_STT' ? 'VOICE: ' : ''}Trust Wallet link ${amountText} ${t.asset} on ${t.chainLabel} + TG Reply`,
+    label: `${source === 'VOICE_STT' ? 'VOICE: ' : ''}Trust Wallet ${gram.paper ? 'payment (paper)' : 'link'} ${amountText} ${t.asset} on ${t.chainLabel} + TG Reply`,
     hudLine: candidates.find((c) => c.length <= 50) ?? candidates[candidates.length - 1].slice(0, 50),
     actionType: 'GRAM_TRANSFER_AND_TG_REPLY',
     orderSpec: {
@@ -274,8 +278,11 @@ function trustDraft(id: 1 | 2 | 3, gram: GramWalletContext, amountText: string, 
       reduceOnly: false,
       estimatedSlippageBps: 0,
       payment: { chain: t.chain, chainLabel: t.chainLabel, asset: t.asset, amount: amountText, recipient: t.recipientAddress, recipientSource: t.recipientSource },
+      ...(gram.paper ? { paper: true } : {}),
     },
-    telegramReplyText: `Glint: settling ${amountText} ${t.asset} on ${t.chainLabel} via a Trust Wallet link (signing on my phone)`,
+    telegramReplyText: gram.paper
+      ? `Glint paper payment (not a real transfer): ${amountText} ${t.asset} on ${t.chainLabel} logged`
+      : `Glint: settling ${amountText} ${t.asset} on ${t.chainLabel} via a Trust Wallet link (signing on my phone)`,
     source,
   };
 }

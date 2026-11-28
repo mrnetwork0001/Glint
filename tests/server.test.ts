@@ -628,6 +628,27 @@ describe('POST /api/execute (server-side trust)', () => {
     expect(h.hl.placed).toHaveLength(0);
   });
 
+  it('logs payments as PAPER by default: no link is built, shown or sent to the wearer', async () => {
+    const h = await startHarness({ telegram: true, env: { GLINT_TON_RECIPIENT_ADDRESS: TON_ADDR } });
+    const s = await liveSignal(h, { messageId: 52, text: 'Can you settle 180 USDT for the audit?' });
+    await pairViaTelegram(h);
+    expect(s.gramWallet.deepLink).toBe('');
+    expect(s.gramWallet.tonUri).toBe('');
+    expect(s.gramWallet.paper).toBe(true);
+    // The draft and the group reply say paper: nothing is being signed.
+    expect(s.smartDrafts[2].orderSpec?.paper).toBe(true);
+    expect(s.smartDrafts[2].hudLine).toBe('3. TON PAY: 180 USDT paper + Reply');
+    expect(s.smartDrafts[2].telegramReplyText).toBe('Glint paper payment (not a real transfer): 180 USDT logged');
+    const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3 });
+    expect(r.status).toBe(200);
+    expect(r.data.receipt.status).toBe('PAPER_LOGGED');
+    expect(r.data.receipt.ton).toMatchObject({ tonUri: '', tonkeeperUrl: '', dmDelivered: false });
+    expect(r.data.receipt.ton?.note).toMatch(/^PAPER ONLY/);
+    expect(h.tg!.sent.some((m) => m.text.includes('tonkeeper') || m.text.includes('ton://'))).toBe(false);
+    expect(h.tg!.sent.some((m) => m.text.includes('signing on my phone'))).toBe(false);
+    expect(h.tg!.sent.some((m) => m.text.startsWith('Glint paper payment (not a real transfer): 180 USDT logged'))).toBe(true);
+  });
+
   it('builds a real ton:// link for invoices, or fails honestly without a recipient', async () => {
     const noAddr = await startHarness({ telegram: true });
     const s1 = await liveSignal(noAddr, { messageId: 50, text: 'Can you settle 180 USDT for the audit?' });
@@ -637,7 +658,7 @@ describe('POST /api/execute (server-side trust)', () => {
     expect(fail.status).toBe(409);
     expect(fail.data.error).toBe('TON_RECIPIENT_MISSING');
 
-    const h = await startHarness({ telegram: true, env: { GLINT_TON_RECIPIENT_ADDRESS: TON_ADDR } });
+    const h = await startHarness({ telegram: true, env: { GLINT_TON_RECIPIENT_ADDRESS: TON_ADDR, GLINT_PAYMENT_LINKS: 'live' } });
     const s = await liveSignal(h, { messageId: 51, text: 'Can you settle 180 USDT for the audit?' });
     await pairViaTelegram(h);
     expect(s.gramWallet.linkStatus).toBe('READY');

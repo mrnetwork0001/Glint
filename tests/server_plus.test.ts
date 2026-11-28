@@ -2028,7 +2028,7 @@ describe('Trust Wallet', () => {
 
   it('a payment that names an EVM chain and address becomes a Trust Wallet draft, end to end through preview and execute', async () => {
     const t = fakeTrust([usdcArb(310_000_000n)]);
-    const h = await startHarness({ telegram: true, trustWallet: t.reader });
+    const h = await startHarness({ telegram: true, trustWallet: t.reader, env: { GLINT_PAYMENT_LINKS: 'live' } });
     const s = await trustCard(h, `send 50 USDC on Arbitrum to ${CHAT_PAYEE}`);
     expect(s.invoice).toMatchObject({ amount: 50, asset: 'USDC', trust: { chain: 'arbitrum', chainAssumed: false, address: CHAT_PAYEE } });
     expect(s.gramWallet).toMatchObject({ linkStatus: 'READY', hudLine: 'PAY 50 USDC (Arbitrum) to 0x1234...5678 via Trust' });

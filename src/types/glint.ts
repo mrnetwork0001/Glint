@@ -121,6 +121,12 @@ export interface GramWalletContext {
    * a TON wallet. `deepLink` is then the https://link.trustwallet.com/send link and `asset` is unset.
    */
   trust?: TrustPayContext | null;
+  /**
+   * True when the server logs this payment on paper (the default; GLINT_PAYMENT_LINKS=live turns
+   * it off). `deepLink` and `tonUri` are then empty, and the draft, the gate and the group reply
+   * say "paper" instead of "link".
+   */
+  paper?: boolean;
 }
 
 /** Sender track record attached to the glance card (computed from real candles). */
@@ -191,6 +197,8 @@ export interface OrderSpec {
    * the amount in token units, like the TON draft; the server converts it to USD for the cap.
    */
   payment?: TrustDraftPayment;
+  /** Payment drafts only: true when the payment is logged on paper (no link, nothing signed). Wording only; not part of the fingerprint. */
+  paper?: boolean;
 }
 
 /** The payment a Trust Wallet draft describes (part of its fingerprint). */
