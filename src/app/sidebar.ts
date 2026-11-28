@@ -7,6 +7,7 @@
  *   carries the name and the exact count.
  * - The open/collapsed choice is kept in localStorage; `[` toggles it (never while typing).
  * - Below 1100 px the rail is forced (a 1024 px window gets it); below 900 px the sidebar is hidden and the tab bar takes over.
+ * - The tab bar shows live counts as small badges; More carries the urgent count of the views it lists.
  *
  * Plain DOM, no framework: the markup is written once and patched in place, so focus is never lost.
  */
@@ -73,7 +74,10 @@ export function navMeta(view: ViewId): { index: number; group: string; item: Nav
 }
 
 /** The phone tab bar: home, the three sections used most while wearing the glasses, and More. */
-const TAB_IDS: ViewId[] = ['overview', 'signals', 'safety', 'wallet', 'more'];
+export const TAB_IDS: ViewId[] = ['overview', 'signals', 'safety', 'wallet', 'more'];
+
+/** Views the phone More page lists. Pairing is reached through the account row at its top. */
+export const MORE_IDS: ViewId[] = NAV_ITEMS.filter((i) => !TAB_IDS.includes(i.id)).map((i) => i.id);
 
 export interface NavCount {
   /** Neutral count. */
@@ -90,7 +94,7 @@ export type NavCounts = Partial<Record<ViewId, NavCount>>;
 const STORE_KEY = 'glint.sidebar';
 const WIDE_QUERY = '(min-width: 1100px)';
 
-const MARK = `<svg class="brand__mark" viewBox="0 0 22 14" width="26" height="17" aria-hidden="true" focusable="false">
+export const MARK = `<svg class="brand__mark" viewBox="0 0 22 14" width="26" height="17" aria-hidden="true" focusable="false">
   <rect x="0.75" y="0.75" width="20.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.5" />
   <rect x="12.5" y="4" width="5.5" height="6" class="brand__pixel" />
 </svg>`;
@@ -138,29 +142,33 @@ export function tabbarHtml(): string {
       const it = NAV_ITEMS.find((i) => i.id === id);
       const label = id === 'more' ? 'More' : (it?.short ?? it?.label ?? id);
       return `<a class="tabbar__item" href="${viewHref(id)}" data-nav="${id}">
-        <span class="tabbar__icon">${icon(id as IconName)}<span class="nav__dot" hidden></span></span>
+        <span class="tabbar__icon">${icon(id as IconName)}<span class="nav__dot" hidden></span><span class="nav__badge tabbar__badge" hidden></span></span>
         <span class="tabbar__label">${label}</span>
       </a>`;
     }).join('')}
   </nav>`;
 }
 
-/** Rows of the phone "More" view: every view the tab bar has no room for. */
+/** One row of a phone list: icon in a circle, title, one plain line. The whole row is the link. */
+export function rowHtml(href: string, name: IconName, title: string, about: string, attrs = ''): string {
+  return `<a class="row" href="${href}"${attrs}>
+    <span class="row__icon">${icon(name)}</span>
+    <span class="row__body"><span class="row__title">${title}</span><span class="row__sub">${about}</span></span>
+  </a>`;
+}
+
+/** Rows of the phone "More" view: every view the tab bar has no room for, grouped as in the sidebar. */
 export function moreRowsHtml(): string {
   return NAV_GROUPS.filter((g) => g.label)
     .map((g) => {
-      const items = g.items.filter((i) => !TAB_IDS.includes(i.id));
+      const items = g.items.filter((i) => MORE_IDS.includes(i.id) && i.id !== 'pairing');
       if (!items.length) return '';
-      return `<p class="nav__heading nav__heading--more"><span class="nav__heading-t">${g.label}</span><span class="nav__rule" aria-hidden="true"></span></p>
+      return `<section class="list-group" aria-label="${g.label}">
+        <p class="nav__heading nav__heading--more"><span class="nav__heading-t">${g.label}</span><span class="nav__rule" aria-hidden="true"></span></p>
         <ul class="rows">${items
-          .map(
-            (it) => `<li><a class="row" href="${viewHref(it.id)}" data-nav="${it.id}">
-              <span class="row__icon">${icon(it.id as IconName)}</span>
-              <span class="row__body"><span class="row__title">${it.label}<span class="nav__badge" hidden></span></span><span class="row__sub">${it.about}</span></span>
-              ${icon('chevron', 'row__chev')}
-            </a></li>`
-          )
-          .join('')}</ul>`;
+          .map((it) => `<li>${rowHtml(viewHref(it.id), it.id as IconName, `${it.label}<span class="nav__badge" hidden></span>`, it.about, ` data-nav="${it.id}"`)}</li>`)
+          .join('')}</ul>
+      </section>`;
     })
     .join('');
 }
@@ -176,22 +184,34 @@ function countText(it: NavItem, c: NavCount | undefined): string {
 
 /** Pushes the active view and the live counts into the sidebar, the tab bar and the More list. */
 export function setNavState(active: ViewId, counts: NavCounts): void {
+  // The More tab stands for the views it lists: their urgent count, and a dot when one of them has news.
+  const moreUrgent = MORE_IDS.reduce((n, v) => n + (counts[v]?.urgent ?? 0), 0);
+  const moreFlag = MORE_IDS.some((v) => counts[v]?.flag);
+  const moreCount: NavCount = { urgent: moreUrgent, flag: moreFlag ? 'new' : undefined, flagTone: 'signal' };
   document.querySelectorAll<HTMLAnchorElement>('[data-nav]').forEach((a) => {
     const id = a.dataset.nav as ViewId;
     const it = NAV_ITEMS.find((i) => i.id === id);
-    const c = counts[id];
     const tab = a.classList.contains('tabbar__item');
+    const c = tab && id === 'more' ? moreCount : counts[id];
     // On a phone the views outside the tab bar are reached through More, so More is "current" for them.
     const isActive = id === active || (tab && id === 'more' && !TAB_IDS.includes(active));
     if (isActive) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
-    if (!it) return;
 
-    const extra = countText(it, c);
-    const name = extra ? `${it.label} · ${extra}` : it.label;
-    if (a.classList.contains('nav__item')) {
-      if (a.getAttribute('aria-label') !== name) a.setAttribute('aria-label', name);
-      a.dataset.tip = name;
+    if (it) {
+      const extra = countText(it, c);
+      const name = extra ? `${it.label} · ${extra}` : it.label;
+      if (a.classList.contains('nav__item')) {
+        if (a.getAttribute('aria-label') !== name) a.setAttribute('aria-label', name);
+        a.dataset.tip = name;
+      }
+      if (tab) {
+        const label = extra ? `${it.short ?? it.label} · ${extra}` : (it.short ?? it.label);
+        if (a.getAttribute('aria-label') !== label) a.setAttribute('aria-label', label);
+      }
+    } else if (tab && id === 'more') {
+      const label = moreUrgent ? `More · ${moreUrgent} urgent` : 'More';
+      if (a.getAttribute('aria-label') !== label) a.setAttribute('aria-label', label);
     }
 
     const badge = a.querySelector<HTMLElement>('.nav__badge');

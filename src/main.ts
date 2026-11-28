@@ -46,8 +46,8 @@ import { secondOpinionForSignal } from './domain/second_opinion.ts';
 import { LIQ_METER } from './domain/wallet_view.ts';
 import { isHlTestnetExplorerUrl } from './miniapp/api_types.ts';
 import { icon } from './app/icons.ts';
-import { startRouter, viewHref, type Router, type ViewId } from './app/router.ts';
-import { brandHtml, moreRowsHtml, mountSidebar, navMeta, setNavState, sidebarHtml, tabbarHtml, type NavCounts } from './app/sidebar.ts';
+import { PHONE_QUERY, startRouter, viewHref, type Router, type ViewId } from './app/router.ts';
+import { MARK, brandHtml, moreRowsHtml, mountSidebar, navMeta, rowHtml, setNavState, sidebarHtml, tabbarHtml, type NavCounts } from './app/sidebar.ts';
 import type { ExecutionReceipt, HydratedSignal, PairingSession, SafetyCheckItem, SmartDraft } from './types/glint.ts';
 import type {
   AskAnswer,
@@ -399,6 +399,7 @@ function renderShell(): void {
             </div>
 
             <div class="glasses__body">
+              <p class="sub glasses__phone-label"><span>What the display shows</span></p>
               <ol class="steps" id="flow-steps" aria-label="Where you are in the flow">
                 ${FLOW_STEPS.map((s, i) => `<li><span class="steps__n">${i + 1}</span>${s}</li>`).join('')}
               </ol>
@@ -474,6 +475,7 @@ function renderShell(): void {
                 <h1 class="vhead__title vhead__title--lg" id="overview-title"></h1>
                 <p class="vhead__lede" id="ov-lede"></p>
               </header>
+              <div class="home" id="home"></div>
               <div id="overview"></div>`
             )}
 
@@ -650,11 +652,17 @@ function renderShell(): void {
             ${view(
               'more',
               `${viewHead('more', 'More')}
+              <div class="more__person" id="more-person"></div>
               ${moreRowsHtml()}
-              <div class="more__foot">
-                <div class="side__person" id="more-person"></div>
-                <a class="row row--solo" href="/landing/"><span class="row__icon">${icon('manual')}</span><span class="row__body"><span class="row__title">Operating manual</span><span class="row__sub">How the glasses, the ring and the checks work</span></span>${icon('chevron', 'row__chev')}</a>
-              </div>`
+              <section class="list-group" aria-label="Help">
+                <p class="nav__heading nav__heading--more"><span class="nav__heading-t">Help</span><span class="nav__rule" aria-hidden="true"></span></p>
+                <ul class="rows">
+                  <li>${rowHtml('/landing/', 'manual', 'Operating manual', 'How the glasses, the ring and the checks work')}</li>
+                  <li>${rowHtml('/landing/#safety', 'safety', 'How Glint keeps you safe', 'The checks that run before anything is sent')}</li>
+                </ul>
+              </section>
+              <div class="list-group" id="more-account"></div>
+              <div class="more__foot" id="more-status" role="status" aria-label="Connection and data"></div>`
             )}
           </main>
         </div>
@@ -672,6 +680,23 @@ function renderShell(): void {
   mountSidebar();
 }
 
+/**
+ * On a phone the gesture strip rides with the display in the sticky band at the top, so the display can
+ * be driven from any view; on a wider window it goes back to its place in the glasses column.
+ * The node is moved, not copied, so its listeners and ids stay as they are.
+ */
+function placeGesturePad(): void {
+  const pad = document.querySelector<HTMLElement>('.glasses__block--pad .pad, .glasses__screen > .pad');
+  const screen = document.querySelector<HTMLElement>('.glasses__screen');
+  const home = document.querySelector<HTMLElement>('.glasses__block--pad');
+  if (!pad || !screen || !home) return;
+  if (window.matchMedia(PHONE_QUERY).matches) {
+    if (pad.parentElement !== screen) screen.appendChild(pad);
+  } else if (pad.parentElement !== home) {
+    home.insertBefore(pad, $('mic-status'));
+  }
+}
+
 /** Shows one view and marks it in the navigation. On a user's navigation the page returns to the top. */
 function showView(next: ViewId, userNavigation: boolean): void {
   currentView = next;
@@ -681,6 +706,8 @@ function showView(next: ViewId, userNavigation: boolean): void {
   document.body.dataset.view = next;
   const label = next === 'more' ? 'More' : (navMeta(next).item?.label ?? 'Overview');
   document.title = `${label} · Glint console`;
+  noteSeen();
+  renderHome();
   updateNav();
   if (lastSnap) renderFrameLink(lastSnap);
   if (userNavigation) {
@@ -1172,7 +1199,21 @@ function renderStatus(snap: HudSnapshot | null): void {
        <span class="person__body"><span class="person__name">Not paired</span><span class="person__sub">Nothing can be sent</span></span>
        <a class="person__act" href="${viewHref('pairing')}" data-tip="Pair this device" aria-label="Pair this device">${icon('pairing')}<span class="person__act-t">Pair</span></a>`;
   setHtml('side-person', person);
-  setHtml('more-person', person);
+
+  // Phone More page: the account row at the top, Unpair at the bottom, the link and data mode under it all.
+  setHtml(
+    'more-person',
+    pairing.paired
+      ? `<ul class="rows"><li>${rowHtml(viewHref('pairing'), 'person', esc(handle), `${pairing.demo ? 'Paired, demo' : 'Paired with Telegram'}${pairing.telegramChatTitle ? `, ${esc(pairing.telegramChatTitle)}` : ''}`)}</li></ul>`
+      : `<ul class="rows"><li>${rowHtml(viewHref('pairing'), 'pairing', 'Pair this device', 'Not paired. Nothing can be sent until you pair.', ' data-off')}</li></ul>`
+  );
+  setHtml(
+    'more-account',
+    pairing.paired
+      ? `<ul class="rows"><li><button type="button" class="row" data-unpair><span class="row__icon">${icon('unlink')}</span><span class="row__body"><span class="row__title">Unpair this device</span><span class="row__sub">Signals stay readable. Nothing can be sent until you pair again.</span></span></button></li></ul>`
+      : ''
+  );
+  setHtml('more-status', `<p class="more__chips">${chips}</p><p>Orders go to Hyperliquid testnet. Polymarket actions are paper trades. No real money moves.</p>`);
 }
 
 /* ------------------------- navigation state and overview ------------------- */
@@ -1381,10 +1422,316 @@ function renderOverview(): void {
   );
 }
 
+/* ------------------------------- phone home -------------------------------- */
+
+/**
+ * What the wearer has already looked at in the console, so Home only calls out what is new.
+ * Kept per device (localStorage): a time per kind, everything at or before it counts as seen.
+ */
+type SeenKind = 'signals' | 'price-alerts' | 'wallet';
+const SEEN_KEY = 'glint.seen';
+
+function loadSeen(): Record<SeenKind, number> {
+  const empty = { signals: 0, 'price-alerts': 0, wallet: 0 };
+  try {
+    const v = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '{}') as Partial<Record<SeenKind, unknown>>;
+    return { signals: Number(v.signals) || 0, 'price-alerts': Number(v['price-alerts']) || 0, wallet: Number(v.wallet) || 0 };
+  } catch {
+    return empty;
+  }
+}
+
+let seen = loadSeen();
+
+function markSeen(kind: SeenKind, at: number): void {
+  if (!(at > seen[kind])) return;
+  seen = { ...seen, [kind]: at };
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+  } catch {
+    // Not remembered across reloads; still marked for this session.
+  }
+}
+
+function newestSignalAt(): number {
+  return hud.getSignals().reduce((m, h) => Math.max(m, h.signal.timestamp || 0), 0);
+}
+
+function firedAlerts(): PriceAlert[] {
+  return priceAlerts.filter((a) => a.status === 'TRIGGERED' && a.triggeredAt).sort((a, b) => (b.triggeredAt ?? 0) - (a.triggeredAt ?? 0));
+}
+
+function receivedPayments(): WalletReceivedEvent[] {
+  const list = [...(walletView?.trust?.received ?? [])];
+  const live = lastSnap?.walletReceived;
+  if (live && !list.some((r) => r.id === live.id)) list.unshift(live);
+  return list.sort((a, b) => b.at - a.at);
+}
+
+/** A view the wearer has open counts as read. */
+function noteSeen(): void {
+  if (currentView === 'signals') markSeen('signals', newestSignalAt());
+  if (currentView === 'price-alerts') markSeen('price-alerts', firedAlerts()[0]?.triggeredAt ?? 0);
+  if (currentView === 'wallet') markSeen('wallet', receivedPayments()[0]?.at ?? 0);
+}
+
+function ago(at: number): string {
+  const min = Math.max(0, Math.round((Date.now() - at) / 60_000));
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  return h < 24 ? `${h} h ago` : `on ${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+}
+
+interface HomeButton {
+  label: string;
+  /** A view to open, or an action handled by the click listener (`data-home`). */
+  href?: string;
+  action?: 'retry' | 'seen-signals' | 'seen-price-alerts' | 'seen-wallet';
+}
+
+interface HomeCard {
+  tone: 'act' | 'danger' | 'done' | 'quiet';
+  kicker: string;
+  title: string;
+  body: string;
+  status: string;
+  primary?: HomeButton;
+  secondary?: HomeButton;
+}
+
+/**
+ * The one card at the top of the phone Home: the first rung of the ladder that applies wins.
+ *   1 server unreachable  2 not paired  3 safety check, undo window or sending
+ *   4 a position alert, a fired price alert or a payment not seen yet  5 a new call  6 all clear
+ */
+function homeCard(snap: HudSnapshot | null): HomeCard {
+  const signals = hud.getSignals();
+
+  if (!health && healthError) {
+    return {
+      tone: 'danger',
+      kicker: 'Server',
+      title: 'Glint server not reachable',
+      body: 'Nothing can be read or sent until it answers. Check that the Glint server is running, then retry.',
+      status: 'The server is not answering.',
+      primary: { label: 'Retry', action: 'retry' },
+    };
+  }
+  if (!health) {
+    return { tone: 'quiet', kicker: 'Server', title: 'Connecting to the Glint server', body: 'Reading the signals, the pairing and the services.', status: 'Connecting.' };
+  }
+
+  if (!pairing.paired) {
+    return {
+      tone: 'act',
+      kicker: 'Set up',
+      title: 'Pair this device',
+      body:
+        pairingMode === 'DEMO_BYPASS'
+          ? 'Demo mode, no Telegram bot. Enter the code printed in the server log. Until then signals are readable and nothing can be sent.'
+          : 'Send /pair to the Glint bot in Telegram, then enter the code it gives you. Until then signals are readable and nothing can be sent.',
+      status: 'This device is not paired yet.',
+      primary: { label: 'Enter the code', href: viewHref('pairing') },
+    };
+  }
+
+  if (snap?.phase === 'SAFETY_GATE') {
+    const veto = gateVeto(snap);
+    return veto
+      ? {
+          tone: 'danger',
+          kicker: 'Safety check',
+          title: 'Blocked at the safety check',
+          body: `${esc(vetoText(veto))}. Nothing will be sent. A double tap on the glasses goes back.`,
+          status: 'A draft was stopped by the checks.',
+          primary: { label: 'See the checks', href: viewHref('safety') },
+        }
+      : {
+          tone: 'act',
+          kicker: 'Safety check',
+          title: 'Confirm on your glasses',
+          body: 'A draft passed the checks and waits for you. A tap sends it, with three seconds to undo. A double tap cancels.',
+          status: 'A draft is waiting for your tap.',
+          primary: { label: 'See the checks', href: viewHref('safety') },
+        };
+  }
+  if (snap?.phase === 'UNDO_COUNTDOWN') {
+    return {
+      tone: 'act',
+      kicker: 'Undo window',
+      title: `Undo window: <span class="mono">${snap.countdownRemaining}</span> s`,
+      body: 'A double tap on the glasses stops it. After that it goes to the server.',
+      status: 'An action is about to be sent.',
+      primary: { label: 'See the checks', href: viewHref('safety') },
+    };
+  }
+  if (snap?.phase === 'EXECUTING') {
+    return {
+      tone: 'act',
+      kicker: 'Sending',
+      title: 'Waiting for the server',
+      body: 'The action was sent. The receipt arrives when the venue answers.',
+      status: 'An action is on its way.',
+      primary: { label: 'See the checks', href: viewHref('safety') },
+    };
+  }
+
+  const open = guardianAlerts.filter((a) => !a.resolved);
+  if (open.length) {
+    return {
+      tone: 'danger',
+      kicker: 'Position alert',
+      title: esc(open[0].hudLine),
+      body: `${open[0].kind === 'LIQ_NEAR' ? 'A position is close to its liquidation price.' : 'A position crossed your profit or loss line.'} Raised ${ago(open[0].at)}.${open.length > 1 ? ` ${plural(open.length - 1, 'other alert')} open.` : ''}`,
+      status: `${plural(open.length, 'position alert')} ${open.length === 1 ? 'needs' : 'need'} you.`,
+      primary: { label: 'Open position alerts', href: viewHref('position-alerts') },
+    };
+  }
+  const fired = firedAlerts().filter((a) => (a.triggeredAt ?? 0) > seen['price-alerts']);
+  if (fired.length) {
+    const a = fired[0];
+    return {
+      tone: 'act',
+      kicker: 'Price alert',
+      title: esc(a.hudLine),
+      body: `It fired ${ago(a.triggeredAt ?? Date.now())}${a.triggeredPx ? ` at ${usd(a.triggeredPx)}` : ''}.${fired.length > 1 ? ` ${plural(fired.length - 1, 'other alert')} fired too.` : ''}`,
+      status: `${plural(fired.length, 'price alert')} fired.`,
+      primary: { label: 'Open price alerts', href: viewHref('price-alerts') },
+      secondary: { label: 'Mark as seen', action: 'seen-price-alerts' },
+    };
+  }
+  const paid = receivedPayments().filter((r) => r.at > seen.wallet);
+  if (paid.length) {
+    const r = paid[0];
+    return {
+      tone: 'act',
+      kicker: 'Payment received',
+      title: `<span class="mono">${esc(tokenAmount(r.amount))}</span> ${esc(r.asset)} arrived`,
+      body: `On ${esc(r.chainLabel)}, ${ago(r.at)}. The balance there is now <span class="mono">${esc(tokenAmount(r.newBalance))}</span> ${esc(r.asset)}.`,
+      status: `${plural(paid.length, 'payment')} received.`,
+      primary: { label: 'Open the wallet', href: viewHref('wallet') },
+      secondary: { label: 'Mark as seen', action: 'seen-wallet' },
+    };
+  }
+
+  const fresh = signals.filter((h) => h.signal.timestamp > seen.signals);
+  if (fresh.length) {
+    const h = fresh[0];
+    const v = callVerdictForSignal(h);
+    return {
+      tone: 'act',
+      kicker: `New call · ${esc(h.hyperliquid.coin)}`,
+      title: `New call from ${esc(h.signal.senderHandle)}`,
+      body: `<span class="act__quote">${esc(h.signal.distilledText)}</span>${v ? `<span class="act__why">${verdictTag(v)}<span>${esc(reasonText(v))}</span></span>` : ''}`,
+      status: `${plural(fresh.length, 'new call')} since you last looked.`,
+      primary: { label: 'Open signals', href: viewHref('signals') },
+      secondary: { label: 'Mark as read', action: 'seen-signals' },
+    };
+  }
+
+  const last = signals.reduce<HydratedSignal | null>((m, h) => (!m || h.signal.timestamp > m.signal.timestamp ? h : m), null);
+  return {
+    tone: 'done',
+    kicker: 'All clear',
+    title: 'You’re up to date',
+    body: last
+      ? `Last signal at <span class="mono">${esc(clockLabel(last.signal.timestamp, Date.now()))}</span> from ${esc(last.signal.senderHandle)}. New calls show here and on the glasses.`
+      : 'No signals yet. New calls show here and on the glasses.',
+    status: 'Nothing needs you right now.',
+    secondary: signals.length ? { label: 'Open signals', href: viewHref('signals') } : undefined,
+  };
+}
+
+function homeButton(b: HomeButton, kind: 'solid' | 'outline'): string {
+  const cls = `pill pill--${kind}`;
+  return b.href ? `<a class="${cls}" href="${b.href}">${esc(b.label)}</a>` : `<button type="button" class="${cls}" data-home="${b.action}">${esc(b.label)}</button>`;
+}
+
+function greeting(now: Date): string {
+  const h = now.getHours();
+  return h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+/** Phone Home (inside the Overview view, below 900 px): one action card, the newest calls, then optional cards. */
+function renderHome(): void {
+  if (!$('home')) return;
+  const snap = lastSnap;
+  const now = new Date();
+  const card = homeCard(snap);
+  const signals = hud.getSignals();
+  const handle = pairing.paired ? pairing.telegramHandle.split(' ')[0] : '';
+
+  const head = `<header class="home__head">
+      <div class="home__hello">
+        <p class="eyebrow">${esc(now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
+        <h1 class="home__greet">${greeting(now)}${handle ? `<span class="home__name">${esc(handle)}</span>` : ''}</h1>
+        <p class="home__status">${card.status}</p>
+      </div>
+      <span class="home__mark" aria-hidden="true">${MARK}</span>
+    </header>`;
+
+  const buttons = [card.primary ? homeButton(card.primary, 'solid') : '', card.secondary ? homeButton(card.secondary, 'outline') : ''].join('');
+  const action = `<section class="act act--${card.tone}" aria-labelledby="act-title">
+      <p class="eyebrow act__kicker">${card.kicker}</p>
+      <h2 class="act__title" id="act-title">${card.title}</h2>
+      <p class="act__body">${card.body}</p>
+      ${buttons ? `<div class="act__btns">${buttons}</div>` : ''}
+    </section>`;
+
+  const rows = signals.slice(0, 4);
+  const list = rows.length
+    ? `<section class="home__block" aria-labelledby="home-calls">
+        <h2 class="sub sub--row" id="home-calls"><span>Newest calls</span><a class="sub__meta home__all" href="${viewHref('signals')}">See all ${signals.length}</a></h2>
+        <ul class="rows">${rows
+          .map((h) => {
+            const v = callVerdictForSignal(h);
+            const isNew = h.signal.timestamp > seen.signals;
+            return `<li><a class="row${isNew ? ' row--new' : ''}" href="${viewHref('signals')}">
+              <span class="row__icon row__icon--coin">${esc(h.hyperliquid.coin)}</span>
+              <span class="row__body">
+                <span class="row__title"><span class="row__who">${esc(h.signal.senderHandle)}</span>${v ? verdictTag(v) : ''}</span>
+                <span class="row__sub row__sub--one">${isNew ? '<span class="row__new">New</span>' : ''}${esc(h.signal.distilledText)}</span>
+              </span>
+            </a></li>`;
+          })
+          .join('')}</ul>
+      </section>`
+    : '';
+
+  // Optional cards: only when they have something to say.
+  const w = walletView;
+  const walletCard =
+    w?.status === 'LIVE' && w.accountValueUsd !== null
+      ? `<a class="home-card" href="${viewHref('wallet')}">
+          <span class="eyebrow">Wallet · Hyperliquid testnet</span>
+          <span class="home-card__figure mono">${dollars(w.accountValueUsd)}</span>
+          <span class="home-card__note">${plural(w.positions.length, 'open position')}${
+            w.totalUnrealizedPnlUsd === null ? '' : ` · unrealized <span class="mono ${w.totalUnrealizedPnlUsd > 0 ? 'pos' : w.totalUnrealizedPnlUsd < 0 ? 'neg' : ''}">${signedUsd(w.totalUnrealizedPnlUsd)}</span>`
+          }${w.worstLiqLevel === 'DANGER' ? ` · <span class="err">a position is in the danger zone</span>` : ''}</span>
+        </a>`
+      : '';
+  const active = priceAlerts.filter((a) => a.status === 'ACTIVE');
+  const alertsCard = active.length
+    ? `<a class="home-card" href="${viewHref('price-alerts')}">
+        <span class="eyebrow">Price alerts · ${active.length} active</span>
+        <span class="home-card__lines">${active
+          .slice(0, 3)
+          .map((a) => `<span class="mono">${esc(a.hudLine)}</span>`)
+          .join('')}</span>
+      </a>`
+    : '';
+  const extra = walletCard || alertsCard ? `<div class="home__cards">${walletCard}${alertsCard}</div>` : '';
+
+  setHtml('home', `${head}${action}${list}${extra}`);
+}
+
 /** Everything that summarizes the other views: the overview cells and the navigation badges. */
 function refreshChrome(): void {
   if (!$('overview')) return;
+  noteSeen();
   renderOverview();
+  renderHome();
   updateNav();
 }
 
@@ -2875,6 +3222,17 @@ function bindStaticEvents(): void {
       void unpair();
       return;
     }
+    const home = target.closest<HTMLElement>('[data-home]');
+    if (home) {
+      const act = home.dataset.home;
+      if (act === 'retry') {
+        void loadHealth(true).then(() => loadSignals().catch(() => false)).then(() => refreshChrome());
+      } else if (act === 'seen-signals') markSeen('signals', newestSignalAt());
+      else if (act === 'seen-price-alerts') markSeen('price-alerts', firedAlerts()[0]?.triggeredAt ?? 0);
+      else if (act === 'seen-wallet') markSeen('wallet', receivedPayments()[0]?.at ?? 0);
+      refreshChrome();
+      return;
+    }
     const typed = target.closest<HTMLElement>('[data-typed]');
     if (typed) {
       runTyped(typed.dataset.typed ?? '');
@@ -2939,6 +3297,8 @@ async function cancelAlert(id: string): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   renderShell();
+  placeGesturePad();
+  window.matchMedia(PHONE_QUERY).addEventListener('change', placeGesturePad);
   router = startRouter(showView);
   renderStatus(null);
   renderReceipts();

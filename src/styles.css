@@ -2852,20 +2852,301 @@ tbody th {
   color: var(--text-muted);
 }
 
-.row__chev {
-  color: var(--text-faint);
+.row:focus-visible {
+  outline-offset: -2px;
+}
+
+button.row {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row[data-off] .row__icon {
+  border-style: dashed;
+  color: var(--accent);
+}
+
+.row__icon--coin {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+}
+
+.row--new .row__icon {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.row__who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row__title .tag {
+  flex: none;
+}
+
+.row__sub--one {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row__new {
+  margin-right: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.list-group + .list-group,
+.more__person + .list-group {
+  margin-top: var(--space-2);
 }
 
 .more__foot {
   display: grid;
-  gap: var(--space-3);
-  margin-top: var(--space-6);
+  justify-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-8);
+  font-size: var(--text-xs);
+  text-align: center;
+  color: var(--text-faint);
 }
 
-.more__foot .side__person {
-  padding: var(--space-3) var(--space-4);
+.more__chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+/* Phone Home (the Overview view below 900 px). Hidden on wider windows, which keep the overview cells. */
+.home,
+.glasses__phone-label {
+  display: none;
+}
+
+.home__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.home__hello {
+  min-width: 0;
+}
+
+.home__greet {
+  margin-top: var(--space-2);
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: var(--weight-light);
+  line-height: 1.05;
+  letter-spacing: var(--tracking-heading);
+  color: var(--text-strong);
+}
+
+.home__name {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-lg);
+  letter-spacing: var(--tracking-body);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.home__status {
+  margin-top: var(--space-2);
+  font-size: var(--text-base);
+  color: var(--text-body);
+}
+
+.home__mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-strong);
+}
+
+/* The one action card. A hairline cell; the top rule and the kicker carry the tone. */
+.act {
+  --tone: var(--accent);
+  padding: var(--space-5) var(--space-4) var(--space-4);
   border: 1px solid var(--line);
+  border-top: 2px solid var(--tone);
+  background: var(--surface-raised);
+}
+
+.act--danger {
+  --tone: var(--negative);
+}
+
+.act--done {
+  --tone: var(--positive);
+}
+
+.act--quiet {
+  --tone: var(--line-strong);
+}
+
+.act__kicker {
+  color: var(--tone);
+}
+
+.act--quiet .act__kicker {
+  color: var(--text-muted);
+}
+
+.act__title {
+  margin-top: var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-snug);
+  letter-spacing: var(--tracking-heading);
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.act--done .act__title {
+  color: var(--positive);
+}
+
+.act__body {
+  margin-top: var(--space-2);
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
+.act__quote {
+  display: block;
+  color: var(--text-strong);
+}
+
+.act__why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.act__btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 0 var(--space-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast),
+    transform var(--duration-fast);
+}
+
+.pill:active {
+  transform: scale(0.97);
+}
+
+.pill--solid {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.pill--solid:active {
+  background: var(--accent-hover);
+}
+
+.pill--outline {
+  border-color: var(--line-strong);
+  color: var(--text-strong);
+}
+
+.pill--outline:active {
+  background: var(--surface-raised-2);
+}
+
+.home__block {
+  margin-top: var(--space-8);
+}
+
+.views .home__block .sub {
+  margin-top: 0;
+}
+
+.home__all {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--accent);
+}
+
+.home__cards {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+}
+
+.home-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   min-height: 68px;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  color: var(--text-body);
+  text-decoration: none;
+}
+
+.home-card:active {
+  background: var(--surface-raised);
+}
+
+.home-card__figure {
+  font-size: var(--text-xl);
+  color: var(--text-strong);
+}
+
+.home-card__lines {
+  display: grid;
+  gap: 2px;
+  font-size: 0.8125rem;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 899.98px) {
@@ -2927,26 +3208,65 @@ tbody th {
     display: none;
   }
 
+  /*
+   * Order on a phone: the display band (display and gesture strip, stuck under the top bar), the view,
+   * then the sentence about the frame and the other glasses controls. The band stays compact: the
+   * display scales to the width up to 34rem, so a tablet does not spend half its height on it.
+   */
   .glasses__screen {
     position: sticky;
     top: var(--topbar-h);
     z-index: var(--z-sticky);
-    padding: var(--space-2) var(--view-pad) var(--space-3);
+    order: 0;
+    padding: var(--space-2) var(--view-pad);
     border-bottom: 1px solid var(--line);
     background: var(--surface-page);
   }
 
+  .glasses__screen > * {
+    max-width: 34rem;
+    margin-inline: auto;
+  }
+
   .glasses__bar {
-    padding-bottom: var(--space-2);
+    padding-bottom: var(--space-1);
   }
 
   .bezel {
     padding: 3px;
   }
 
+  .glasses__screen > .pad {
+    margin-top: var(--space-2);
+  }
+
+  .views {
+    order: 1;
+  }
+
   .glasses__body {
-    padding: var(--space-3) var(--view-pad) var(--space-4);
-    border-bottom: 1px solid var(--line);
+    order: 2;
+    padding: var(--space-6) var(--view-pad) calc(var(--tabbar-h) + var(--space-12) + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+  }
+
+  .glasses__phone-label {
+    display: flex;
+  }
+
+  .glasses__toggle .ico {
+    display: none;
+  }
+
+  .glasses__toggle::after {
+    content: "+";
+    font-family: var(--font-mono);
+    font-size: var(--text-base);
+    color: var(--text-muted);
+  }
+
+  .glasses__toggle[aria-expanded="true"]::after {
+    content: "\2212";
   }
 
   .glasses__body > .outcome {
@@ -2970,9 +3290,10 @@ tbody th {
   .pad .pad__btn {
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;
-    gap: 2px;
-    min-height: 4rem;
-    padding: var(--space-2) 2px;
+    align-content: center;
+    gap: 0;
+    min-height: 3rem;
+    padding: var(--space-1) 2px;
     border-bottom: 0;
     border-right: 1px solid var(--line);
     text-align: center;
@@ -2983,7 +3304,7 @@ tbody th {
   }
 
   .pad .pad__glyph {
-    width: 2.75rem;
+    width: 2.25rem;
   }
 
   .pad .pad__name {
@@ -3006,7 +3327,17 @@ tbody th {
   }
 
   .views {
-    padding: var(--space-6) var(--view-pad) calc(var(--tabbar-h) + var(--space-12) + env(safe-area-inset-bottom));
+    padding: var(--space-6) var(--view-pad) var(--space-10);
+  }
+
+  /* The Overview is the phone Home: one action card, the newest calls, then optional cards. */
+  .vhead--overview,
+  #overview {
+    display: none;
+  }
+
+  .home {
+    display: block;
   }
 
   .vhead {
@@ -3026,13 +3357,24 @@ tbody th {
   }
 
   .suggestion {
-    min-height: 2.25rem;
+    min-height: 2.5rem;
   }
 
-  input.input,
-  select.input,
-  textarea.input {
-    font-size: 16px;
+  /* 16 px or more, so iOS Safari does not zoom in on focus. Beats the smaller sizes of .input--cmd and friends. */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .brand--top {
+    min-height: 2.75rem;
+  }
+
+  .disclosure > summary,
+  .opinion > summary {
+    min-height: 2.5rem;
+    align-content: center;
   }
 
   .warning {
@@ -3079,12 +3421,39 @@ tbody th {
   }
 
   .tabbar__icon .ico {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
   }
 
   .tabbar__icon .nav__dot:not([hidden]) {
     display: block;
+  }
+
+  /* A count wins over the dot. Urgent counts are drawn in the danger colour. */
+  .tabbar__icon:has(.tabbar__badge:not([hidden])) .nav__dot:not([hidden]) {
+    display: none;
+  }
+
+  .tabbar__badge {
+    position: absolute;
+    top: -7px;
+    left: calc(100% - 8px);
+    min-width: 1.125rem;
+    height: 1.125rem;
+    padding: 0 4px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--surface-inverse);
+    box-shadow: 0 0 0 2px var(--surface-page);
+    font-size: 0.625rem;
+    font-weight: var(--weight-medium);
+    line-height: 1.125rem;
+    color: var(--text-inverse);
+  }
+
+  .tabbar__badge.nav__badge--urgent {
+    background: var(--negative);
+    color: var(--text-inverse);
   }
 
   .tabbar__label {
@@ -3098,16 +3467,16 @@ tbody th {
     content: "";
     position: absolute;
     top: -1px;
-    left: 26%;
-    right: 26%;
-    height: 2px;
+    left: 22%;
+    right: 22%;
+    height: 3px;
     background: var(--accent);
     transform: scaleX(0);
     transition: transform var(--duration-base) var(--ease-out);
   }
 
   .tabbar__item[aria-current="page"] {
-    color: var(--text-strong);
+    color: var(--accent);
   }
 
   .tabbar__item[aria-current="page"]::before {
