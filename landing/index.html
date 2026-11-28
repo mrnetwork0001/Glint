@@ -109,7 +109,7 @@
             </div>
             <p class="hero__note">
               <span class="tag tag--warn">Testnet</span>
-              <span>Orders go to Hyperliquid testnet. Polymarket actions are paper trades. No real money moves.</span>
+              <span>Orders go to Hyperliquid testnet. Polymarket bets and wallet payments are paper. No real money moves.</span>
             </p>
           </div>
 
@@ -232,7 +232,7 @@
           <header class="sec__head sec__head--row">
             <p class="eyebrow"><b>Stack</b> <i>·</i> Integrations and hosts</p>
             <h2 class="sec__title" id="integrations-title">The services behind each <em>frame.</em></h2>
-            <p class="sec__lede">Every live value on the display comes from one of these public APIs. Orders stay on testnet or paper, and wallet funds move only when you sign in your own wallet.</p>
+            <p class="sec__lede">Every live value on the display comes from one of these public APIs. Orders stay on testnet, bets and payments are paper, and wallet balances are read only.</p>
           </header>
           <ul class="int__grid">
             <li class="int__cell int__cell--wide">
@@ -256,14 +256,14 @@
               <p class="int__role">The closest question and its live odds, from the Gamma and CLOB APIs. A bet is a paper trade.</p>
             </li>
             <li class="int__cell">
-              <p class="cell__n">Wallet <span class="tag">Sign in wallet</span></p>
+              <p class="cell__n">Wallet <span class="tag">Paper</span></p>
               <h3 class="int__name"><span class="int__logo int__logo--ton" aria-hidden="true"></span><a href="https://ton.org" rel="noopener">TON</a></h3>
-              <p class="int__role">Transfer links that open in Tonkeeper or your own TON wallet, and a read-only balance from toncenter.</p>
+              <p class="int__role">Payment requests checked and logged as paper payments, and a read-only balance from toncenter.</p>
             </li>
             <li class="int__cell">
               <p class="cell__n">Wallet <span class="tag">Read only</span></p>
               <h3 class="int__name"><span class="int__logo int__logo--image int__logo--trust" aria-hidden="true"></span><a href="https://trustwallet.com" rel="noopener">Trust Wallet</a></h3>
-              <p class="int__role">Balances read from the four chains below, and send links that you sign in Trust Wallet.</p>
+              <p class="int__role">Balances read from the four chains below, and payments logged on paper with your balance checked first.</p>
             </li>
             <li class="int__cell">
               <p class="cell__n">Model router</p>
@@ -393,7 +393,7 @@
             <ul class="facts">
               <li><strong>Testnet orders only.</strong> The Hyperliquid transport is hard-wired to the testnet, whose funds have no cash value. There is no mainnet switch.</li>
               <li><strong>Paper Polymarket trades.</strong> The odds are live; a bet is recorded as a paper trade and nothing is placed.</li>
-              <li><strong>Wallet links you sign yourself.</strong> A TON payment opens in your own wallet and moves nothing until you sign there.</li>
+              <li><strong>Paper payments.</strong> A TON or Trust Wallet payment is checked and logged; no wallet link is built and nothing moves on any chain.</li>
               <li><strong>The assistant can only read.</strong> Ask Glint and the thread summary have no tool that places, changes or cancels anything.</li>
               <li><strong>Evidence, not advice.</strong> Glint counts the evidence on the card with fixed rules. It does not predict prices, it does not tell you what to trade and it is not financial advice.</li>
             </ul>
@@ -401,7 +401,7 @@
           <div class="plate">
             <p class="plate__bar" id="checks-title"><span><b>Nine checks</b> <i>·</i> Run on the server, in this order</span><span>One failure blocks the action</span></p>
             <ol class="checks" aria-labelledby="checks-title">
-              <li><span class="checks__n">01</span><span class="checks__name">Testnet or paper venue</span><span class="checks__rule">Hyperliquid testnet, a Polymarket paper trade, a TON link you sign, or a Telegram reply.</span><span class="checks__limit">4 venues</span></li>
+              <li><span class="checks__n">01</span><span class="checks__name">Testnet or paper venue</span><span class="checks__rule">Hyperliquid testnet, a Polymarket paper trade, a paper payment, or a Telegram reply.</span><span class="checks__limit">4 venues</span></li>
               <li><span class="checks__n">02</span><span class="checks__name">Paired device</span><span class="checks__rule">The request carries the session token issued when this device was paired.</span><span class="checks__limit">6-digit code</span></li>
               <li><span class="checks__n">03</span><span class="checks__name">Order size</span><span class="checks__rule">Reduce-only closes lower risk and are exempt.</span><span class="checks__limit">$10&ndash;$500</span></li>
               <li><span class="checks__n">04</span><span class="checks__name">Leverage</span><span class="checks__rule">Counts the leverage of a position already open in that coin.</span><span class="checks__limit">&le; 3.0&times;</span></li>
@@ -438,7 +438,7 @@
               <li><span class="start__n">3</span><p><strong>Full guide in the README.</strong> Install, keys, pairing and running on real glasses are in the <a href="https://github.com/mrnetwork0001/Glint#4-quick-start" rel="noopener">quick start</a>.</p></li>
             </ol>
             <dl class="qa">
-              <div><dt>Is it real money?</dt><dd>No. Testnet orders, paper trades and payment links you sign yourself.</dd></div>
+              <div><dt>Is it real money?</dt><dd>No. Testnet orders, paper bets and paper payments. Wallets are read only.</dd></div>
               <div><dt>Do I need the glasses?</dt><dd>No. The same display code runs in the browser and in the Even Hub simulator.</dd></div>
               <div><dt>What needs a key?</dt><dd>Orders, the wallet, Telegram replies and speech. Cards, odds, paper trades, the checks and the undo do not.</dd></div>
             </dl>
@@ -462,8 +462,8 @@
               Glint puts the trade calls from your Telegram groups on Even Realities G2 glasses. Each call
               arrives as one line that says where the evidence points: the caller's graded record, funding,
               Polymarket odds, the day's move and your own position. Act on it with one tap or one sentence:
-              a Hyperliquid testnet order with stop-loss and take-profit, a Polymarket paper trade, a wallet
-              link you sign yourself, or a reply in the thread. Nine server checks and a three-second undo
+              a Hyperliquid testnet order with stop-loss and take-profit, a Polymarket paper trade, a paper
+              payment, or a reply in the thread. Nine server checks and a three-second undo
               stand between every tap and anything being sent.
             </p>
           </div>
@@ -501,7 +501,7 @@
         <div class="footer__base">
           <p class="footer__made">Built for the Even Realities &times; TVM Ventures &times; Daos Hub &ldquo;Heads Up&rdquo; hackathon.</p>
           <p class="footer__fine">
-            Hyperliquid testnet only. Polymarket actions are paper trades. Not financial advice.
+            Hyperliquid testnet only. Bets and payments are paper. Not financial advice.
             Not affiliated with Telegram, Hyperliquid, Polymarket, TON or Even Realities.
           </p>
         </div>
