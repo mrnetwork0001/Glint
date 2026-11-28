@@ -46,7 +46,7 @@ Traders who follow calls in Telegram groups and wear Even Realities G2 glasses w
 
 ### What is real
 
-Shown live with the owner's accounts: a real Telegram message became a card with its evidence line; the safety check passed 9/9; a reply went through the undo and was posted threaded under the message; a Polymarket paper trade was logged at live odds; 0G Compute (Claude Haiku) answered a spoken question from real Trust Wallet balances; every frame runs in the official Even Hub simulator. Hyperliquid testnet orders are implemented (IOC entry with TP/SL, an agent key that cannot withdraw), but no live fill is recorded yet. Polymarket trades are paper; payments are links the wearer signs. 1030 tests pass, network calls mocked.
+Shown live with the owner's accounts: a real Telegram message became a card with its evidence line; the safety check passed 9/9; a reply went through the undo and was posted threaded under the message; a Polymarket paper trade was logged at live odds; 0G Compute (Claude Haiku) answered a spoken question from real Trust Wallet balances; every frame runs in the official Even Hub simulator. One tap on a live call placed a real Hyperliquid testnet order through the same gate: filled 0.0358 ETH at $1,672.9 with a reduce-only take-profit and stop-loss on the book, signed by an agent key that cannot withdraw, and the bot posted the threaded reply with the explorer link (https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2). Polymarket trades are paper; payments are links the wearer signs. 1031 tests pass, network calls mocked.
 
 ### Tracks
 

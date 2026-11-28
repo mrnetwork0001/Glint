@@ -368,7 +368,7 @@ With no bot token the server adds 4 `DEMO` cards (chat id `demo`) and a demo pai
 - **Ask Glint with real models (2026-11-26).** Two questions against the running server's market data, through the 0G Compute router (`claude-haiku-5.5`, about 5.6 s per answer) and through Groq (`openai/gpt-oss-120b`, 1.7 to 4.2 s). Both called the right tools and stayed within three lines. A spot check, not a measurement.
 - **Trust Wallet reader (2026-11-27).** One read of a published Binance exchange hot wallet ([`0xF977…aceC`](https://etherscan.io/address/0xF977814e90dA44bFA03b6295A0616a897441aceC)) over public RPCs answered on all four chains in one parallel read of 284 ms: Ethereum block 26,505,727 (142.297508 USDC and 13,999,999,999.000668 USDT, 6 decimals read from the contracts), Arbitrum block 527,973,459 from ArbSys (0.050059 USDC), Base block 62,911,600 (0 USDC) and BNB Chain block 136,016,823 (200,000,215.03 USDT, 18 decimals read from the contract). Arbitrum's `block.number` turned out to be the Ethereum block, which is why the reader asks ArbSys.
 - **A real call, graded (as of 2026-11-28).** `GET /api/track-record` on the owner's running backend returns one call from the test group, graded `RED` (-1.09% over 4 hours) against Hyperliquid mainnet candles. The same backend reported Telegram polling live, the assistant on 0G Compute and the Trust Wallet reader `LIVE` on all four chains.
-- **First Hyperliquid testnet order: not yet.** The testnet account is waiting for test funds, so no order has been signed with a real agent key. Its explorer link will go here: `<FIRST_LIVE_ORDER_EXPLORER_LINK>`.
+- **First Hyperliquid testnet order, 2026-11-28.** A real Telegram call ("ETH breaking out, longing now") was taken with one tap on draft 1. The server rebuilt the draft from its own mark ($1,671.8), passed all 9 checks, and the agent key signed an isolated 2x order: **filled 0.0358 ETH at $1,672.9** (order id 66089547578), with a reduce-only take-profit at $1,722 (+3%) and stop-loss at $1,646.7 (-1.5%) resting on the book. The bot then posted the threaded reply with the fill and the link. Explorer: [https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb...](https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2). The fill, the two protective orders and the position were checked independently through Hyperliquid's public `userFills`, `frontendOpenOrders` and `clearinghouseState` endpoints.
 
 ## Safety and security model
 
@@ -417,10 +417,9 @@ Limits are the minimum of the hard ceilings, the env values and the Mini App set
 
 ### Not yet verified with real keys
 
-- A Hyperliquid testnet order with a real agent key: signing, TP/SL legs, fill hash, explorer link.
-- The full Telegram round trip including the threaded reply after an execution, and the Mini App behind a tunnel. The read side (message in, card out) ran on 2026-11-26.
-- Ask Glint through the Anthropic API directly (no `ANTHROPIC_API_KEY` has been set), and the thread summary with any live model.
-- Speech to text with a real key, and the TON balance against toncenter with a real address.
+- The Mini App behind a tunnel. (The full Telegram round trip ran on 2026-11-28: a live message became a card, and typed replies, a paper trade and a Hyperliquid order each posted a threaded reply.)
+- Ask Glint through the Anthropic API directly (no `ANTHROPIC_API_KEY` has been set). Through 0G Compute it ran live on 2026-11-28 for questions, a spoken question (Groq Whisper on real audio) and a thread summary.
+- The TON balance against toncenter with a real address.
 - How Trust Wallet renders the pre-filled send screen, and an incoming payment on a live chain (that logic ran against a mocked reader only).
 - Physical G2 glasses. Two things follow what the Even team said and were not measured on a device: that a double tap on an app's first page opens the system exit dialog, and that about 4 to 5 display updates per second is the ceiling over Bluetooth (Glint keeps its text writes to about 4 per second).
 
@@ -572,7 +571,7 @@ The skipped test is an opt-in read against the live Hyperliquid testnet (`HL_LIV
 4. **Build the glasses package.** `npm run pack` runs `vite build`, `evenhub pack app.json dist -o glint.ehpk` and `maticsh-urls .` to check every URL against the whitelist.
 5. **Build the landing page.** `npm run build:site` writes it to `dist-site/` (separate from the glasses package).
 6. **Upload to Even Hub.** `evenhub login`, then `evenhub create glint.ehpk` for the first build or `evenhub upload glint.ehpk` for a new version, and `evenhub promote` to move a version to beta or public.
-7. **First live order.** Fund the testnet account, pair through Telegram, take one call and record the explorer link here: `<FIRST_LIVE_ORDER_EXPLORER_LINK>`.
+7. **First live order.** Done on 2026-11-28: [explorer](https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2) (see What has run live so far).
 
 ## Repository map
 
