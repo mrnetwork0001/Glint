@@ -1,0 +1,66 @@
+# Glint demo film
+
+A 2:19 film made with [Remotion](https://www.remotion.dev) for the judges of the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon: a stranger's trade call lands in a Telegram group, Glint puts it on G2 with one evidence line, one tap goes through nine server checks and a 3-second undo, and a real Hyperliquid testnet order placed from that call is read back from the chain's public API.
+
+Thesis: **See whether the person posting a trade call is any good, on your glasses, before you tap.**
+
+Status: half-scale drafts only (`out/draft-C.mp4`, `out/draft-C-safe.mp4`). The 4K master is not rendered yet; it waits for the owner's go-ahead and for the owner's two Telegram clips (`OWNER_CLIPS.md`).
+
+## Looks
+
+One timeline, four looks, chosen by a prop (`look`):
+
+| Look | What it is | Composition |
+| --- | --- | --- |
+| **C** "Hardware launch" (the owner's choice) | Even's official G2 renders, Glint's real display composited into the lens openings | `Glint` (default) |
+| **S** "C-safe" | Identical shots, timing, camera, light and type, with every Even render replaced by Glint's own glasses drawing (the landing page's line drawing) | `GlintSafe` |
+| A "Dark glass", B "Kinetic editorial" | The style samples from the first round | `StyleA`, `StyleB` (opening only) |
+
+**C uses official Even Realities renders pending written permission.** No press kit or media grant was found, and Even's Terms of Service say: "You shall not, without prior authorization from Even Realities, publicly display, exhibit, perform, or distribute any materials belonging to the Even Realities Services in any place or platform open to the public." Publish C only after Even or the organisers say yes in writing; otherwise publish S. Sources: `public/brand/even/SOURCES.md`.
+
+## What is real
+
+- **The Hyperliquid testnet order (scene "fill").** Every figure is read back into `data/proof.json` by `scripts/proof.mjs` (read-only, last read 2026-11-28 07:16 UTC) from Hyperliquid's public testnet info API (`userFills`, `frontendOpenOrders`, `clearinghouseState`, `orderStatus` for `0xcd0a2370f2dc12c1802707b7d9ab3fec891e3c02`) and the testnet explorer API (`userDetails`): tx `0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2`, block 791,404,745, filled at 06:35:51 UTC on 2026-11-28, order id 66089547578, LONG 0.0358 ETH at $1,672.9, isolated 2x, reduce-only take-profit $1,722 (oid 66089547579) and stop-loss $1,646.7 (oid 66089547580) resting, agent key `0xE34e…996D`. The call was "ETH breaking out, longing now" by @mr_network001 in the owner's "Glint Testing" group at 05:55 UTC; the server mark was $1,671.8 and the safety summary "RISK PASS: 9/9 CHECKS" (from the running backend's `/api/executions`). The open ETH position was left open. The explorer's tx page answered "invalid block height" from its own backend before Hyperliquid's 08:00-08:20 UTC testnet upgrade; it served again afterwards and was recorded at 08:47 UTC (`explorer_tx`: hash, block 791404745, Long ETH 0.0358 at limit 1,675.9, the two reduce-only legs; the page prints local time, 07:35:51 UTC+1).
+- **The glasses display.** Every green frame is a real capture of Glint running in the official Even Hub simulator 0.9.5 (`GET /api/screenshot/glasses`, 576 x 288, sampled about 10 times a second by `scripts/glasses.mjs`, ring input through `POST /api/input`), with the backend paired to the owner's Telegram session, on 2026-11-28 07:02-07:03 UTC: the real ETH call card (12/12, `EVIDENCE AGAINST: funding against you, 24h -5.5%`), drafts and the safety gate on the newest live call (`SERVER: RISK PASS: 9/9 CHECKS`, then cancelled), the 3 s undo on a reply draft (`SENDING IN 3..`, then `UNDONE - NOTHING WAS SENT`), and the wallet frame (`ETH LONG 0.0358 ... LIQ [##########] 48.9%`, Trust Wallet on four chains).
+- **In-lens composites (looks C and S).** A composite of the official Even G2 front render (look C) or Glint's own line drawing (look S) and the real display captures above: the frame is masked to each lens opening (traced from the render's alpha channel by `scripts/lensmask.mjs`), placed in the upper-middle of the lens with a slight perspective, a phosphor glow kept inside the lens and a faint reflection. It shows what the wearer reads, not a photograph of the glasses running Glint. The G2 display size (576 x 288 per eye, green) is from Even's docs (hub.evenrealities.com/docs/build/display).
+- **The console and landing page.** Recorded from the local build (http://127.0.0.1:5173, no hosted deployment) in headless Chrome at 1600 x 900, device scale 2, on 2026-11-28 07:27-07:29 UTC, with the paired session injected at runtime (never stored or shown): the landing hero, the Signals view, Receipts (the FILLED order and the earlier reply), Wallet, Ask Glint (a real answer from 0G Compute, `claude-haiku-5.5`: "ETH LONG 0.0358, entry 1672.90 ...") and a price alert set from the typed command box. The Ask question and the price alert were typed in the console, not spoken; the film says "typed" on screen.
+- **The evidence factors and records.** The ETH call's five factors, its size line (`SIZE $60 = 0.25x | unproven caller`) and the sender record (@mr_network001: 0 of 1 graded calls green, -1.09% over 4 h) are from the backend's `/api/signals` and `/api/track-record`, read 2026-11-28 07:16 UTC. Prices on the factor rows move; the row text is as read then.
+- **Telegram on the phone.** Placeholders until the owner records `tg-call-and-fill` and `tg-leaderboard` (`OWNER_CLIPS.md`); the reply text the first clip will show is the bot's real reply (`/api/executions`, message 36 in reply to 13).
+- **What is real vs paper, said once in the film:** orders are Hyperliquid testnet, Polymarket trades are paper, payments are links the user signs.
+- **Numbers.** 1,031 passing tests in 24 files (1 opt-in live test skipped) from `npx vitest run` on 2026-11-28 08:42 UTC; 9 checks, 3 s undo, $250 / 2x / 25 bps effective limits from `/api/health`.
+- **Logos.** Glint's mark redrawn from `landing/index.html`; Even Realities, Telegram, Hyperliquid (with the ™ its kit requires), Polymarket, TON, Trust Wallet (own colours), 0G, Ethereum, Arbitrum, Base, BNB Chain, TVM Ventures and Daos Hub are the files and rules in `landing/logos/SOURCES.md`, one-colour marks drawn white through a mask. Claude/Anthropic, Groq and OpenAI appear as names in type only.
+- **Narration, music and sound.** ElevenLabs: narrator Alice (`Xb7hH8MSUJpSbSDYk0k2`, `eleven_multilingual_v2`, each line normalised to -16 LUFS), score from ElevenLabs Music, 14 effects from ElevenLabs sound generation.
+
+### Writes made while filming (all 2026-11-28, UTC)
+
+| Time | What | Effect |
+| --- | --- | --- |
+| 07:02:39-07:03:27 | Simulator: drafts and the safety gate on the SOL call, then double tap (cancel); the 3 s undo on a reply draft, undone after about 1.3 s; menu and wallet | Nothing sent (still 2 executions afterwards) |
+| about 07:13, 07:26, 07:28 | Ask Glint "How is my ETH?" (read-only tools) | Three answers, nothing else |
+| about 07:13, 07:26, 07:29 | Price alert "ETH above $1,700" set, then cancelled within about 15 s | 0 alerts active afterwards |
+
+No Telegram message, order, close, paper trade or payment link was sent by the film's scripts. (The earlier read-only capture passes were repeated twice to get full-resolution frames.)
+
+## Build it
+
+The ElevenLabs key is read at runtime from `/Users/mrnetwork/.config/elevenlabs/.env` (`scripts/env.mjs`) and never stored here. The backend (`npm run dev:server`), the web app (`npm run dev:web`) and the Even Hub simulator must be running for captures.
+
+```
+npm install
+npm run proof                                   # data/proof.json from Hyperliquid testnet + the backend (read-only)
+npm run vo && npm run music && npm run sfx && npm run timing
+SIM=http://127.0.0.1:9899 ONLY=g_act,g_undo,g_wallet,g_eth,g_idle npm run glasses   # simulator frames
+GLINT_TOKEN_FILE=<token file> ONLY=landing,c_signals,c_receipts,c_wallet,c_ask,c_alert npm run capture
+npm run encode
+node scripts/lensmask.mjs                       # lens masks from the official render (look C)
+npm run studio                                  # preview
+npm run draft                                   # half-scale check render (look C)
+npx remotion render src/index.ts GlintSafe out/draft-C-safe.mp4 --scale 0.5 --crf 24   # C-safe
+COMP=Glint SHEET=1 npm run stills -- scenes     # one still per scene + contact sheet
+npm run owner -- tg-call-and-fill 3 7           # swap in an owner clip (OWNER_CLIPS.md)
+npm run render4k && npm run finish             # 4K master (look C), -14 LUFS / -1 dBTP
+```
+
+Switch looks: the `Glint` composition renders C, `GlintSafe` renders C-safe; for any other look pass a prop, for example `npx remotion render src/index.ts Glint out/x.mp4 --props='{"look":"S"}'`. Switch the narrator: change `voices.narrator` (`name`, `id`) in `script.json` (alternatives are listed there), then `npm run vo && npm run timing`.
+
+The simulator was driven through a same-origin helper page (`scripts/sim-shim.html`) that stores the session token from the URL hash in the simulator's localStorage, then opens the app; the token is never written to disk. `capture.mjs` and `glasses.mjs` refuse to run without `ONLY=`, so no step repeats by accident.

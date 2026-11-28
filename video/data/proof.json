@@ -1,0 +1,269 @@
+{
+ "readAtISO": "2026-11-28T07:16:41.987Z",
+ "sources": {
+  "hyperliquid": "https://api.hyperliquid-testnet.xyz/info",
+  "backend": "http://127.0.0.1:8787",
+  "explorerApi": "https://rpc.hyperliquid-testnet.xyz/explorer (userDetails)",
+  "explorer": "https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2",
+  "explorerAccount": "https://app.hyperliquid-testnet.xyz/explorer/address/0xcd0a2370f2dc12c1802707b7d9ab3fec891e3c02"
+ },
+ "network": "Hyperliquid testnet",
+ "order": {
+  "tx": "0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2",
+  "oid": 66089547578,
+  "account": "0xcd0a2370f2dc12c1802707b7d9ab3fec891e3c02",
+  "agent": "0xE34e2105C85F678C4c9F32C637A4B1e7491e996D",
+  "coin": "ETH",
+  "side": "LONG",
+  "filledSz": 0.0358,
+  "avgPx": 1672.9,
+  "fillTimeISO": "2026-11-28T06:35:51.105Z",
+  "fee": 0.02695,
+  "block": 791404745,
+  "explorerTimeISO": "2026-11-28T06:35:51.105Z",
+  "grouping": "normalTpsl",
+  "orderStatus": "filled",
+  "leverage": {
+   "type": "isolated",
+   "value": 2,
+   "rawUsd": "-29.987287"
+  },
+  "takeProfit": {
+   "oid": 66089547579,
+   "triggerPx": 1722,
+   "orderType": "Take Profit Market",
+   "reduceOnly": true,
+   "sz": 0.0358
+  },
+  "stopLoss": {
+   "oid": 66089547580,
+   "triggerPx": 1646.7,
+   "orderType": "Stop Market",
+   "reduceOnly": true,
+   "sz": 0.0358
+  }
+ },
+ "position": {
+  "szi": 0.0358,
+  "entryPx": 1672.9,
+  "positionValue": 59.6249,
+  "unrealizedPnl": -0.26492,
+  "liquidationPx": 854.7282806978,
+  "leverage": {
+   "type": "isolated",
+   "value": 2,
+   "rawUsd": "-29.987287"
+  },
+  "marginUsed": 29.637613
+ },
+ "accountValue": 998.674803,
+ "glint": {
+  "executionId": "exe_1795847748583_1fe006",
+  "timeISO": "2026-11-28T06:35:52.102Z",
+  "serverMarkPx": 1671.8,
+  "notionalUsd": 60,
+  "safetySummary": "RISK PASS: 9/9 CHECKS | 2.0x <= 2.0x | $60 | SERVER MARK",
+  "checks": [
+   {
+    "id": "VENUE_TESTNET_OR_PAPER_ONLY",
+    "passed": true,
+    "detail": "Venue HYPERLIQUID_TESTNET is testnet/paper/non-custodial"
+   },
+   {
+    "id": "PAIRING_SESSION_ACTIVE",
+    "passed": true,
+    "detail": "Paired as @mr_network001"
+   },
+   {
+    "id": "MAX_NOTIONAL_CAP",
+    "passed": true,
+    "detail": "$60 <= $250 cap"
+   },
+   {
+    "id": "MAX_LEVERAGE_CAP",
+    "passed": true,
+    "detail": "2.0x <= 2.0x cap"
+   },
+   {
+    "id": "PRICE_SANITY_BAND",
+    "passed": true,
+    "detail": "Limit $1676 within 0.25% of server mark $1671.8"
+   },
+   {
+    "id": "SLIPPAGE_GUARD",
+    "passed": true,
+    "detail": "25 bps <= 25 bps limit"
+   },
+   {
+    "id": "PROTECTIVE_TPSL_ATTACHED",
+    "passed": true,
+    "detail": "TP +3% / SL -1.5% attached"
+   },
+   {
+    "id": "DUPLICATE_REPLAY_GUARD",
+    "passed": true,
+    "detail": "Key -5550827233:13:AI_PRESET:HL_ORDER_AND_TG_REPLY:1:ETH:B:60 is fresh"
+   },
+   {
+    "id": "TELEGRAM_REPLY_SANITY",
+    "passed": true,
+    "detail": "Reply (77 chars) ready for Glint Testing"
+   }
+  ],
+  "telegram": {
+   "delivered": true,
+   "chat": "Glint Testing",
+   "messageId": 36,
+   "replyTo": 13,
+   "text": "Glint: going LONG $60 ETH-PERP on Hyperliquid testnet (2x, TP +3% / SL -1.5%)\nFilled 0.0358 ETH @ $1672.9 | oid 66089547578\nTP $1722 / SL $1646.7\nhttps://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2"
+  },
+  "call": {
+   "text": "ETH breaking out, longing now",
+   "sender": "@mr_network001",
+   "chat": "Glint Testing",
+   "timeISO": "2026-11-28T05:55:45.000Z"
+  }
+ },
+ "card": {
+  "verdictHud": "2ND: AGAINST | funding vs you | 24h -5.8%",
+  "verdict": "AGAINST",
+  "factors": [
+   {
+    "id": "CALLER",
+    "stance": "NA",
+    "short": "caller unproven",
+    "detail": "Caller has 1 graded call over 30 days; the record counts from 5."
+   },
+   {
+    "id": "FUNDING",
+    "stance": "AGAINST",
+    "short": "funding vs you",
+    "detail": "Funding is +4.457 bp per hour (about 390% a year, longs pay shorts): a LONG pays to hold, on the crowded side."
+   },
+   {
+    "id": "ODDS",
+    "stance": "FOR",
+    "short": "odds 23.5c",
+    "detail": "Polymarket prices \"Will Ethereum dip to $1,250 by December 31, 2026?\" at 23.5c YES. YES is bearish for ETH, so the market gives the LONG side 76.5%: it leans with you."
+   },
+   {
+    "id": "MOMENTUM",
+    "stance": "AGAINST",
+    "short": "24h -5.8%",
+    "detail": "ETH is -5.8% over 24h: momentum is against a LONG."
+   },
+   {
+    "id": "POSITION",
+    "stance": "NEUTRAL",
+    "short": "adds to LONG",
+    "detail": "You already hold a LONG ETH position: this adds to it."
+   }
+  ],
+  "sizing": {
+   "tier": "UNPROVEN",
+   "multiplier": 0.25,
+   "notionalUsd": 60,
+   "hudLine": "SIZE $60 = 0.25x | unproven caller (1 graded)"
+  },
+  "polymarket": {
+   "question": "Will Ethereum dip to $1,250 by December 31, 2026?",
+   "yesPriceCents": 23.5
+  },
+  "markPx": 1665.5,
+  "change24hPct": -5.76
+ },
+ "otherExecutions": [
+  {
+   "timeISO": "2026-11-28T06:22:13.263Z",
+   "actionType": "TG_REPLY_ONLY",
+   "status": "REPLY_SENT",
+   "text": "Glint test from the audit, please ignore"
+  }
+ ],
+ "trackRecord": [
+  {
+   "sender": "@mr_network001",
+   "senderId": "id:5167550420",
+   "green": 0,
+   "red": 1,
+   "total": 1,
+   "pending": 5,
+   "winRatePct": 0,
+   "avgMovePct": -1.09,
+   "windowDays": 30,
+   "hudLabel": "@mr_network001 0/1 green 30d"
+  },
+  {
+   "sender": "@ifeanyichukwuonwo",
+   "senderId": "id:8719222235",
+   "green": 0,
+   "red": 0,
+   "total": 0,
+   "pending": 3,
+   "winRatePct": null,
+   "avgMovePct": null,
+   "windowDays": 30,
+   "hudLabel": "@ifeanyichukwuon~ new sender"
+  }
+ ],
+ "wallet": {
+  "trust": {
+   "status": "LIVE",
+   "chains": [
+    {
+     "chain": "Ethereum",
+     "status": "LIVE",
+     "blockNumber": 26512171,
+     "usd": 0.05
+    },
+    {
+     "chain": "Arbitrum",
+     "status": "LIVE",
+     "blockNumber": 528223099,
+     "usd": 0.13
+    },
+    {
+     "chain": "Base",
+     "status": "LIVE",
+     "blockNumber": 63299121,
+     "usd": 5.6
+    },
+    {
+     "chain": "BNB Chain",
+     "status": "LIVE",
+     "blockNumber": 136188917,
+     "usd": 1.05
+    }
+   ]
+  }
+ },
+ "health": {
+  "telegram": "polling",
+  "bot": "Glint001_bot",
+  "assistant": {
+   "provider": "ZEROG",
+   "model": "claude-haiku-5.5",
+   "configured": true
+  },
+  "limits": {
+   "ceilings": {
+    "maxNotionalUsd": 500,
+    "maxLeverage": 3,
+    "maxSlippageBps": 35
+   },
+   "effective": {
+    "maxNotionalUsd": 250,
+    "maxLeverage": 2,
+    "maxPriceDeviationPct": 1.5,
+    "maxSlippageBps": 25,
+    "replayCooldownMs": 30000,
+    "minHlNotionalUsd": 10
+   },
+   "orderProtection": {
+    "takeProfitPct": 3,
+    "stopLossPct": 1.5
+   }
+  },
+  "polymarket": "read-only odds; trades are PAPER"
+ }
+}

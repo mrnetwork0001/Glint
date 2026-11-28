@@ -1,0 +1,44 @@
+{
+  "name": "glint-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "draft": "remotion render src/index.ts Glint out/draft.mp4 --scale 0.5 --crf 24 --concurrency 8",
+    "render4k": "remotion render src/index.ts Glint out/glint-demo-4k-raw.mp4 --scale 2 --image-format jpeg --jpeg-quality 95 --codec h264 --crf 14 --x264-preset medium --pixel-format yuv420p --audio-codec aac --audio-bitrate 320k --concurrency 8",
+    "finish": "node scripts/finish.mjs out/glint-demo-4k-raw.mp4 out/glint-demo-4k.mp4",
+    "1080p": "ffmpeg -y -i out/glint-demo-4k.mp4 -vf scale=1920:1080:flags=lanczos -c:v libx264 -crf 16 -preset medium -pix_fmt yuv420p -c:a copy -movflags +faststart out/glint-demo-1080p.mp4",
+    "poster": "remotion still src/index.ts Poster out/glint-thumbnail.png && ffmpeg -y -loglevel error -i out/glint-thumbnail.png -q:v 3 out/glint-thumbnail.jpg",
+    "typecheck": "tsc --noEmit",
+    "voices": "node scripts/voices.mjs",
+    "vo": "node scripts/voiceover.mjs",
+    "vocheck": "node scripts/vocheck.mjs",
+    "sfx": "node scripts/sfx.mjs",
+    "music": "node scripts/music.mjs",
+    "timing": "node scripts/timing.mjs",
+    "proof": "node scripts/proof.mjs",
+    "capture": "node scripts/capture.mjs",
+    "glasses": "node scripts/glasses.mjs",
+    "encode": "node scripts/encode.mjs",
+    "owner": "node scripts/owner.mjs",
+    "stills": "node scripts/stills.mjs",
+    "contact": "node scripts/contact.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.530",
+    "@remotion/media-utils": "4.0.530",
+    "@remotion/paths": "4.0.530",
+    "@remotion/shapes": "4.0.530",
+    "@remotion/transitions": "4.0.530",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "remotion": "4.0.530"
+  },
+  "devDependencies": {
+    "@remotion/bundler": "4.0.530",
+    "@remotion/renderer": "4.0.530",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.6.0"
+  }
+}

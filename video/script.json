@@ -1,0 +1,169 @@
+{
+  "title": "Glint: is the caller any good? On your glasses, before you tap.",
+  "model": "eleven_multilingual_v2",
+  "voices": {
+    "narrator": {
+      "name": "Alice",
+      "id": "Xb7hH8MSUJpSbSDYk0k2",
+      "settings": {
+        "stability": 0.55,
+        "similarity_boost": 0.8,
+        "style": 0.2,
+        "use_speaker_boost": true,
+        "speed": 1.0
+      }
+    }
+  },
+  "alternatives": [
+    {
+      "name": "Daniel",
+      "id": "onwK4e9ZLuTAKqWW03F9",
+      "why": "Steady British broadcaster: the most neutral, newsroom-precise read."
+    },
+    {
+      "name": "Eric",
+      "id": "cjVigY5qzO86Huf0OWal",
+      "why": "Smooth, trustworthy American male: warmer, more product-launch."
+    },
+    {
+      "name": "Lily",
+      "id": "pFZP5JQG7iQjIQuC4Bku",
+      "why": "Velvety British female: slower and more premium, suits the hardware look."
+    }
+  ],
+  "scenes": [
+    {
+      "id": "open",
+      "seconds": 7.2,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "Early this morning, a call lands in a Telegram group. ETH breaking out, longing now."
+        }
+      ]
+    },
+    {
+      "id": "problem",
+      "seconds": 7.6,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "Who sent it? Have they ever been right? Checking means your phone, and acting fast on a stranger is risky."
+        }
+      ]
+    },
+    {
+      "id": "turn",
+      "seconds": 8.7,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "Glint. See whether the person posting a trade call is any good, on your glasses, before you tap."
+        }
+      ]
+    },
+    {
+      "id": "glance",
+      "seconds": 9.0,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "The call arrives on Even Realities G2 as three lines: the evidence, the message, and the live price with your position."
+        }
+      ]
+    },
+    {
+      "id": "record",
+      "seconds": 14.7,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "The evidence weighs the caller's record, funding, Polymarket odds and the day's move. Every call is graded four hours later, so every sender earns a record. Glint describes the evidence. It never tells you what to trade.",
+          "say": "The evidence weighs the caller's record, funding, Poly-market odds and the day's move. Every call is graded four hours later, so every sender earns a record. Glint describes the evidence. It never tells you what to trade."
+        }
+      ]
+    },
+    {
+      "id": "act",
+      "seconds": 12.2,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "One tap opens three drafts. The next is the safety check: the server rebuilds the order and runs nine checks. Then three seconds to undo. Double tap, and nothing is sent."
+        }
+      ]
+    },
+    {
+      "id": "fill",
+      "seconds": 15.9,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "This morning, one tap on that call placed a real order on Hyperliquid testnet. Filled at sixteen seventy-two point nine, with a take-profit and a stop-loss resting on the book. The bot posted the fill in the thread.",
+          "say": "This morning, one tap on that call placed a real order on Hyper-liquid testnet. Filled at sixteen seventy-two point nine, with a take-profit and a stop-loss resting on the book. The bot posted the fill in the thread."
+        }
+      ]
+    },
+    {
+      "id": "voice",
+      "seconds": 10.3,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "Ask in plain words. A model answers in three lines from read-only tools, with no way to trade. One sentence sets a price alert."
+        }
+      ]
+    },
+    {
+      "id": "wallet",
+      "seconds": 8.7,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "Wallet shows the testnet position with its liquidation meter, and Trust Wallet on four chains, read from a public address."
+        }
+      ]
+    },
+    {
+      "id": "group",
+      "seconds": 8.2,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "And the group sees it too. Slash record and slash leaderboard give every member the same graded numbers."
+        }
+      ]
+    },
+    {
+      "id": "stack",
+      "seconds": 17.1,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "Under the hood: Telegram in, Hyperliquid and Polymarket for prices and odds, Trust Wallet and TON for payments, zero-G for answers. Orders are testnet, bets are paper, payments are links you sign. The trading key cannot withdraw.",
+          "say": "Under the hood: Telegram in, Hyper-liquid and Poly-market for prices and odds, Trust Wallet and ton for payments, zero-G for answers. Orders are testnet, bets are paper, payments are links you sign. The trading key cannot withdraw."
+        }
+      ]
+    },
+    {
+      "id": "unique",
+      "seconds": 10.9,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "What makes it different: a record for every caller, earned in the open. One line, not a dashboard. And nine server checks before anything leaves your glasses."
+        }
+      ]
+    },
+    {
+      "id": "close",
+      "seconds": 7.2,
+      "lines": [
+        {
+          "voice": "narrator",
+          "text": "Glint. Is the caller any good? Know before you tap."
+        }
+      ]
+    }
+  ]
+}

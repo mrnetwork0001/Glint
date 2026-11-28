@@ -1,0 +1,27 @@
+TITLE
+Glint: is the caller any good? Know before you tap. (Even Realities G2, Heads Up hackathon)
+
+DESCRIPTION
+A trade call lands in your Telegram group. Glint puts it on your Even Realities G2 glasses in three lines, with one evidence line built from the caller's graded record, Hyperliquid funding, Polymarket odds and the day's move. One tap or one sentence turns it into a Hyperliquid testnet order, a Polymarket paper trade, a payment link you sign yourself, or a threaded Telegram reply, after nine server-side checks and a 3-second undo. Glint describes the evidence; it never tells you what to trade.
+
+Built for the Heads Up hackathon by Even Realities, TVM Ventures and Daos Hub.
+
+The real order in the film (Hyperliquid testnet, 2026-11-28 06:35:51 UTC, from a live Telegram call through the glasses flow): filled 0.0358 ETH at $1,672.9, isolated 2x, reduce-only take-profit $1,722 and stop-loss $1,646.7 resting.
+Tx: https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2
+Account: https://app.hyperliquid-testnet.xyz/explorer/address/0xcd0a2370f2dc12c1802707b7d9ab3fec891e3c02
+
+Orders are Hyperliquid testnet, Polymarket trades are paper, payments are links you sign. Not financial advice.
+Recorded from the local build (no hosted deployment) and the official Even Hub simulator 0.9.5.
+Code: https://github.com/mrnetwork0001/Glint
+
+CHAPTERS
+0:00 A call lands
+0:14 Glint
+0:23 The call on G2
+0:32 The evidence line
+0:47 One tap, nine checks, undo
+0:59 A real Hyperliquid testnet order
+1:15 Ask and price alerts
+1:25 Wallet and the group
+1:42 Under the hood
+2:00 What makes it different

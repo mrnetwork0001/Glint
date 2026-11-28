@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>glint film shim</title>
+<script>
+// Film capture helper: stores the session token passed in the URL hash in this origin's
+// localStorage (the key the app reads), clears the hash, then opens the app. Nothing is kept on disk.
+const t = location.hash.slice(1);
+if (t) localStorage.setItem('glint.sessionToken', t);
+history.replaceState(null, '', location.pathname);
+location.replace('/');
+</script>

@@ -7,3 +7,16 @@ dist/
 coverage/
 data/
 dist-site/
+
+# Demo film (video/): sources are committed; renders, recordings and caches are not.
+video/node_modules/
+video/out/
+video/.cache/
+video/public/footage/
+video/public/stills/
+# The root rule "data/" above would also hide the film's read-back proof data.
+!video/data/
+
+# Official Even Realities renders: used locally for the film, not redistributed (no media permission yet).
+video/public/brand/even/*
+!video/public/brand/even/SOURCES.md
