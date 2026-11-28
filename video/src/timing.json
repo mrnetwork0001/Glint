@@ -1,6 +1,6 @@
 {
  "fps": 30,
- "totalFrames": 5021,
+ "totalFrames": 5209,
  "bpm": 110,
  "beats": [
   13,
@@ -309,7 +309,18 @@
   4971,
   4988,
   5004,
-  5020
+  5020,
+  5037,
+  5053,
+  5070,
+  5086,
+  5102,
+  5119,
+  5135,
+  5151,
+  5168,
+  5184,
+  5200
  ],
  "music": {
   "file": "audio/music.mp3",
@@ -319,89 +330,89 @@
   {
    "id": "open",
    "from": 0,
-   "durationInFrames": 224,
+   "durationInFrames": 228,
    "lines": [
     {
      "voice": "narrator",
      "text": "Early this morning, a call lands in a Telegram group. ETH breaking out, longing now.",
      "file": "audio/vo/open_0.mp3",
-     "startFrame": 8,
+     "startFrame": 12,
      "durationFrames": 197,
      "words": [
       {
        "word": "Early",
-       "start": 8,
-       "end": 17
+       "start": 12,
+       "end": 21
       },
       {
        "word": "this",
-       "start": 18,
-       "end": 22
+       "start": 22,
+       "end": 26
       },
       {
        "word": "morning,",
-       "start": 24,
-       "end": 36
-      },
-      {
-       "word": "a",
-       "start": 38,
+       "start": 28,
        "end": 40
       },
       {
+       "word": "a",
+       "start": 42,
+       "end": 44
+      },
+      {
        "word": "call",
-       "start": 43,
-       "end": 52
+       "start": 47,
+       "end": 56
       },
       {
        "word": "lands",
-       "start": 54,
-       "end": 64
+       "start": 58,
+       "end": 68
       },
       {
        "word": "in",
-       "start": 68,
-       "end": 71
+       "start": 72,
+       "end": 75
       },
       {
        "word": "a",
-       "start": 73,
-       "end": 74
+       "start": 77,
+       "end": 78
       },
       {
        "word": "Telegram",
-       "start": 76,
-       "end": 93
+       "start": 80,
+       "end": 97
       },
       {
        "word": "group.",
-       "start": 96,
-       "end": 111
+       "start": 100,
+       "end": 115
       },
       {
        "word": "ETH",
-       "start": 126,
-       "end": 134
+       "start": 130,
+       "end": 138
       },
       {
        "word": "breaking",
-       "start": 136,
-       "end": 147
+       "start": 140,
+       "end": 151
       },
       {
        "word": "out,",
-       "start": 149,
-       "end": 162
+       "start": 153,
+       "end": 166
       },
       {
        "word": "longing",
-       "start": 169,
-       "end": 180
+       "start": 173,
+       "end": 184
       },
       {
        "word": "now.",
-       "start": 183,
-       "end": 204
+       "start": 187,
+       "end": 208
       }
      ]
     }
@@ -409,115 +420,115 @@
   },
   {
    "id": "problem",
-   "from": 224,
-   "durationInFrames": 228,
+   "from": 228,
+   "durationInFrames": 238,
    "lines": [
     {
      "voice": "narrator",
      "text": "Who sent it? Have they ever been right? Checking means your phone, and acting fast on a stranger is risky.",
      "file": "audio/vo/problem_0.mp3",
-     "startFrame": 232,
+     "startFrame": 240,
      "durationFrames": 211,
      "words": [
       {
        "word": "Who",
-       "start": 232,
-       "end": 237
+       "start": 240,
+       "end": 245
       },
       {
        "word": "sent",
-       "start": 238,
-       "end": 246
+       "start": 246,
+       "end": 254
       },
       {
        "word": "it?",
-       "start": 248,
-       "end": 258
+       "start": 256,
+       "end": 266
       },
       {
        "word": "Have",
-       "start": 273,
-       "end": 279
+       "start": 281,
+       "end": 287
       },
       {
        "word": "they",
-       "start": 279,
-       "end": 283
+       "start": 287,
+       "end": 291
       },
       {
        "word": "ever",
-       "start": 285,
-       "end": 289
+       "start": 293,
+       "end": 297
       },
       {
        "word": "been",
-       "start": 291,
-       "end": 295
+       "start": 299,
+       "end": 303
       },
       {
        "word": "right?",
-       "start": 297,
-       "end": 310
+       "start": 305,
+       "end": 318
       },
       {
        "word": "Checking",
-       "start": 326,
-       "end": 338
+       "start": 334,
+       "end": 346
       },
       {
        "word": "means",
-       "start": 342,
-       "end": 348
+       "start": 350,
+       "end": 356
       },
       {
        "word": "your",
-       "start": 349,
-       "end": 353
+       "start": 357,
+       "end": 361
       },
       {
        "word": "phone,",
-       "start": 354,
-       "end": 366
+       "start": 362,
+       "end": 374
       },
       {
        "word": "and",
-       "start": 370,
-       "end": 373
+       "start": 378,
+       "end": 381
       },
       {
        "word": "acting",
-       "start": 375,
-       "end": 384
+       "start": 383,
+       "end": 392
       },
       {
        "word": "fast",
-       "start": 386,
-       "end": 396
+       "start": 394,
+       "end": 404
       },
       {
        "word": "on",
-       "start": 398,
-       "end": 401
+       "start": 406,
+       "end": 409
       },
       {
        "word": "a",
-       "start": 402,
-       "end": 402
+       "start": 410,
+       "end": 410
       },
       {
        "word": "stranger",
-       "start": 403,
-       "end": 415
+       "start": 411,
+       "end": 423
       },
       {
        "word": "is",
-       "start": 417,
-       "end": 420
+       "start": 425,
+       "end": 428
       },
       {
        "word": "risky.",
-       "start": 423,
-       "end": 442
+       "start": 431,
+       "end": 450
       }
      ]
     }
@@ -525,105 +536,105 @@
   },
   {
    "id": "turn",
-   "from": 452,
+   "from": 466,
    "durationInFrames": 261,
    "lines": [
     {
      "voice": "narrator",
      "text": "Glint. See whether the person posting a trade call is any good, on your glasses, before you tap.",
      "file": "audio/vo/turn_0.mp3",
-     "startFrame": 460,
+     "startFrame": 478,
      "durationFrames": 200,
      "words": [
       {
        "word": "Glint.",
-       "start": 460,
-       "end": 481
+       "start": 478,
+       "end": 499
       },
       {
        "word": "See",
-       "start": 499,
-       "end": 506
+       "start": 517,
+       "end": 524
       },
       {
        "word": "whether",
-       "start": 507,
-       "end": 516
+       "start": 525,
+       "end": 534
       },
       {
        "word": "the",
-       "start": 517,
-       "end": 520
+       "start": 535,
+       "end": 538
       },
       {
        "word": "person",
-       "start": 522,
-       "end": 532
+       "start": 540,
+       "end": 550
       },
       {
        "word": "posting",
-       "start": 534,
-       "end": 545
+       "start": 552,
+       "end": 563
       },
       {
        "word": "a",
-       "start": 546,
-       "end": 547
+       "start": 564,
+       "end": 565
       },
       {
        "word": "trade",
-       "start": 548,
-       "end": 556
+       "start": 566,
+       "end": 574
       },
       {
        "word": "call",
-       "start": 557,
-       "end": 564
+       "start": 575,
+       "end": 582
       },
       {
        "word": "is",
-       "start": 566,
-       "end": 569
+       "start": 584,
+       "end": 587
       },
       {
        "word": "any",
-       "start": 571,
-       "end": 578
+       "start": 589,
+       "end": 596
       },
       {
        "word": "good,",
-       "start": 580,
-       "end": 590
+       "start": 598,
+       "end": 608
       },
       {
        "word": "on",
-       "start": 591,
-       "end": 595
+       "start": 609,
+       "end": 613
       },
       {
        "word": "your",
-       "start": 597,
-       "end": 600
+       "start": 615,
+       "end": 618
       },
       {
        "word": "glasses,",
-       "start": 601,
-       "end": 620
+       "start": 619,
+       "end": 638
       },
       {
        "word": "before",
-       "start": 621,
-       "end": 631
+       "start": 639,
+       "end": 649
       },
       {
        "word": "you",
-       "start": 632,
-       "end": 635
+       "start": 650,
+       "end": 653
       },
       {
        "word": "tap.",
-       "start": 637,
-       "end": 659
+       "start": 655,
+       "end": 677
       }
      ]
     }
@@ -631,326 +642,707 @@
   },
   {
    "id": "why",
-   "from": 713,
-   "durationInFrames": 441,
+   "from": 727,
+   "durationInFrames": 453,
    "lines": [
     {
      "voice": "narrator",
      "text": "Why glasses? A trade call is a two-second decision. Even G2 puts a display in each lens, a ring for taps and a mic for voice. The answer reaches your eyes, and your phone stays in your pocket.",
      "file": "audio/vo/why_0.mp3",
-     "startFrame": 721,
+     "startFrame": 739,
      "durationFrames": 425,
      "words": [
       {
        "word": "Why",
-       "start": 721,
-       "end": 726
+       "start": 739,
+       "end": 744
       },
       {
        "word": "glasses?",
-       "start": 727,
-       "end": 746
+       "start": 745,
+       "end": 764
       },
       {
        "word": "A",
-       "start": 761,
-       "end": 763
+       "start": 779,
+       "end": 781
       },
       {
        "word": "trade",
-       "start": 766,
-       "end": 773
-      },
-      {
-       "word": "call",
-       "start": 774,
-       "end": 782
-      },
-      {
-       "word": "is",
-       "start": 785,
-       "end": 789
-      },
-      {
-       "word": "a",
-       "start": 790,
+       "start": 784,
        "end": 791
       },
       {
+       "word": "call",
+       "start": 792,
+       "end": 800
+      },
+      {
+       "word": "is",
+       "start": 803,
+       "end": 807
+      },
+      {
+       "word": "a",
+       "start": 808,
+       "end": 809
+      },
+      {
        "word": "two-second",
-       "start": 793,
-       "end": 810
+       "start": 811,
+       "end": 828
       },
       {
        "word": "decision.",
-       "start": 813,
-       "end": 834
+       "start": 831,
+       "end": 852
       },
       {
        "word": "Even",
-       "start": 848,
-       "end": 855
-      },
-      {
-       "word": "G2",
-       "start": 856,
-       "end": 865
-      },
-      {
-       "word": "puts",
-       "start": 868,
+       "start": 866,
        "end": 873
       },
       {
-       "word": "a",
+       "word": "G2",
        "start": 874,
-       "end": 875
+       "end": 883
       },
       {
-       "word": "display",
-       "start": 876,
-       "end": 889
+       "word": "puts",
+       "start": 886,
+       "end": 891
       },
       {
-       "word": "in",
-       "start": 891,
+       "word": "a",
+       "start": 892,
        "end": 893
       },
       {
-       "word": "each",
-       "start": 896,
-       "end": 900
-      },
-      {
-       "word": "lens,",
-       "start": 903,
-       "end": 918
-      },
-      {
-       "word": "a",
-       "start": 931,
-       "end": 933
-      },
-      {
-       "word": "ring",
-       "start": 936,
-       "end": 941
-      },
-      {
-       "word": "for",
-       "start": 943,
-       "end": 945
-      },
-      {
-       "word": "taps",
-       "start": 947,
-       "end": 959
-      },
-      {
-       "word": "and",
-       "start": 963,
-       "end": 967
-      },
-      {
-       "word": "a",
-       "start": 968,
-       "end": 969
-      },
-      {
-       "word": "mic",
-       "start": 971,
-       "end": 979
-      },
-      {
-       "word": "for",
-       "start": 983,
-       "end": 987
-      },
-      {
-       "word": "voice.",
-       "start": 990,
-       "end": 1006
-      },
-      {
-       "word": "The",
-       "start": 1023,
-       "end": 1026
-      },
-      {
-       "word": "answer",
-       "start": 1028,
-       "end": 1039
-      },
-      {
-       "word": "reaches",
-       "start": 1043,
-       "end": 1052
-      },
-      {
-       "word": "your",
-       "start": 1053,
-       "end": 1056
-      },
-      {
-       "word": "eyes,",
-       "start": 1058,
-       "end": 1073
-      },
-      {
-       "word": "and",
-       "start": 1081,
-       "end": 1085
-      },
-      {
-       "word": "your",
-       "start": 1086,
-       "end": 1089
-      },
-      {
-       "word": "phone",
-       "start": 1090,
-       "end": 1099
-      },
-      {
-       "word": "stays",
-       "start": 1102,
-       "end": 1114
+       "word": "display",
+       "start": 894,
+       "end": 907
       },
       {
        "word": "in",
-       "start": 1117,
-       "end": 1119
+       "start": 909,
+       "end": 911
+      },
+      {
+       "word": "each",
+       "start": 914,
+       "end": 918
+      },
+      {
+       "word": "lens,",
+       "start": 921,
+       "end": 936
+      },
+      {
+       "word": "a",
+       "start": 949,
+       "end": 951
+      },
+      {
+       "word": "ring",
+       "start": 954,
+       "end": 959
+      },
+      {
+       "word": "for",
+       "start": 961,
+       "end": 963
+      },
+      {
+       "word": "taps",
+       "start": 965,
+       "end": 977
+      },
+      {
+       "word": "and",
+       "start": 981,
+       "end": 985
+      },
+      {
+       "word": "a",
+       "start": 986,
+       "end": 987
+      },
+      {
+       "word": "mic",
+       "start": 989,
+       "end": 997
+      },
+      {
+       "word": "for",
+       "start": 1001,
+       "end": 1005
+      },
+      {
+       "word": "voice.",
+       "start": 1008,
+       "end": 1024
+      },
+      {
+       "word": "The",
+       "start": 1041,
+       "end": 1044
+      },
+      {
+       "word": "answer",
+       "start": 1046,
+       "end": 1057
+      },
+      {
+       "word": "reaches",
+       "start": 1061,
+       "end": 1070
       },
       {
        "word": "your",
-       "start": 1121,
-       "end": 1124
+       "start": 1071,
+       "end": 1074
+      },
+      {
+       "word": "eyes,",
+       "start": 1076,
+       "end": 1091
+      },
+      {
+       "word": "and",
+       "start": 1099,
+       "end": 1103
+      },
+      {
+       "word": "your",
+       "start": 1104,
+       "end": 1107
+      },
+      {
+       "word": "phone",
+       "start": 1108,
+       "end": 1117
+      },
+      {
+       "word": "stays",
+       "start": 1120,
+       "end": 1132
+      },
+      {
+       "word": "in",
+       "start": 1135,
+       "end": 1137
+      },
+      {
+       "word": "your",
+       "start": 1139,
+       "end": 1142
       },
       {
        "word": "pocket.",
-       "start": 1125,
-       "end": 1146
+       "start": 1143,
+       "end": 1164
       }
      ]
     }
    ]
   },
   {
-   "id": "glance",
-   "from": 1154,
-   "durationInFrames": 282,
+   "id": "connect",
+   "from": 1180,
+   "durationInFrames": 450,
    "lines": [
     {
      "voice": "narrator",
-     "text": "The call arrives on Even Realities G2 as three lines: the evidence, the message, and the live price with your position.",
-     "file": "audio/vo/glance_0.mp3",
-     "startFrame": 1162,
-     "durationFrames": 267,
+     "text": "Connecting takes a minute. Add the Glint bot to your Telegram group and send slash follow. Send slash pair, type the six-digit code into Glint, and it's paired.",
+     "file": "audio/vo/connect_0.mp3",
+     "startFrame": 1192,
+     "durationFrames": 325,
      "words": [
       {
-       "word": "The",
-       "start": 1162,
-       "end": 1166
+       "word": "Connecting",
+       "start": 1192,
+       "end": 1207
       },
       {
-       "word": "call",
-       "start": 1168,
-       "end": 1176
+       "word": "takes",
+       "start": 1212,
+       "end": 1220
       },
       {
-       "word": "arrives",
-       "start": 1177,
-       "end": 1190
+       "word": "a",
+       "start": 1221,
+       "end": 1222
       },
       {
-       "word": "on",
-       "start": 1193,
-       "end": 1198
+       "word": "minute.",
+       "start": 1223,
+       "end": 1236
       },
       {
-       "word": "Even",
-       "start": 1201,
-       "end": 1209
-      },
-      {
-       "word": "Realities",
-       "start": 1211,
-       "end": 1229
-      },
-      {
-       "word": "G2",
-       "start": 1235,
+       "word": "Add",
+       "start": 1245,
        "end": 1251
       },
       {
-       "word": "as",
-       "start": 1255,
-       "end": 1261
+       "word": "the",
+       "start": 1252,
+       "end": 1255
       },
       {
-       "word": "three",
+       "word": "Glint",
+       "start": 1256,
+       "end": 1263
+      },
+      {
+       "word": "bot",
        "start": 1264,
-       "end": 1271
+       "end": 1270
       },
       {
-       "word": "lines:",
+       "word": "to",
        "start": 1272,
-       "end": 1288
-      },
-      {
-       "word": "the",
-       "start": 1304,
-       "end": 1307
-      },
-      {
-       "word": "evidence,",
-       "start": 1309,
-       "end": 1329
-      },
-      {
-       "word": "the",
-       "start": 1333,
-       "end": 1337
-      },
-      {
-       "word": "message,",
-       "start": 1339,
-       "end": 1355
-      },
-      {
-       "word": "and",
-       "start": 1360,
-       "end": 1364
-      },
-      {
-       "word": "the",
-       "start": 1365,
-       "end": 1367
-      },
-      {
-       "word": "live",
-       "start": 1369,
-       "end": 1376
-      },
-      {
-       "word": "price",
-       "start": 1377,
-       "end": 1389
-      },
-      {
-       "word": "with",
-       "start": 1392,
-       "end": 1397
+       "end": 1275
       },
       {
        "word": "your",
-       "start": 1398,
-       "end": 1402
+       "start": 1276,
+       "end": 1280
       },
       {
-       "word": "position.",
-       "start": 1403,
-       "end": 1428
+       "word": "Telegram",
+       "start": 1281,
+       "end": 1292
+      },
+      {
+       "word": "group",
+       "start": 1294,
+       "end": 1300
+      },
+      {
+       "word": "and",
+       "start": 1306,
+       "end": 1311
+      },
+      {
+       "word": "send",
+       "start": 1313,
+       "end": 1321
+      },
+      {
+       "word": "slash",
+       "start": 1325,
+       "end": 1338
+      },
+      {
+       "word": "follow.",
+       "start": 1344,
+       "end": 1357
+      },
+      {
+       "word": "Send",
+       "start": 1366,
+       "end": 1376
+      },
+      {
+       "word": "slash",
+       "start": 1380,
+       "end": 1391
+      },
+      {
+       "word": "pair,",
+       "start": 1393,
+       "end": 1405
+      },
+      {
+       "word": "type",
+       "start": 1412,
+       "end": 1420
+      },
+      {
+       "word": "the",
+       "start": 1421,
+       "end": 1424
+      },
+      {
+       "word": "six-digit",
+       "start": 1426,
+       "end": 1442
+      },
+      {
+       "word": "code",
+       "start": 1444,
+       "end": 1455
+      },
+      {
+       "word": "into",
+       "start": 1458,
+       "end": 1465
+      },
+      {
+       "word": "Glint,",
+       "start": 1466,
+       "end": 1478
+      },
+      {
+       "word": "and",
+       "start": 1486,
+       "end": 1491
+      },
+      {
+       "word": "it's",
+       "start": 1492,
+       "end": 1495
+      },
+      {
+       "word": "paired.",
+       "start": 1498,
+       "end": 1517
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "live",
+   "from": 1630,
+   "durationInFrames": 900,
+   "lines": [
+    {
+     "voice": "narrator",
+     "text": "Now live, in the official Even Hub simulator, on real data. A new call lands in the group. The evidence is against it: the caller is two for six. Tap for three drafts. Tap again, and the server runs its nine checks. Tap to send, with three seconds to undo. Then the testnet order fills, with take-profit and stop-loss, and the bot replies in the thread.",
+     "file": "audio/vo/live_0.mp3",
+     "startFrame": 1642,
+     "durationFrames": 764,
+     "words": [
+      {
+       "word": "Now",
+       "start": 1642,
+       "end": 1648
+      },
+      {
+       "word": "live,",
+       "start": 1651,
+       "end": 1664
+      },
+      {
+       "word": "in",
+       "start": 1666,
+       "end": 1670
+      },
+      {
+       "word": "the",
+       "start": 1671,
+       "end": 1673
+      },
+      {
+       "word": "official",
+       "start": 1675,
+       "end": 1688
+      },
+      {
+       "word": "Even",
+       "start": 1694,
+       "end": 1701
+      },
+      {
+       "word": "Hub",
+       "start": 1703,
+       "end": 1709
+      },
+      {
+       "word": "simulator,",
+       "start": 1711,
+       "end": 1734
+      },
+      {
+       "word": "on",
+       "start": 1739,
+       "end": 1743
+      },
+      {
+       "word": "real",
+       "start": 1746,
+       "end": 1752
+      },
+      {
+       "word": "data.",
+       "start": 1754,
+       "end": 1770
+      },
+      {
+       "word": "A",
+       "start": 1781,
+       "end": 1783
+      },
+      {
+       "word": "new",
+       "start": 1785,
+       "end": 1789
+      },
+      {
+       "word": "call",
+       "start": 1791,
+       "end": 1799
+      },
+      {
+       "word": "lands",
+       "start": 1803,
+       "end": 1812
+      },
+      {
+       "word": "in",
+       "start": 1814,
+       "end": 1817
+      },
+      {
+       "word": "the",
+       "start": 1818,
+       "end": 1820
+      },
+      {
+       "word": "group.",
+       "start": 1821,
+       "end": 1834
+      },
+      {
+       "word": "The",
+       "start": 1842,
+       "end": 1845
+      },
+      {
+       "word": "evidence",
+       "start": 1847,
+       "end": 1860
+      },
+      {
+       "word": "is",
+       "start": 1862,
+       "end": 1866
+      },
+      {
+       "word": "against",
+       "start": 1867,
+       "end": 1876
+      },
+      {
+       "word": "it:",
+       "start": 1878,
+       "end": 1889
+      },
+      {
+       "word": "the",
+       "start": 1896,
+       "end": 1899
+      },
+      {
+       "word": "caller",
+       "start": 1901,
+       "end": 1911
+      },
+      {
+       "word": "is",
+       "start": 1913,
+       "end": 1916
+      },
+      {
+       "word": "two",
+       "start": 1918,
+       "end": 1926
+      },
+      {
+       "word": "for",
+       "start": 1929,
+       "end": 1933
+      },
+      {
+       "word": "six.",
+       "start": 1935,
+       "end": 1949
+      },
+      {
+       "word": "Tap",
+       "start": 1959,
+       "end": 1969
+      },
+      {
+       "word": "for",
+       "start": 1974,
+       "end": 1978
+      },
+      {
+       "word": "three",
+       "start": 1980,
+       "end": 1988
+      },
+      {
+       "word": "drafts.",
+       "start": 1989,
+       "end": 2008
+      },
+      {
+       "word": "Tap",
+       "start": 2018,
+       "end": 2027
+      },
+      {
+       "word": "again,",
+       "start": 2030,
+       "end": 2047
+      },
+      {
+       "word": "and",
+       "start": 2051,
+       "end": 2055
+      },
+      {
+       "word": "the",
+       "start": 2056,
+       "end": 2058
+      },
+      {
+       "word": "server",
+       "start": 2060,
+       "end": 2071
+      },
+      {
+       "word": "runs",
+       "start": 2075,
+       "end": 2084
+      },
+      {
+       "word": "its",
+       "start": 2086,
+       "end": 2090
+      },
+      {
+       "word": "nine",
+       "start": 2092,
+       "end": 2098
+      },
+      {
+       "word": "checks.",
+       "start": 2099,
+       "end": 2113
+      },
+      {
+       "word": "Tap",
+       "start": 2121,
+       "end": 2130
+      },
+      {
+       "word": "to",
+       "start": 2134,
+       "end": 2137
+      },
+      {
+       "word": "send,",
+       "start": 2139,
+       "end": 2155
+      },
+      {
+       "word": "with",
+       "start": 2161,
+       "end": 2166
+      },
+      {
+       "word": "three",
+       "start": 2168,
+       "end": 2175
+      },
+      {
+       "word": "seconds",
+       "start": 2176,
+       "end": 2190
+      },
+      {
+       "word": "to",
+       "start": 2192,
+       "end": 2195
+      },
+      {
+       "word": "undo.",
+       "start": 2198,
+       "end": 2214
+      },
+      {
+       "word": "Then",
+       "start": 2221,
+       "end": 2230
+      },
+      {
+       "word": "the",
+       "start": 2234,
+       "end": 2238
+      },
+      {
+       "word": "testnet",
+       "start": 2239,
+       "end": 2251
+      },
+      {
+       "word": "order",
+       "start": 2253,
+       "end": 2259
+      },
+      {
+       "word": "fills,",
+       "start": 2261,
+       "end": 2276
+      },
+      {
+       "word": "with",
+       "start": 2281,
+       "end": 2286
+      },
+      {
+       "word": "take-profit",
+       "start": 2288,
+       "end": 2307
+      },
+      {
+       "word": "and",
+       "start": 2309,
+       "end": 2312
+      },
+      {
+       "word": "stop-loss,",
+       "start": 2314,
+       "end": 2336
+      },
+      {
+       "word": "and",
+       "start": 2341,
+       "end": 2345
+      },
+      {
+       "word": "the",
+       "start": 2346,
+       "end": 2348
+      },
+      {
+       "word": "bot",
+       "start": 2350,
+       "end": 2357
+      },
+      {
+       "word": "replies",
+       "start": 2359,
+       "end": 2375
+      },
+      {
+       "word": "in",
+       "start": 2378,
+       "end": 2381
+      },
+      {
+       "word": "the",
+       "start": 2382,
+       "end": 2384
+      },
+      {
+       "word": "thread.",
+       "start": 2386,
+       "end": 2405
       }
      ]
     }
@@ -958,577 +1350,200 @@
   },
   {
    "id": "record",
-   "from": 1436,
-   "durationInFrames": 498,
+   "from": 2530,
+   "durationInFrames": 510,
    "lines": [
     {
      "voice": "narrator",
      "text": "The evidence weighs the caller's record, funding, Polymarket odds and the day's move. Every call is graded four hours later, so every sender earns a record. Glint describes the evidence. It never tells you what to trade.",
      "file": "audio/vo/record_0.mp3",
-     "startFrame": 1444,
+     "startFrame": 2542,
      "durationFrames": 483,
      "words": [
       {
        "word": "The",
-       "start": 1444,
-       "end": 1448
+       "start": 2542,
+       "end": 2546
       },
       {
        "word": "evidence",
-       "start": 1450,
-       "end": 1463
+       "start": 2548,
+       "end": 2561
       },
       {
        "word": "weighs",
-       "start": 1464,
-       "end": 1471
+       "start": 2562,
+       "end": 2569
       },
       {
        "word": "the",
-       "start": 1472,
-       "end": 1474
+       "start": 2570,
+       "end": 2572
       },
       {
        "word": "caller's",
-       "start": 1476,
-       "end": 1486
+       "start": 2574,
+       "end": 2584
       },
       {
        "word": "record,",
-       "start": 1488,
-       "end": 1508
+       "start": 2586,
+       "end": 2606
       },
       {
        "word": "funding,",
-       "start": 1515,
-       "end": 1533
+       "start": 2613,
+       "end": 2631
       },
       {
        "word": "Polymarket",
-       "start": 1542,
-       "end": 1560
+       "start": 2640,
+       "end": 2658
       },
       {
        "word": "odds",
-       "start": 1563,
-       "end": 1574
-      },
-      {
-       "word": "and",
-       "start": 1578,
-       "end": 1583
-      },
-      {
-       "word": "the",
-       "start": 1584,
-       "end": 1586
-      },
-      {
-       "word": "day's",
-       "start": 1588,
-       "end": 1594
-      },
-      {
-       "word": "move.",
-       "start": 1598,
-       "end": 1609
-      },
-      {
-       "word": "Every",
-       "start": 1625,
-       "end": 1632
-      },
-      {
-       "word": "call",
-       "start": 1633,
-       "end": 1642
-      },
-      {
-       "word": "is",
-       "start": 1644,
-       "end": 1648
-      },
-      {
-       "word": "graded",
-       "start": 1650,
-       "end": 1660
-      },
-      {
-       "word": "four",
-       "start": 1664,
-       "end": 1674
-      },
-      {
-       "word": "hours",
-       "start": 1677,
-       "end": 1687
-      },
-      {
-       "word": "later,",
-       "start": 1689,
-       "end": 1704
-      },
-      {
-       "word": "so",
-       "start": 1713,
-       "end": 1717
-      },
-      {
-       "word": "every",
-       "start": 1721,
-       "end": 1729
-      },
-      {
-       "word": "sender",
-       "start": 1731,
-       "end": 1744
-      },
-      {
-       "word": "earns",
-       "start": 1749,
-       "end": 1758
-      },
-      {
-       "word": "a",
-       "start": 1761,
-       "end": 1762
-      },
-      {
-       "word": "record.",
-       "start": 1765,
-       "end": 1783
-      },
-      {
-       "word": "Glint",
-       "start": 1796,
-       "end": 1807
-      },
-      {
-       "word": "describes",
-       "start": 1811,
-       "end": 1827
-      },
-      {
-       "word": "the",
-       "start": 1830,
-       "end": 1833
-      },
-      {
-       "word": "evidence.",
-       "start": 1835,
-       "end": 1855
-      },
-      {
-       "word": "It",
-       "start": 1866,
-       "end": 1870
-      },
-      {
-       "word": "never",
-       "start": 1872,
-       "end": 1877
-      },
-      {
-       "word": "tells",
-       "start": 1879,
-       "end": 1886
-      },
-      {
-       "word": "you",
-       "start": 1887,
-       "end": 1891
-      },
-      {
-       "word": "what",
-       "start": 1896,
-       "end": 1903
-      },
-      {
-       "word": "to",
-       "start": 1904,
-       "end": 1906
-      },
-      {
-       "word": "trade.",
-       "start": 1908,
-       "end": 1926
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "id": "act",
-   "from": 1934,
-   "durationInFrames": 417,
-   "lines": [
-    {
-     "voice": "narrator",
-     "text": "One tap opens three drafts. The next is the safety check: the server rebuilds the order and runs nine checks. Then three seconds to undo. Double tap, and nothing is sent.",
-     "file": "audio/vo/act_0.mp3",
-     "startFrame": 1942,
-     "durationFrames": 402,
-     "words": [
-      {
-       "word": "One",
-       "start": 1942,
-       "end": 1948
-      },
-      {
-       "word": "tap",
-       "start": 1949,
-       "end": 1956
-      },
-      {
-       "word": "opens",
-       "start": 1959,
-       "end": 1969
-      },
-      {
-       "word": "three",
-       "start": 1972,
-       "end": 1978
-      },
-      {
-       "word": "drafts.",
-       "start": 1979,
-       "end": 1997
-      },
-      {
-       "word": "The",
-       "start": 2013,
-       "end": 2017
-      },
-      {
-       "word": "next",
-       "start": 2019,
-       "end": 2028
-      },
-      {
-       "word": "is",
-       "start": 2033,
-       "end": 2037
-      },
-      {
-       "word": "the",
-       "start": 2038,
-       "end": 2040
-      },
-      {
-       "word": "safety",
-       "start": 2042,
-       "end": 2052
-      },
-      {
-       "word": "check:",
-       "start": 2054,
-       "end": 2066
-      },
-      {
-       "word": "the",
-       "start": 2084,
-       "end": 2088
-      },
-      {
-       "word": "server",
-       "start": 2089,
-       "end": 2100
-      },
-      {
-       "word": "rebuilds",
-       "start": 2104,
-       "end": 2116
-      },
-      {
-       "word": "the",
-       "start": 2117,
-       "end": 2120
-      },
-      {
-       "word": "order",
-       "start": 2122,
-       "end": 2133
-      },
-      {
-       "word": "and",
-       "start": 2137,
-       "end": 2142
-      },
-      {
-       "word": "runs",
-       "start": 2144,
-       "end": 2152
-      },
-      {
-       "word": "nine",
-       "start": 2156,
-       "end": 2163
-      },
-      {
-       "word": "checks.",
-       "start": 2164,
-       "end": 2181
-      },
-      {
-       "word": "Then",
-       "start": 2197,
-       "end": 2206
-      },
-      {
-       "word": "three",
-       "start": 2211,
-       "end": 2218
-      },
-      {
-       "word": "seconds",
-       "start": 2220,
-       "end": 2233
-      },
-      {
-       "word": "to",
-       "start": 2235,
-       "end": 2238
-      },
-      {
-       "word": "undo.",
-       "start": 2241,
-       "end": 2255
-      },
-      {
-       "word": "Double",
-       "start": 2271,
-       "end": 2281
-      },
-      {
-       "word": "tap,",
-       "start": 2282,
-       "end": 2294
-      },
-      {
-       "word": "and",
-       "start": 2298,
-       "end": 2302
-      },
-      {
-       "word": "nothing",
-       "start": 2305,
-       "end": 2315
-      },
-      {
-       "word": "is",
-       "start": 2317,
-       "end": 2322
-      },
-      {
-       "word": "sent.",
-       "start": 2324,
-       "end": 2343
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "id": "fill",
-   "from": 2351,
-   "durationInFrames": 477,
-   "lines": [
-    {
-     "voice": "narrator",
-     "text": "This morning, one tap on that call placed a real order on Hyperliquid testnet. Filled at sixteen seventy-two point nine, with a take-profit and a stop-loss resting on the book. The bot posted the fill in the thread.",
-     "file": "audio/vo/fill_0.mp3",
-     "startFrame": 2359,
-     "durationFrames": 414,
-     "words": [
-      {
-       "word": "This",
-       "start": 2359,
-       "end": 2365
-      },
-      {
-       "word": "morning,",
-       "start": 2367,
-       "end": 2378
-      },
-      {
-       "word": "one",
-       "start": 2383,
-       "end": 2389
-      },
-      {
-       "word": "tap",
-       "start": 2390,
-       "end": 2396
-      },
-      {
-       "word": "on",
-       "start": 2397,
-       "end": 2399
-      },
-      {
-       "word": "that",
-       "start": 2400,
-       "end": 2404
-      },
-      {
-       "word": "call",
-       "start": 2406,
-       "end": 2415
-      },
-      {
-       "word": "placed",
-       "start": 2418,
-       "end": 2429
-      },
-      {
-       "word": "a",
-       "start": 2431,
-       "end": 2434
-      },
-      {
-       "word": "real",
-       "start": 2438,
-       "end": 2445
-      },
-      {
-       "word": "order",
-       "start": 2449,
-       "end": 2459
-      },
-      {
-       "word": "on",
-       "start": 2461,
-       "end": 2464
-      },
-      {
-       "word": "Hyperliquid",
-       "start": 2467,
-       "end": 2491
-      },
-      {
-       "word": "testnet.",
-       "start": 2494,
-       "end": 2515
-      },
-      {
-       "word": "Filled",
-       "start": 2525,
-       "end": 2535
-      },
-      {
-       "word": "at",
-       "start": 2537,
-       "end": 2542
-      },
-      {
-       "word": "sixteen",
-       "start": 2544,
-       "end": 2556
-      },
-      {
-       "word": "seventy-two",
-       "start": 2558,
-       "end": 2575
-      },
-      {
-       "word": "point",
-       "start": 2578,
-       "end": 2586
-      },
-      {
-       "word": "nine,",
-       "start": 2589,
-       "end": 2600
-      },
-      {
-       "word": "with",
-       "start": 2605,
-       "end": 2610
-      },
-      {
-       "word": "a",
-       "start": 2611,
-       "end": 2612
-      },
-      {
-       "word": "take-profit",
-       "start": 2614,
-       "end": 2634
-      },
-      {
-       "word": "and",
-       "start": 2637,
-       "end": 2641
-      },
-      {
-       "word": "a",
-       "start": 2642,
-       "end": 2643
-      },
-      {
-       "word": "stop-loss",
-       "start": 2644,
-       "end": 2659
-      },
-      {
-       "word": "resting",
-       "start": 2663,
+       "start": 2661,
        "end": 2672
       },
       {
-       "word": "on",
-       "start": 2675,
-       "end": 2678
+       "word": "and",
+       "start": 2676,
+       "end": 2681
       },
       {
        "word": "the",
-       "start": 2679,
-       "end": 2682
+       "start": 2682,
+       "end": 2684
       },
       {
-       "word": "book.",
-       "start": 2683,
-       "end": 2693
+       "word": "day's",
+       "start": 2686,
+       "end": 2692
       },
       {
-       "word": "The",
-       "start": 2703,
-       "end": 2706
+       "word": "move.",
+       "start": 2696,
+       "end": 2707
       },
       {
-       "word": "bot",
-       "start": 2709,
-       "end": 2716
+       "word": "Every",
+       "start": 2723,
+       "end": 2730
       },
       {
-       "word": "posted",
-       "start": 2719,
-       "end": 2729
+       "word": "call",
+       "start": 2731,
+       "end": 2740
+      },
+      {
+       "word": "is",
+       "start": 2742,
+       "end": 2746
+      },
+      {
+       "word": "graded",
+       "start": 2748,
+       "end": 2758
+      },
+      {
+       "word": "four",
+       "start": 2762,
+       "end": 2772
+      },
+      {
+       "word": "hours",
+       "start": 2775,
+       "end": 2785
+      },
+      {
+       "word": "later,",
+       "start": 2787,
+       "end": 2802
+      },
+      {
+       "word": "so",
+       "start": 2811,
+       "end": 2815
+      },
+      {
+       "word": "every",
+       "start": 2819,
+       "end": 2827
+      },
+      {
+       "word": "sender",
+       "start": 2829,
+       "end": 2842
+      },
+      {
+       "word": "earns",
+       "start": 2847,
+       "end": 2856
+      },
+      {
+       "word": "a",
+       "start": 2859,
+       "end": 2860
+      },
+      {
+       "word": "record.",
+       "start": 2863,
+       "end": 2881
+      },
+      {
+       "word": "Glint",
+       "start": 2894,
+       "end": 2905
+      },
+      {
+       "word": "describes",
+       "start": 2909,
+       "end": 2925
       },
       {
        "word": "the",
-       "start": 2730,
-       "end": 2732
+       "start": 2928,
+       "end": 2931
       },
       {
-       "word": "fill",
-       "start": 2735,
-       "end": 2743
+       "word": "evidence.",
+       "start": 2933,
+       "end": 2953
       },
       {
-       "word": "in",
-       "start": 2746,
-       "end": 2749
+       "word": "It",
+       "start": 2964,
+       "end": 2968
       },
       {
-       "word": "the",
-       "start": 2750,
-       "end": 2752
+       "word": "never",
+       "start": 2970,
+       "end": 2975
       },
       {
-       "word": "thread.",
-       "start": 2754,
-       "end": 2773
+       "word": "tells",
+       "start": 2977,
+       "end": 2984
+      },
+      {
+       "word": "you",
+       "start": 2985,
+       "end": 2989
+      },
+      {
+       "word": "what",
+       "start": 2994,
+       "end": 3001
+      },
+      {
+       "word": "to",
+       "start": 3002,
+       "end": 3004
+      },
+      {
+       "word": "trade.",
+       "start": 3006,
+       "end": 3024
       }
      ]
     }
@@ -1536,251 +1551,135 @@
   },
   {
    "id": "voice",
-   "from": 2828,
-   "durationInFrames": 513,
+   "from": 3040,
+   "durationInFrames": 517,
    "lines": [
     {
      "voice": "narrator",
      "text": "Ask in plain words. A model answers in three lines from read-only tools, with no way to trade. One sentence sets a price alert.",
      "file": "audio/vo/voice_0.mp3",
-     "startFrame": 2836,
+     "startFrame": 3052,
      "durationFrames": 306,
      "words": [
       {
        "word": "Ask",
-       "start": 2836,
-       "end": 2845
+       "start": 3052,
+       "end": 3061
       },
       {
        "word": "in",
-       "start": 2848,
-       "end": 2851
+       "start": 3064,
+       "end": 3067
       },
       {
        "word": "plain",
-       "start": 2853,
-       "end": 2862
+       "start": 3069,
+       "end": 3078
       },
       {
        "word": "words.",
-       "start": 2864,
-       "end": 2879
+       "start": 3080,
+       "end": 3095
       },
       {
        "word": "A",
-       "start": 2893,
-       "end": 2895
+       "start": 3109,
+       "end": 3111
       },
       {
        "word": "model",
-       "start": 2897,
-       "end": 2907
+       "start": 3113,
+       "end": 3123
       },
       {
        "word": "answers",
-       "start": 2910,
-       "end": 2924
+       "start": 3126,
+       "end": 3140
       },
       {
        "word": "in",
-       "start": 2927,
-       "end": 2930
+       "start": 3143,
+       "end": 3146
       },
       {
        "word": "three",
-       "start": 2932,
-       "end": 2940
+       "start": 3148,
+       "end": 3156
       },
       {
        "word": "lines",
-       "start": 2941,
-       "end": 2949
+       "start": 3157,
+       "end": 3165
       },
       {
        "word": "from",
-       "start": 2951,
-       "end": 2957
+       "start": 3167,
+       "end": 3173
       },
       {
        "word": "read-only",
-       "start": 2961,
-       "end": 2976
+       "start": 3177,
+       "end": 3192
       },
       {
        "word": "tools,",
-       "start": 2977,
-       "end": 2994
+       "start": 3193,
+       "end": 3210
       },
       {
        "word": "with",
-       "start": 3000,
-       "end": 3006
+       "start": 3216,
+       "end": 3222
       },
       {
        "word": "no",
-       "start": 3008,
-       "end": 3014
+       "start": 3224,
+       "end": 3230
       },
       {
        "word": "way",
-       "start": 3016,
-       "end": 3023
+       "start": 3232,
+       "end": 3239
       },
       {
        "word": "to",
-       "start": 3027,
-       "end": 3030
+       "start": 3243,
+       "end": 3246
       },
       {
        "word": "trade.",
-       "start": 3032,
-       "end": 3047
+       "start": 3248,
+       "end": 3263
       },
       {
        "word": "One",
-       "start": 3059,
-       "end": 3065
+       "start": 3275,
+       "end": 3281
       },
       {
        "word": "sentence",
-       "start": 3067,
-       "end": 3085
+       "start": 3283,
+       "end": 3301
       },
       {
        "word": "sets",
-       "start": 3088,
-       "end": 3100
+       "start": 3304,
+       "end": 3316
       },
       {
        "word": "a",
-       "start": 3103,
-       "end": 3105
+       "start": 3319,
+       "end": 3321
       },
       {
        "word": "price",
-       "start": 3108,
-       "end": 3117
+       "start": 3324,
+       "end": 3333
       },
       {
        "word": "alert.",
-       "start": 3119,
-       "end": 3141
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "id": "wallet",
-   "from": 3341,
-   "durationInFrames": 261,
-   "lines": [
-    {
-     "voice": "narrator",
-     "text": "Wallet shows the testnet position with its liquidation meter, and Trust Wallet on four chains, read from a public address.",
-     "file": "audio/vo/wallet_0.mp3",
-     "startFrame": 3349,
-     "durationFrames": 228,
-     "words": [
-      {
-       "word": "Wallet",
-       "start": 3349,
-       "end": 3361
-      },
-      {
-       "word": "shows",
-       "start": 3364,
-       "end": 3374
-      },
-      {
-       "word": "the",
-       "start": 3376,
-       "end": 3379
-      },
-      {
-       "word": "testnet",
-       "start": 3381,
-       "end": 3392
-      },
-      {
-       "word": "position",
-       "start": 3394,
-       "end": 3408
-      },
-      {
-       "word": "with",
-       "start": 3411,
-       "end": 3417
-      },
-      {
-       "word": "its",
-       "start": 3418,
-       "end": 3422
-      },
-      {
-       "word": "liquidation",
-       "start": 3424,
-       "end": 3439
-      },
-      {
-       "word": "meter,",
-       "start": 3441,
-       "end": 3453
-      },
-      {
-       "word": "and",
-       "start": 3460,
-       "end": 3465
-      },
-      {
-       "word": "Trust",
-       "start": 3466,
-       "end": 3475
-      },
-      {
-       "word": "Wallet",
-       "start": 3477,
-       "end": 3489
-      },
-      {
-       "word": "on",
-       "start": 3491,
-       "end": 3495
-      },
-      {
-       "word": "four",
-       "start": 3498,
-       "end": 3505
-      },
-      {
-       "word": "chains,",
-       "start": 3506,
-       "end": 3521
-      },
-      {
-       "word": "read",
-       "start": 3529,
-       "end": 3535
-      },
-      {
-       "word": "from",
-       "start": 3536,
-       "end": 3541
-      },
-      {
-       "word": "a",
-       "start": 3543,
-       "end": 3543
-      },
-      {
-       "word": "public",
-       "start": 3545,
-       "end": 3554
-      },
-      {
-       "word": "address.",
-       "start": 3556,
-       "end": 3576
+       "start": 3335,
+       "end": 3357
       }
      ]
     }
@@ -1788,105 +1687,186 @@
   },
   {
    "id": "group",
-   "from": 3602,
+   "from": 3557,
    "durationInFrames": 246,
    "lines": [
     {
      "voice": "narrator",
      "text": "And the group sees it too. Slash record and slash leaderboard give every member the same graded numbers.",
      "file": "audio/vo/group_0.mp3",
-     "startFrame": 3610,
+     "startFrame": 3569,
      "durationFrames": 218,
      "words": [
       {
        "word": "And",
-       "start": 3610,
-       "end": 3615
+       "start": 3569,
+       "end": 3574
       },
       {
        "word": "the",
-       "start": 3616,
-       "end": 3618
+       "start": 3575,
+       "end": 3577
       },
       {
        "word": "group",
-       "start": 3620,
-       "end": 3626
+       "start": 3579,
+       "end": 3585
       },
       {
        "word": "sees",
-       "start": 3628,
-       "end": 3633
+       "start": 3587,
+       "end": 3592
       },
       {
        "word": "it",
-       "start": 3635,
-       "end": 3638
+       "start": 3594,
+       "end": 3597
       },
       {
        "word": "too.",
-       "start": 3639,
-       "end": 3651
+       "start": 3598,
+       "end": 3610
       },
       {
        "word": "Slash",
-       "start": 3660,
-       "end": 3671
+       "start": 3619,
+       "end": 3630
       },
       {
        "word": "record",
-       "start": 3673,
-       "end": 3687
+       "start": 3632,
+       "end": 3646
       },
       {
        "word": "and",
-       "start": 3696,
-       "end": 3701
+       "start": 3655,
+       "end": 3660
       },
       {
        "word": "slash",
-       "start": 3702,
-       "end": 3711
+       "start": 3661,
+       "end": 3670
       },
       {
        "word": "leaderboard",
-       "start": 3712,
-       "end": 3729
+       "start": 3671,
+       "end": 3688
       },
       {
        "word": "give",
-       "start": 3739,
-       "end": 3746
+       "start": 3698,
+       "end": 3705
       },
       {
        "word": "every",
-       "start": 3749,
-       "end": 3758
+       "start": 3708,
+       "end": 3717
       },
       {
        "word": "member",
-       "start": 3759,
-       "end": 3768
+       "start": 3718,
+       "end": 3727
       },
       {
        "word": "the",
-       "start": 3771,
-       "end": 3775
+       "start": 3730,
+       "end": 3734
       },
       {
        "word": "same",
-       "start": 3777,
-       "end": 3787
+       "start": 3736,
+       "end": 3746
       },
       {
        "word": "graded",
-       "start": 3790,
-       "end": 3801
+       "start": 3749,
+       "end": 3760
       },
       {
        "word": "numbers.",
-       "start": 3803,
+       "start": 3762,
+       "end": 3786
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "miniapp",
+   "from": 3803,
+   "durationInFrames": 240,
+   "lines": [
+    {
+     "voice": "narrator",
+     "text": "Settings live in a Telegram Mini App, where limits can only be tightened.",
+     "file": "audio/vo/miniapp_0.mp3",
+     "startFrame": 3815,
+     "durationFrames": 159,
+     "words": [
+      {
+       "word": "Settings",
+       "start": 3815,
        "end": 3827
+      },
+      {
+       "word": "live",
+       "start": 3829,
+       "end": 3836
+      },
+      {
+       "word": "in",
+       "start": 3837,
+       "end": 3840
+      },
+      {
+       "word": "a",
+       "start": 3841,
+       "end": 3842
+      },
+      {
+       "word": "Telegram",
+       "start": 3844,
+       "end": 3861
+      },
+      {
+       "word": "Mini",
+       "start": 3865,
+       "end": 3874
+      },
+      {
+       "word": "App,",
+       "start": 3877,
+       "end": 3887
+      },
+      {
+       "word": "where",
+       "start": 3899,
+       "end": 3905
+      },
+      {
+       "word": "limits",
+       "start": 3907,
+       "end": 3918
+      },
+      {
+       "word": "can",
+       "start": 3922,
+       "end": 3928
+      },
+      {
+       "word": "only",
+       "start": 3930,
+       "end": 3938
+      },
+      {
+       "word": "be",
+       "start": 3940,
+       "end": 3945
+      },
+      {
+       "word": "tightened.",
+       "start": 3947,
+       "end": 3974
       }
      ]
     }
@@ -1894,185 +1874,185 @@
   },
   {
    "id": "stack",
-   "from": 3848,
-   "durationInFrames": 545,
+   "from": 4043,
+   "durationInFrames": 549,
    "lines": [
     {
      "voice": "narrator",
      "text": "Under the hood: Telegram in, Hyperliquid and Polymarket for prices and odds, Trust Wallet and TON for payments, zero-G for answers. Orders are testnet. Bets and payments are paper. The trading key cannot withdraw.",
      "file": "audio/vo/stack_0.mp3",
-     "startFrame": 3856,
+     "startFrame": 4055,
      "durationFrames": 513,
      "words": [
       {
        "word": "Under",
-       "start": 3856,
-       "end": 3864
+       "start": 4055,
+       "end": 4063
       },
       {
        "word": "the",
-       "start": 3865,
-       "end": 3867
+       "start": 4064,
+       "end": 4066
       },
       {
        "word": "hood:",
-       "start": 3869,
-       "end": 3880
+       "start": 4068,
+       "end": 4079
       },
       {
        "word": "Telegram",
-       "start": 3893,
-       "end": 3906
+       "start": 4092,
+       "end": 4105
       },
       {
        "word": "in,",
-       "start": 3909,
-       "end": 3917
+       "start": 4108,
+       "end": 4116
       },
       {
        "word": "Hyperliquid",
-       "start": 3928,
-       "end": 3952
+       "start": 4127,
+       "end": 4151
       },
       {
        "word": "and",
-       "start": 3956,
-       "end": 3960
+       "start": 4155,
+       "end": 4159
       },
       {
        "word": "Polymarket",
-       "start": 3962,
-       "end": 3980
+       "start": 4161,
+       "end": 4179
       },
       {
        "word": "for",
-       "start": 3982,
-       "end": 3985
+       "start": 4181,
+       "end": 4184
       },
       {
        "word": "prices",
-       "start": 3987,
-       "end": 4001
+       "start": 4186,
+       "end": 4200
       },
       {
        "word": "and",
-       "start": 4003,
-       "end": 4006
+       "start": 4202,
+       "end": 4205
       },
       {
        "word": "odds,",
-       "start": 4009,
-       "end": 4025
+       "start": 4208,
+       "end": 4224
       },
       {
        "word": "Trust",
-       "start": 4034,
-       "end": 4043
+       "start": 4233,
+       "end": 4242
       },
       {
        "word": "Wallet",
-       "start": 4045,
-       "end": 4056
+       "start": 4244,
+       "end": 4255
       },
       {
        "word": "and",
-       "start": 4058,
-       "end": 4062
+       "start": 4257,
+       "end": 4261
       },
       {
        "word": "TON",
-       "start": 4065,
-       "end": 4073
+       "start": 4264,
+       "end": 4272
       },
       {
        "word": "for",
-       "start": 4076,
-       "end": 4081
+       "start": 4275,
+       "end": 4280
       },
       {
        "word": "payments,",
-       "start": 4083,
-       "end": 4103
+       "start": 4282,
+       "end": 4302
       },
       {
        "word": "0G",
-       "start": 4113,
-       "end": 4127
+       "start": 4312,
+       "end": 4326
       },
       {
        "word": "for",
-       "start": 4136,
-       "end": 4140
+       "start": 4335,
+       "end": 4339
       },
       {
        "word": "answers.",
-       "start": 4142,
-       "end": 4161
+       "start": 4341,
+       "end": 4360
       },
       {
        "word": "Orders",
-       "start": 4176,
-       "end": 4189
+       "start": 4375,
+       "end": 4388
       },
       {
        "word": "are",
-       "start": 4194,
-       "end": 4198
+       "start": 4393,
+       "end": 4397
       },
       {
        "word": "testnet.",
-       "start": 4199,
-       "end": 4220
+       "start": 4398,
+       "end": 4419
       },
       {
        "word": "Bets",
-       "start": 4234,
-       "end": 4244
+       "start": 4433,
+       "end": 4443
       },
       {
        "word": "and",
-       "start": 4247,
-       "end": 4251
+       "start": 4446,
+       "end": 4450
       },
       {
        "word": "payments",
-       "start": 4254,
-       "end": 4269
+       "start": 4453,
+       "end": 4468
       },
       {
        "word": "are",
-       "start": 4273,
-       "end": 4278
+       "start": 4472,
+       "end": 4477
       },
       {
        "word": "paper.",
-       "start": 4279,
-       "end": 4293
+       "start": 4478,
+       "end": 4492
       },
       {
        "word": "The",
-       "start": 4307,
-       "end": 4310
+       "start": 4506,
+       "end": 4509
       },
       {
        "word": "trading",
-       "start": 4312,
-       "end": 4321
+       "start": 4511,
+       "end": 4520
       },
       {
        "word": "key",
-       "start": 4322,
-       "end": 4330
+       "start": 4521,
+       "end": 4529
       },
       {
        "word": "cannot",
-       "start": 4334,
-       "end": 4343
+       "start": 4533,
+       "end": 4542
       },
       {
        "word": "withdraw.",
-       "start": 4344,
-       "end": 4369
+       "start": 4543,
+       "end": 4568
       }
      ]
     }
@@ -2080,150 +2060,150 @@
   },
   {
    "id": "unique",
-   "from": 4393,
-   "durationInFrames": 342,
+   "from": 4592,
+   "durationInFrames": 327,
    "lines": [
     {
      "voice": "narrator",
-     "text": "What makes it different: a record for every caller, earned in the open. One line, not a dashboard. And nine server checks before anything leaves your glasses.",
+     "text": "What Even AI can't do on its own: read your trading group, grade every caller in the open, and turn one tap into a checked testnet order.",
      "file": "audio/vo/unique_0.mp3",
-     "startFrame": 4401,
-     "durationFrames": 327,
+     "startFrame": 4604,
+     "durationFrames": 275,
      "words": [
       {
        "word": "What",
-       "start": 4401,
-       "end": 4409
+       "start": 4604,
+       "end": 4611
       },
       {
-       "word": "makes",
-       "start": 4411,
-       "end": 4418
+       "word": "Even",
+       "start": 4613,
+       "end": 4620
       },
       {
-       "word": "it",
-       "start": 4420,
-       "end": 4423
-      },
-      {
-       "word": "different:",
-       "start": 4425,
-       "end": 4443
-      },
-      {
-       "word": "a",
-       "start": 4455,
-       "end": 4457
-      },
-      {
-       "word": "record",
-       "start": 4460,
-       "end": 4469
-      },
-      {
-       "word": "for",
-       "start": 4471,
-       "end": 4475
-      },
-      {
-       "word": "every",
-       "start": 4478,
-       "end": 4487
-      },
-      {
-       "word": "caller,",
-       "start": 4489,
-       "end": 4504
-      },
-      {
-       "word": "earned",
-       "start": 4511,
-       "end": 4521
-      },
-      {
-       "word": "in",
-       "start": 4524,
-       "end": 4528
-      },
-      {
-       "word": "the",
-       "start": 4529,
-       "end": 4532
-      },
-      {
-       "word": "open.",
-       "start": 4533,
-       "end": 4547
-      },
-      {
-       "word": "One",
-       "start": 4558,
-       "end": 4565
-      },
-      {
-       "word": "line,",
-       "start": 4566,
-       "end": 4578
-      },
-      {
-       "word": "not",
-       "start": 4588,
-       "end": 4593
-      },
-      {
-       "word": "a",
-       "start": 4594,
-       "end": 4595
-      },
-      {
-       "word": "dashboard.",
-       "start": 4596,
-       "end": 4614
-      },
-      {
-       "word": "And",
+       "word": "AI",
        "start": 4623,
-       "end": 4628
+       "end": 4632
       },
       {
-       "word": "nine",
-       "start": 4631,
-       "end": 4640
+       "word": "can't",
+       "start": 4635,
+       "end": 4643
       },
       {
-       "word": "server",
-       "start": 4642,
-       "end": 4650
+       "word": "do",
+       "start": 4644,
+       "end": 4649
       },
       {
-       "word": "checks",
-       "start": 4651,
+       "word": "on",
+       "start": 4652,
+       "end": 4656
+      },
+      {
+       "word": "its",
+       "start": 4657,
        "end": 4660
       },
       {
-       "word": "before",
-       "start": 4662,
-       "end": 4671
+       "word": "own:",
+       "start": 4663,
+       "end": 4673
       },
       {
-       "word": "anything",
-       "start": 4673,
+       "word": "read",
+       "start": 4681,
        "end": 4686
       },
       {
-       "word": "leaves",
-       "start": 4690,
-       "end": 4697
-      },
-      {
        "word": "your",
-       "start": 4699,
-       "end": 4703
+       "start": 4687,
+       "end": 4690
       },
       {
-       "word": "glasses.",
-       "start": 4704,
-       "end": 4727
+       "word": "trading",
+       "start": 4691,
+       "end": 4700
+      },
+      {
+       "word": "group,",
+       "start": 4701,
+       "end": 4713
+      },
+      {
+       "word": "grade",
+       "start": 4720,
+       "end": 4729
+      },
+      {
+       "word": "every",
+       "start": 4734,
+       "end": 4742
+      },
+      {
+       "word": "caller",
+       "start": 4743,
+       "end": 4753
+      },
+      {
+       "word": "in",
+       "start": 4756,
+       "end": 4758
+      },
+      {
+       "word": "the",
+       "start": 4759,
+       "end": 4761
+      },
+      {
+       "word": "open,",
+       "start": 4764,
+       "end": 4777
+      },
+      {
+       "word": "and",
+       "start": 4782,
+       "end": 4787
+      },
+      {
+       "word": "turn",
+       "start": 4788,
+       "end": 4795
+      },
+      {
+       "word": "one",
+       "start": 4798,
+       "end": 4805
+      },
+      {
+       "word": "tap",
+       "start": 4806,
+       "end": 4815
+      },
+      {
+       "word": "into",
+       "start": 4819,
+       "end": 4824
+      },
+      {
+       "word": "a",
+       "start": 4827,
+       "end": 4828
+      },
+      {
+       "word": "checked",
+       "start": 4829,
+       "end": 4840
+      },
+      {
+       "word": "testnet",
+       "start": 4844,
+       "end": 4859
+      },
+      {
+       "word": "order.",
+       "start": 4861,
+       "end": 4878
       }
      ]
     }
@@ -2231,65 +2211,65 @@
   },
   {
    "id": "close",
-   "from": 4735,
-   "durationInFrames": 286,
+   "from": 4919,
+   "durationInFrames": 290,
    "lines": [
     {
      "voice": "narrator",
      "text": "Glint. Is the caller any good? Know before you tap.",
      "file": "audio/vo/close_0.mp3",
-     "startFrame": 4743,
+     "startFrame": 4931,
      "durationFrames": 179,
      "words": [
       {
        "word": "Glint.",
-       "start": 4743,
-       "end": 4767
+       "start": 4931,
+       "end": 4955
       },
       {
        "word": "Is",
-       "start": 4800,
-       "end": 4806
+       "start": 4988,
+       "end": 4994
       },
       {
        "word": "the",
-       "start": 4806,
-       "end": 4808
+       "start": 4994,
+       "end": 4996
       },
       {
        "word": "caller",
-       "start": 4811,
-       "end": 4820
+       "start": 4999,
+       "end": 5008
       },
       {
        "word": "any",
-       "start": 4822,
-       "end": 4826
+       "start": 5010,
+       "end": 5014
       },
       {
        "word": "good?",
-       "start": 4828,
-       "end": 4846
+       "start": 5016,
+       "end": 5034
       },
       {
        "word": "Know",
-       "start": 4870,
-       "end": 4878
+       "start": 5058,
+       "end": 5066
       },
       {
        "word": "before",
-       "start": 4880,
-       "end": 4890
+       "start": 5068,
+       "end": 5078
       },
       {
        "word": "you",
-       "start": 4891,
-       "end": 4894
+       "start": 5079,
+       "end": 5082
       },
       {
        "word": "tap.",
-       "start": 4896,
-       "end": 4921
+       "start": 5084,
+       "end": 5109
       }
      ]
     }

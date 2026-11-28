@@ -8,11 +8,12 @@ import { Grain } from "./ui/Grain";
 import { clamp } from "./ui/motion";
 import { Glance, Open, Problem, Turn } from "./scenes/Opening";
 import { Why } from "./scenes/Why";
-import { Act, Close, FillScene, Group, Record, Stack, Unique, Voice, Wallet } from "./scenes/Product";
+import { Connect, Live } from "./scenes/Live";
+import { Act, Close, FillScene, Group, MiniApp, Record, Stack, Unique, Voice, Wallet } from "./scenes/Product";
 
 const SCENES: Record<string, React.FC> = {
-  open: Open, problem: Problem, turn: Turn, why: Why, glance: Glance, record: Record, act: Act, fill: FillScene,
-  voice: Voice, wallet: Wallet, group: Group, stack: Stack, unique: Unique, close: Close,
+  open: Open, problem: Problem, turn: Turn, why: Why, connect: Connect, live: Live, glance: Glance, record: Record, act: Act, fill: FillScene,
+  voice: Voice, wallet: Wallet, group: Group, miniapp: MiniApp, stack: Stack, unique: Unique, close: Close,
 };
 const OVERLAP = 12; // frames each scene starts early, to dissolve over the last
 
@@ -61,35 +62,39 @@ function effects(): Fx[] {
     { file: "click", at: w("why", "Even") + 4, vol: 0.4 },
     { file: "click", at: w("why", "Even") + 9, vol: 0.32 },
     { file: "glint", at: w("why", "display") - 4, vol: 0.3 },
-    { file: "whoosh", at: sc("glance") - 8, vol: 0.25 },
-    { file: "glint", at: w("glance", "arrives") - 8, vol: 0.35 },
-    ...["evidence,", "message,", "price"].map((x) => ({ file: "tick", at: w("glance", x) - 4, vol: 0.35 })),
+    // connect: steps tick in; the code is typed on the site
+    { file: "whoosh", at: sc("connect") - 8, vol: 0.25 },
+    ...["Add", "follow.", "pair,"].map((x) => ({ file: "tick", at: w("connect", x) - 4, vol: 0.3 })),
+    { file: "typing", at: w("connect", "type") + 2, vol: 0.22 },
+    { file: "chime", at: w("connect", "paired.") - 2, vol: 0.3 },
+    // live: the call lands, three taps, the fill
+    { file: "whoosh", at: sc("live") - 8, vol: 0.25 },
+    { file: "notify", at: sc("live") + 100, vol: 0.4 },
+    // the three taps in the simulator take and the fill (offsets from the clip's marks, scene starts 100 f before the card)
+    { file: "click", at: sc("live") + 100 + 139, vol: 0.4 },
+    { file: "click", at: sc("live") + 100 + 242, vol: 0.4 },
+    { file: "click", at: sc("live") + 100 + 371, vol: 0.4 },
+    { file: "countdown", at: sc("live") + 100 + 377, vol: 0.2, dur: 90 },
+    { file: "chime", at: sc("live") + 100 + 571, vol: 0.32 },
     { file: "whoosh", at: sc("record") - 8, vol: 0.25 },
     ...["record,", "funding,", "Polymarket", "move."].map((x) => ({ file: "pop", at: w("record", x) - 6, vol: 0.28 })),
     { file: "stamp", at: w("record", "never") - 2, vol: 0.4 },
-    { file: "whoosh", at: sc("act") - 8, vol: 0.25 },
-    { file: "click", at: w("act", "tap") + 2, vol: 0.5 },
-    { file: "click", at: w("act", "safety") - 2, vol: 0.5 },
-    { file: "scan", at: w("act", "nine") - 2, vol: 0.25 },
-    { file: "countdown", at: w("act", "Then") + 6, vol: 0.22, dur: 40 },
-    { file: "cancel", at: w("act", "Double") + 2, vol: 0.45 },
-    { file: "whoosh", at: sc("fill") - 8, vol: 0.25 },
-    { file: "impact", at: w("fill", "Filled") - 4, vol: 0.3 },
-    { file: "chime", at: w("fill", "Filled") + 26, vol: 0.32 },
-    { file: "notify", at: w("fill", "bot") - 2, vol: 0.4 },
     { file: "whoosh", at: sc("voice") - 8, vol: 0.25 },
     { file: "typing", at: w("voice", "Ask") + 4, vol: 0.2 },
     { file: "chime", at: w("voice", "model") + 6, vol: 0.22 },
     { file: "click", at: w("voice", "One") + 4, vol: 0.4 },
-    { file: "whoosh", at: sc("wallet") - 8, vol: 0.25 },
-    { file: "click", at: sc("wallet") + 16, vol: 0.4 },
     { file: "whoosh", at: sc("group") - 8, vol: 0.25 },
     { file: "typing", at: w("group", "Slash") - 4, vol: 0.2 },
+    // the Mini App: the tap on the bot's Glint button (clip held 40 f, tap about 19 f in), then the rows
+    { file: "click", at: sc("miniapp") + 58, vol: 0.36 },
+    { file: "tick", at: w("miniapp", "Mini") + 6, vol: 0.28 },
+    { file: "tick", at: w("miniapp", "limits") - 10, vol: 0.28 },
+    { file: "tick", at: w("miniapp", "limits") + 26, vol: 0.28 },
     { file: "whoosh", at: sc("stack") - 8, vol: 0.25 },
     ...["Telegram", "Hyperliquid", "Polymarket", "Trust", "TON", "0G"].map((x) => ({ file: "pop", at: w("stack", x) - 6, vol: 0.26 })),
     { file: "stamp", at: w("stack", "withdraw.") - 4, vol: 0.32 },
     { file: "riser", at: sc("unique") - 60, vol: 0.22 },
-    ...["record", "line,", "nine"].map((x) => ({ file: "impact", at: w("unique", x) - 6, vol: 0.18 })),
+    ...["read", "grade", "turn"].map((x) => ({ file: "impact", at: w("unique", x) - 6, vol: 0.18 })),
     { file: "whoosh", at: sc("close") - 8, vol: 0.25 },
     { file: "glint", at: w("close", "Glint.") - 2, vol: 0.45 },
   ];

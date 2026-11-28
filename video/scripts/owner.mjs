@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const [name, start = "0", dur] = process.argv.slice(2);
-const KNOWN = ["tg-call-and-fill", "tg-leaderboard", "tg-alert-dm"];
+const KNOWN = ["tg-call-and-fill", "tg-leaderboard", "tg-alert-dm", "tg-miniapp", "tg-pair", "tg-live"];
 if (!name) { console.error(`usage: node scripts/owner.mjs <${KNOWN.join("|")}> [start] [duration]`); process.exit(1); }
 const src = ["mov", "MOV", "mp4", "MP4"].map((e) => join(ROOT, "public/footage/owner", `${name}.${e}`)).find(existsSync);
 if (!src) { console.error(`no clip at public/footage/owner/${name}.mov`); process.exit(1); }

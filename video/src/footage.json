@@ -257,5 +257,70 @@
   "durationFrames": 240,
   "marks": {},
   "owner": true
+ },
+ "owner_tg-miniapp": {
+  "file": "footage/owner_tg-miniapp.mp4",
+  "width": 1080,
+  "height": 2340,
+  "durationFrames": 193,
+  "marks": {},
+  "owner": true
+ },
+ "c_connect": {
+  "file": "footage/c_connect.mp4",
+  "width": 3200,
+  "height": 1800,
+  "durationFrames": 684,
+  "marks": {
+   "connect.landing": 106,
+   "connect.app": 208,
+   "connect.pairing": 287,
+   "connect.typing": 365,
+   "connect.typed": 407,
+   "connect.paired": 469,
+   "connect.overview": 584
+  }
+ },
+ "s_browser": {
+  "file": "footage/s_browser.mp4",
+  "width": 1200,
+  "height": 1600,
+  "durationFrames": 4580,
+  "marks": {
+   "live.card": 3766,
+   "live.drafts": 3905,
+   "live.gate": 4008,
+   "live.result": 4409,
+   "live.send": 4138
+  }
+ },
+ "s_glasses": {
+  "file": "footage/s_glasses.mp4",
+  "width": 1152,
+  "height": 720,
+  "durationFrames": 4578,
+  "marks": {
+   "live.card": 3764,
+   "live.drafts": 3903,
+   "live.gate": 4006,
+   "live.result": 4407,
+   "live.send": 4135
+  }
+ },
+ "owner_tg-pair": {
+  "file": "footage/owner_tg-pair.mp4",
+  "width": 1080,
+  "height": 2340,
+  "durationFrames": 230,
+  "marks": {},
+  "owner": true
+ },
+ "owner_tg-live": {
+  "file": "footage/owner_tg-live.mp4",
+  "width": 1080,
+  "height": 2340,
+  "durationFrames": 1035,
+  "marks": {},
+  "owner": true
  }
 }

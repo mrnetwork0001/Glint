@@ -84,7 +84,7 @@ export const Problem: React.FC = () => {
       {rec ? (
         <div style={{ position: "absolute", right: 140, bottom: 150, textAlign: "right", opacity: ease(f, tHave + 20, 20) }}>
           <div style={{ fontFamily: mono, fontSize: 16, letterSpacing: "0.12em", textTransform: "uppercase", color: sub }}>This sender, graded so far</div>
-          <div style={{ marginTop: 10, fontFamily: mono, fontSize: 30, color: ink }}>{rec.green} of {rec.total} calls green · 30 days</div>
+          <div style={{ marginTop: 10, fontFamily: mono, fontSize: 30, color: ink }}>{rec.green} of {rec.total} {rec.total === 1 ? "call" : "calls"} green · 30 days</div>
         </div>
       ) : null}
     </Fill>

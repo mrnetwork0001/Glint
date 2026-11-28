@@ -263,5 +263,65 @@
    }
   },
   "polymarket": "read-only odds; trades are PAPER"
+ },
+ "live": {
+  "signalId": "-5550827233:58",
+  "text": "SOL breaking out, longing here",
+  "sender": "@mr_network001",
+  "factors": [
+   {
+    "id": "CALLER",
+    "stance": "AGAINST",
+    "short": "caller 33%"
+   },
+   {
+    "id": "FUNDING",
+    "stance": "FOR",
+    "short": "funding pays you"
+   },
+   {
+    "id": "ODDS",
+    "stance": "AGAINST",
+    "short": "odds 84.5c"
+   },
+   {
+    "id": "MOMENTUM",
+    "stance": "AGAINST",
+    "short": "24h -4.3%"
+   },
+   {
+    "id": "POSITION",
+    "stance": "NEUTRAL",
+    "short": "adds to LONG"
+   }
+  ],
+  "sizing": {
+   "multiplier": 0.25,
+   "notionalUsd": 60,
+   "hudLine": "SIZE $60 = 0.25x | weak caller 33% (2/6)"
+  },
+  "record": {
+   "sender": "@mr_network001",
+   "green": 2,
+   "red": 4,
+   "total": 6,
+   "winRatePct": 33,
+   "avgMovePct": -0.13,
+   "windowDays": 30
+  },
+  "order": {
+   "timeISO": "2026-11-28T13:26:39Z",
+   "coin": "SOL",
+   "side": "LONG",
+   "sz": 0.85,
+   "fillPx": 70.181,
+   "oid": 66105772449,
+   "tp": 72.269,
+   "sl": 69.112,
+   "tx": "0xbae32c6fcc30bd6dbc5c042f3162e8010b0044556733dc3f5eabd7c28b349758",
+   "telegramReplyMessageId": 59,
+   "safety": "RISK PASS: 9/9 CHECKS | 2.0x <= 2.0x | $60 | SERVER MARK"
+  },
+  "readAtISO": "2026-11-28T13:40:00Z"
  }
 }

@@ -1,6 +1,6 @@
 import React from "react";
 import { AbsoluteFill, Sequence, interpolate } from "remotion";
-import { C, mono, sans } from "../theme";
+import { C, mono, sans, serif } from "../theme";
 import { clamp, expo, pop, soft } from "../ui/motion";
 import { Words } from "../ui/Words";
 import { Count } from "../ui/Count";
@@ -22,14 +22,14 @@ export const Record: React.FC = () => {
   const tEarns = rel("earns");
   const tDesc = rel("describes");
   const tNever = rel("never");
-  const rec = P.trackRecord.find((r) => r.sender === P.glint.call.sender);
+  const rec = P.live.record;
   const ink = DARK;
   return (
     <Fill bg={C.bone} color={ink}>
       <Grid color="rgba(12,11,9,0.06)" opacity={1} />
       <div style={{ position: "absolute", left: 120, top: 96 }}><In at={0}><Eyebrow color="rgba(12,11,9,0.6)">The evidence line · fixed rules, no model</Eyebrow></In></div>
       <div style={{ position: "absolute", left: 120, top: 160, width: 900 }}>
-        {P.card.factors.map((x, i) => {
+        {P.live.factors.map((x, i) => {
           const p = ease(f, cues[i] - 6, 16);
           const [st, col] = STANCE[x.stance] ?? [x.stance, ink];
           return (
@@ -41,7 +41,7 @@ export const Record: React.FC = () => {
           );
         })}
         <div style={{ borderTop: "1px solid rgba(12,11,9,0.16)" }} />
-        <div style={{ marginTop: 20, fontFamily: mono, fontSize: 18, color: "rgba(12,11,9,0.55)", opacity: ease(f, cues[4]) }}>The ETH call's factors, as the backend reads them on {P.readAtISO.slice(0, 10)}</div>
+        <div style={{ marginTop: 20, fontFamily: mono, fontSize: 18, color: "rgba(12,11,9,0.55)", opacity: ease(f, cues[4]) }}>The live SOL call's factors, as the backend read them on {P.live.readAtISO.slice(0, 10)}</div>
       </div>
       <div style={{ position: "absolute", left: 1120, top: 160, width: 680 }}>
         <In at={tGraded - 6}>
@@ -59,8 +59,8 @@ export const Record: React.FC = () => {
         {rec ? (
           <Cell at={tEarns - 4} left={0} top={190} width={680} light>
             <div style={{ fontFamily: mono, fontSize: 16, letterSpacing: "0.1em", color: "rgba(12,11,9,0.55)", textTransform: "uppercase" }}>A real record · /api/track-record</div>
-            <div style={{ marginTop: 10, fontSize: 32, letterSpacing: "-0.02em" }}>{rec.sender}: {rec.green} of {rec.total} graded calls green</div>
-            <div style={{ marginTop: 8, fontFamily: mono, fontSize: 18, color: "rgba(12,11,9,0.6)" }}>{rec.avgMovePct != null ? `${rec.avgMovePct}% over 4 h · ` : ""}unproven below 5 · {P.card.sizing.multiplier}× size (${P.card.sizing.notionalUsd})</div>
+            <div style={{ marginTop: 10, fontSize: 32, letterSpacing: "-0.02em" }}>{rec.sender}: {rec.green} of {rec.total} graded {rec.total === 1 ? "call" : "calls"} green</div>
+            <div style={{ marginTop: 8, fontFamily: mono, fontSize: 18, color: "rgba(12,11,9,0.6)" }}>{rec.avgMovePct != null ? `${rec.avgMovePct}% over 4 h · ` : ""}{rec.winRatePct}% · weak caller · {P.live.sizing.multiplier}× size (${P.live.sizing.notionalUsd})</div>
           </Cell>
         ) : null}
       </div>
@@ -201,7 +201,7 @@ export const Voice: React.FC = () => {
           <In at={tOne - 4}><Tag color={C.ink} size={20}>“tell me when ETH hits 1700”</Tag></In>
           <In at={tOne + 8}><div style={{ fontSize: 28, fontWeight: 300, color: C.body }}>Set, then watched every 10 s.</div></In>
         </div>
-        <div style={{ marginTop: 34, fontFamily: mono, fontSize: 14, color: C.muted, lineHeight: 1.6, opacity: ease(f, 20) }}>Typed in the console's command box; the same HUD code as the glasses. When it hits, the bot sends a Telegram DM.</div>
+        <div style={{ marginTop: 34, fontFamily: mono, fontSize: 14, color: C.muted, lineHeight: 1.6, opacity: ease(f, 20) }}>Typed in the console's command box; the same HUD code as the glasses.{" "}<span style={{ opacity: ease(f, tOne + 20) }}>When an alert hits, the bot sends a Telegram DM (the phone shows two earlier ones).</span></div>
       </div>
       <div style={{ opacity: 1 - swap }}>
         <Browser name="c_ask" url="glint.mrnetwork.tech/app#/ask" width={1100} left={720} top={200} startFrom={askStart} cams={[{ f: 0, rect: DISP, z: 2.8 }]} />
@@ -276,7 +276,48 @@ export const Group: React.FC = () => {
         <Head size={120} style={{ fontFamily: mono, fontWeight: 400, letterSpacing: "-0.04em" }}><Words text="/leaderboard" at={tLead - 6} /></Head>
         <div style={{ marginTop: 50, fontSize: 48, fontWeight: 300, letterSpacing: "-0.03em" }}><Words text="Every member sees the same graded numbers." at={tSame - 8} every={2} accent={{ "same": C.accent }} /></div>
       </div>
-      <Phone clipName="tg-leaderboard" x={1240} y={110} h={860} p={easeSoft(f, 0, 22)} light />
+      <Phone clipName="tg-leaderboard" x={1240} y={84} h={860} p={easeSoft(f, 0, 22)} light />
+    </Fill>
+  );
+};
+
+/**
+ * Settings inside Telegram: the Mini App opened from the bot's menu button (owner clip, recorded on
+ * the live deployment). The three rows name what the clip scrolls through; the limits line is the
+ * Mini App's own ("Hard ceilings: $500, 3x, 35 bps. You can only make these stricter.").
+ */
+export const MiniApp: React.FC = () => {
+  const { f, rel } = useCue("miniapp");
+  const tSet = rel("Settings");
+  const tMini = rel("Mini");
+  const tLim = rel("limits");
+  const ink = DARK;
+  const rows: [string, string, number][] = [
+    ["Chats", "Choose the groups Glint follows", tMini + 10],
+    ["Limits", "Only stricter than $500 · 3x · 35 bps", tLim - 6],
+    ["Alerts", "Alert levels, noise filter, size by record", tLim + 30],
+  ];
+  return (
+    <Fill bg={C.bone} color={ink}>
+      <Grid color="rgba(12,11,9,0.06)" />
+      <div style={{ position: "absolute", left: 140, top: 120 }}><In at={0}><Eyebrow color="rgba(12,11,9,0.6)">In Telegram · Mini App · opened from the bot's menu button</Eyebrow></In></div>
+      <div style={{ position: "absolute", left: 140, top: 250, width: 980 }}>
+        <Head size={112}><Words text="Settings live in" at={tSet - 4} every={3} /></Head>
+        <Head size={124} style={{ fontFamily: serif, fontStyle: "italic", fontWeight: 400, letterSpacing: "-0.02em", color: C.accent }}><Words text="Telegram." at={tMini - 14} /></Head>
+        <div style={{ marginTop: 56, borderTop: "1px solid rgba(12,11,9,0.16)" }}>
+          {rows.map(([k, v, at]) => {
+            const p = ease(f, at, 14);
+            return (
+              <div key={k} style={{ display: "flex", alignItems: "baseline", gap: 30, padding: "20px 0", borderBottom: "1px solid rgba(12,11,9,0.16)", opacity: 0.2 + 0.8 * p }}>
+                <span style={{ width: 150, fontFamily: mono, fontSize: 20, letterSpacing: "0.12em", textTransform: "uppercase", color: p > 0.5 ? C.accent : "rgba(12,11,9,0.5)" }}>{k}</span>
+                <span style={{ fontSize: 36, fontWeight: 300, letterSpacing: "-0.02em", transform: `translateY(${(1 - p) * 8}px)` }}>{v}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {/* The first frame (the bot chat with the Glint button) is held 40 f, so the tap lands and the Mini App opens on the words "Mini App". */}
+      <Phone clipName="tg-miniapp" x={1240} y={84} h={860} p={easeSoft(f, 0, 22)} hold={40} stopAt={125} light />
     </Fill>
   );
 };
@@ -299,7 +340,7 @@ export const Stack: React.FC = () => {
     <Fill bg={C.bg}>
       <Grid opacity={0.45} />
       <div style={{ position: "absolute", left: 120, top: 100, display: "flex", alignItems: "center", gap: 22 }}>
-        <In at={0}><div style={{ display: "flex", alignItems: "center", gap: 20 }}><Logo id="evenMark" h={34} /><Logo id="even" h={22} /><span style={{ fontFamily: mono, fontSize: 17, letterSpacing: "0.12em", color: C.muted, textTransform: "uppercase" }}>G2 · Even Hub SDK · R1 ring</span></div></In>
+        <In at={0}><div style={{ display: "flex", alignItems: "center", gap: 20 }}><Logo id="even" h={22} /><span style={{ fontFamily: mono, fontSize: 17, letterSpacing: "0.12em", color: C.muted, textTransform: "uppercase" }}>G2 · Even Hub SDK · R1 ring</span></div></In>
       </div>
       <div style={{ position: "absolute", left: 120, top: 180, width: 1680, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", borderTop: `1px solid ${C.line}`, borderLeft: `1px solid ${C.line}` }}>
         {items.map((it) => {
@@ -323,7 +364,7 @@ export const Stack: React.FC = () => {
         ))}
       </div>
       <div style={{ position: "absolute", left: 120, top: 820, width: 1680 }}>
-        {[["Hyperliquid agent key", "signs testnet orders", "can never withdraw or trade mainnet"], ["Assistant", "9 read-only tools", "can never place, change or cancel"]].map(([k, can, never], i) => (
+        {[["Hyperliquid agent key", "sign testnet orders", "withdraw or trade mainnet"], ["Assistant", "use 9 read-only tools", "place, change or cancel orders"]].map(([k, can, never], i) => (
           <div key={k} style={{ display: "flex", alignItems: "baseline", gap: 30, height: 62, borderTop: `1px solid ${C.line}`, opacity: ease(f, tKey - 10 + i * 8) }}>
             <span style={{ width: 420, fontSize: 30, letterSpacing: "-0.02em" }}>{k}</span>
             <span style={{ width: 420, fontFamily: mono, fontSize: 20, color: C.body }}>can: {can}</span>
@@ -339,14 +380,14 @@ export const Stack: React.FC = () => {
 export const Unique: React.FC = () => {
   const { f, rel } = useCue("unique");
   const claims: [string, string, number][] = [
-    ["A record for every caller.", "Every call graded 4 h later on Hyperliquid candles, keyed by Telegram user id.", rel("record")],
-    ["One line, not a dashboard.", "576 × 288 · each line measured with @evenrealities/pretext before it is drawn.", rel("line,")],
-    ["Nine checks before it leaves.", "Server rebuilds every order · 9 checks · 3 s undo · testnet and paper only.", rel("nine")],
+    ["It reads your trading group.", "A Telegram bot in the groups you choose: calls become cards, the rest a digest.", rel("read")],
+    ["It grades every caller in the open.", "Every call graded 4 h later on Hyperliquid candles · /record and /leaderboard for the group.", rel("grade")],
+    ["One tap, nine checks, a real order.", "The server rebuilds it · 9 checks · 3 s undo · Hyperliquid testnet, paper bets and payments.", rel("turn")],
   ];
   const ink = "#140a04";
   return (
     <Fill bg={C.accent} color={ink}>
-      <div style={{ position: "absolute", left: 140, top: 110 }}><In at={0}><Eyebrow color="rgba(20,10,4,0.7)" dot={ink}>What makes it different</Eyebrow></In></div>
+      <div style={{ position: "absolute", left: 140, top: 110 }}><In at={0}><Eyebrow color="rgba(20,10,4,0.7)" dot={ink}>What Even AI can't do on its own</Eyebrow></In></div>
       <div style={{ position: "absolute", left: 140, top: 200, width: 1640 }}>
         {claims.map(([c, proof, at], i) => (
           <div key={i} style={{ borderTop: "1px solid rgba(20,10,4,0.3)", padding: "26px 0 30px", display: "flex", alignItems: "baseline", gap: 40 }}>
@@ -358,8 +399,8 @@ export const Unique: React.FC = () => {
           </div>
         ))}
       </div>
-      <div style={{ position: "absolute", left: 140, bottom: 80, fontFamily: mono, fontSize: 19, color: "rgba(20,10,4,0.75)", opacity: ease(f, rel("glasses.") - 4) }}>
-        1,031 passing tests · every frame runs in the official Even Hub simulator 0.9.5
+      <div style={{ position: "absolute", left: 140, bottom: 80, fontFamily: mono, fontSize: 19, color: "rgba(20,10,4,0.75)", opacity: ease(f, rel("turn") + 20) }}>
+        1,034 passing tests · runs in the official Even Hub simulator 0.9.5 · live at glint.mrnetwork.tech
       </div>
     </Fill>
   );

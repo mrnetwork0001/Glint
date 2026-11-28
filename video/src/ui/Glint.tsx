@@ -228,6 +228,7 @@ const OWNER: Record<string, { secs: number; what: string }> = {
   "tg-call-and-fill": { secs: 7, what: "Glint Testing: the call, then the bot's threaded reply with the testnet fill and explorer link" },
   "tg-leaderboard": { secs: 7, what: "Glint Testing: /leaderboard and /record typed, and the bot's answers" },
   "tg-alert-dm": { secs: 4, what: "The bot's DM: a price alert or a result" },
+  "tg-miniapp": { secs: 7, what: "The bot chat: tap the Glint menu button, the Mini App opens; scroll the settings" },
 };
 
 /** A clean modern phone outline (no brand device) with the owner's Telegram clip, or a marked placeholder. */
@@ -284,7 +285,13 @@ export const Logo: React.FC<{ id: keyof typeof LOGO | string; h: number; color?:
   const w = h * l.ar;
   const src = staticFile(`logos/${l.file}`);
   if (l.colour) return <Img src={src} style={{ width: w, height: h, ...style }} />;
-  return <div style={{ width: w, height: h, background: color, WebkitMaskImage: `url(${src})`, WebkitMaskSize: "100% 100%", WebkitMaskRepeat: "no-repeat", ...style }} />;
+  // The mask image is not something the renderer waits for, so a hidden <Img> of the same file
+  // holds the frame until it has loaded (no logo popping in or flickering).
+  return (
+    <div style={{ position: "relative", width: w, height: h, background: color, WebkitMaskImage: `url(${src})`, WebkitMaskSize: "100% 100%", WebkitMaskRepeat: "no-repeat", ...style }}>
+      <Img src={src} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} />
+    </div>
+  );
 };
 
 /* ------------------------------------------------------------------ furniture */

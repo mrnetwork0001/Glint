@@ -73,12 +73,22 @@
    ]
   },
   {
-   "id": "glance",
-   "seconds": 9,
+   "id": "connect",
+   "seconds": 15,
    "lines": [
     {
      "voice": "narrator",
-     "text": "The call arrives on Even Realities G2 as three lines: the evidence, the message, and the live price with your position."
+     "text": "Connecting takes a minute. Add the Glint bot to your Telegram group and send slash follow. Send slash pair, type the six-digit code into Glint, and it's paired."
+    }
+   ]
+  },
+  {
+   "id": "live",
+   "seconds": 30,
+   "lines": [
+    {
+     "voice": "narrator",
+     "text": "Now live, in the official Even Hub simulator, on real data. A new call lands in the group. The evidence is against it: the caller is two for six. Tap for three drafts. Tap again, and the server runs its nine checks. Tap to send, with three seconds to undo. Then the testnet order fills, with take-profit and stop-loss, and the bot replies in the thread."
     }
    ]
   },
@@ -94,27 +104,6 @@
    ]
   },
   {
-   "id": "act",
-   "seconds": 12.2,
-   "lines": [
-    {
-     "voice": "narrator",
-     "text": "One tap opens three drafts. The next is the safety check: the server rebuilds the order and runs nine checks. Then three seconds to undo. Double tap, and nothing is sent."
-    }
-   ]
-  },
-  {
-   "id": "fill",
-   "seconds": 15.9,
-   "lines": [
-    {
-     "voice": "narrator",
-     "text": "This morning, one tap on that call placed a real order on Hyperliquid testnet. Filled at sixteen seventy-two point nine, with a take-profit and a stop-loss resting on the book. The bot posted the fill in the thread.",
-     "say": "This morning, one tap on that call placed a real order on Hyper-liquid testnet. Filled at sixteen seventy-two point nine, with a take-profit and a stop-loss resting on the book. The bot posted the fill in the thread."
-    }
-   ]
-  },
-  {
    "id": "voice",
    "seconds": 10.3,
    "lines": [
@@ -125,22 +114,22 @@
    ]
   },
   {
-   "id": "wallet",
-   "seconds": 8.7,
-   "lines": [
-    {
-     "voice": "narrator",
-     "text": "Wallet shows the testnet position with its liquidation meter, and Trust Wallet on four chains, read from a public address."
-    }
-   ]
-  },
-  {
    "id": "group",
    "seconds": 8.2,
    "lines": [
     {
      "voice": "narrator",
      "text": "And the group sees it too. Slash record and slash leaderboard give every member the same graded numbers."
+    }
+   ]
+  },
+  {
+   "id": "miniapp",
+   "seconds": 8.0,
+   "lines": [
+    {
+     "voice": "narrator",
+     "text": "Settings live in a Telegram Mini App, where limits can only be tightened."
     }
    ]
   },
@@ -161,7 +150,7 @@
    "lines": [
     {
      "voice": "narrator",
-     "text": "What makes it different: a record for every caller, earned in the open. One line, not a dashboard. And nine server checks before anything leaves your glasses."
+     "text": "What Even AI can't do on its own: read your trading group, grade every caller in the open, and turn one tap into a checked testnet order."
     }
    ]
   },

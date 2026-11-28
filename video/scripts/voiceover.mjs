@@ -30,7 +30,7 @@ const OVERRIDES = {
   // The close: slow.
   close_0: { stability: 0.65, style: 0.2, speed: 1.0 },
   // Long lines, a touch brisker to hold the 2:20 budget (tuned for Michael Onoja, a slower reader).
-  record_0: { speed: 1.17 }, why_0: { speed: 1.2, stability: 0.75, style: 0.1 }, stack_0: { speed: 1.17 }, fill_0: { speed: 1.16 }, act_0: { speed: 1.16 }, problem_0: { speed: 1.15 },
+  record_0: { speed: 1.17 }, why_0: { speed: 1.2, stability: 0.75, style: 0.1 }, connect_0: { speed: 1.16 }, live_0: { speed: 1.17 }, unique_0: { speed: 1.15 }, miniapp_0: { speed: 1.15 }, stack_0: { speed: 1.17 }, fill_0: { speed: 1.16 }, act_0: { speed: 1.16 }, problem_0: { speed: 1.15 },
 };
 
 const only = process.env.ONLY ? process.env.ONLY.split(",") : null;

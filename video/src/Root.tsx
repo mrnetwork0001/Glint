@@ -16,7 +16,7 @@ export const Root: React.FC = () => (
     <Still id="Poster" component={Poster} width={1920} height={1080} defaultProps={{ look: LOOK }} />
     <Still id="PosterSafe" component={Poster} width={1920} height={1080} defaultProps={{ look: "S" as const }} />
     {(["A", "B", "C", "S"] as const).map((l) => (
-      <Composition key={l} id={`Style${l}`} component={Film} durationInFrames={endOf("glance")} fps={T.fps} width={1920} height={1080} defaultProps={{ look: l, until: "glance" }} />
+      <Composition key={l} id={`Style${l}`} component={Film} durationInFrames={endOf("why")} fps={T.fps} width={1920} height={1080} defaultProps={{ look: l, until: "why" }} />
     ))}
   </>
 );

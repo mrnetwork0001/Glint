@@ -56,6 +56,15 @@ export interface Proof {
   trackRecord: { sender: string; green: number; red: number; total: number; avgMovePct: number | null }[];
   wallet: { trust: { chains: { chain: string; status: string; blockNumber: number; usd: number }[] } };
   health: { assistant: { provider: string; model: string }; bot: string };
+  /** The live take (2026-11-28 13:26 UTC): the SOL call's evidence and the testnet order it placed. */
+  live: {
+    signalId: string; text: string; sender: string;
+    factors: { id: string; stance: string; short: string }[];
+    sizing: { multiplier: number; notionalUsd: number; hudLine: string };
+    record: { sender: string; green: number; red: number; total: number; winRatePct: number | null; avgMovePct: number | null; windowDays: number };
+    order: { timeISO: string; coin: string; side: string; sz: number; fillPx: number; oid: number; tp: number; sl: number; tx: string; telegramReplyMessageId: number; safety: string };
+    readAtISO: string;
+  };
 }
 export const P = proofJson as unknown as Proof;
 export const short = (h: string, a = 10, b = 8) => `${h.slice(0, a)}…${h.slice(-b)}`;
