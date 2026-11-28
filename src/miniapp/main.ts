@@ -743,6 +743,17 @@ function renderOutsideTelegram(reason: 'no-sdk' | 'no-init-data'): void {
       ),
     ),
   );
+  // Outside Telegram, link to the bot itself (its username comes from the server's public health).
+  void fetch('/api/health')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { integrations?: { telegram?: { botUsername?: string | null } } } | null) => {
+      const bot = j?.integrations?.telegram?.botUsername;
+      if (!bot || !/^[A-Za-z0-9_]{5,32}$/.test(bot)) return;
+      root.querySelector('.tma-gate')?.append(
+        h('a', { class: 'tma-btn', href: `https://t.me/${bot}`, target: '_blank', rel: 'noopener' }, `Open @${bot} in Telegram`),
+      );
+    })
+    .catch(() => undefined);
 }
 
 function renderFatal(message: string): void {
