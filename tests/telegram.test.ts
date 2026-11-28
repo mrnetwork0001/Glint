@@ -315,21 +315,29 @@ describe('TelegramBot commands', () => {
   it('/pair issues an NNN-NNN code bound to the requesting user and chat, verifiable once', async () => {
     const pairing = new PairingManager();
     const { bot, calls, onMessage } = botWith(pairing);
-    await bot.handleUpdate(textUpdate(1, '/pair@GlintHudBot', { messageId: 55 }));
-    expect(onMessage).not.toHaveBeenCalled();
-    // DM attempt (403) then group fallback threaded under the /pair message.
-    const sends = calls.filter((c) => c.method === 'sendMessage');
+    const inGroup = botWith(new PairingManager());
+    await inGroup.bot.handleUpdate(textUpdate(1, '/pair@GlintHudBot', { messageId: 55 }));
+    expect(inGroup.onMessage).not.toHaveBeenCalled();
+    // DM attempt (403), then a group reply threaded under the /pair message that holds no code.
+    const sends = inGroup.calls.filter((c) => c.method === 'sendMessage');
     expect(sends[0].params.chat_id).toBe(USER.id);
     const groupReply = sends.at(-1)!;
     expect(groupReply.params.reply_parameters).toMatchObject({ message_id: 55 });
-    const code = String(groupReply.params.text).match(/(\d{3}-\d{3})/)![1];
+    expect(String(groupReply.params.text)).not.toMatch(/\d{3}-\d{3}/);
+
+    // In a direct chat the code comes back in that chat.
+    const DM = { id: 42, type: 'private', title: '' } as unknown as typeof GROUP;
+    await bot.handleUpdate(textUpdate(2, '/pair', { messageId: 56, chat: DM }));
+    expect(onMessage).not.toHaveBeenCalled();
+    const dmReply = calls.filter((c) => c.method === 'sendMessage').at(-1)!;
+    const code = String(dmReply.params.text).match(/(\d{3}-\d{3})/)![1];
     expect(code).toMatch(/^\d{3}-\d{3}$/);
-    expect(String(groupReply.params.text)).toMatch(/Glint app/);
+    expect(String(dmReply.params.text)).toMatch(/Glint app/);
 
     const v = pairing.verifyCode(code);
     expect(v.ok).toBe(true);
     if (v.ok) {
-      expect(v.identity).toMatchObject({ userId: 42, username: 'MacroDesk', chatId: String(GROUP.id), chatTitle: 'Alpha Desk' });
+      expect(v.identity).toMatchObject({ userId: 42, username: 'MacroDesk', chatId: '42' });
       expect(pairing.getActiveSession()?.telegramHandle).toBe('@MacroDesk');
     }
     expect(pairing.verifyCode(code)).toMatchObject({ ok: false, reason: 'used' });
@@ -519,7 +527,7 @@ describe('TelegramBot caller records (/record, /leaderboard)', () => {
     t.tick(RECORD_REPLY_COOLDOWN_MS);
     await t.bot.handleUpdate(textUpdate(3, `/record ${OTHER_GROUP.id}`));
     expect(t.getChatRecords).toHaveBeenLastCalledWith(String(GROUP.id));
-    expect(t.lastText()).toMatch(/^@-100777: no graded calls yet/);
+    expect(t.lastText()).toMatch(/^-100777: no graded calls yet/);
   });
 
   it('/leaderboard has an honest empty state', async () => {
@@ -884,5 +892,131 @@ describe('TON links', () => {
     expect(detectInvoiceRequest('TON volume hit 50 TON per block')).toBeNull();
     expect(detectInvoiceRequest('ETH long 250')).toBeNull();
     expect(detectInvoiceRequest('send it')).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Release audit regressions: who may follow, where codes go, who a sender is */
+/* ------------------------------------------------------------------------ */
+
+describe('audit: /follow authorization, /pair privacy, sender identity', () => {
+  const OWNER = { id: 42, is_bot: false, first_name: 'Owner', username: 'owner' };
+  const STRANGER = { id: 666, is_bot: false, first_name: 'Eve', username: 'eve' };
+  const SPAM = { id: -100111, type: 'supergroup' as const, title: 'Eve spam group' };
+  const OWNER_GROUP = { id: -100999, type: 'supergroup' as const, title: 'Owner group' };
+
+  function auditBot(opts: { owners?: number[]; pairing?: PairingManager; dmFails?: boolean; follow?: string[] } = {}) {
+    const { fetchImpl, calls } = fakeTelegram({
+      sendMessage: ({ params }) =>
+        opts.dmFails && params.chat_id === OWNER.id
+          ? jsonResponse({ ok: false, error_code: 403, description: 'Forbidden: bot cannot initiate conversation' }, 403)
+          : ok({ message_id: 1, chat: { id: params.chat_id }, date: 1 }),
+    });
+    const onFollowChange = vi.fn();
+    const bot = new TelegramBot({
+      token: TOKEN,
+      fetchImpl,
+      pairing: opts.pairing ?? new PairingManager(),
+      pairingAllowedUserIds: opts.owners ?? [OWNER.id],
+      initialFollowedChatIds: opts.follow ?? [String(OWNER_GROUP.id)],
+      onFollowChange,
+    });
+    const texts = () => calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.params.text));
+    return { bot, calls, texts, onFollowChange };
+  }
+
+  it('a non-owner cannot /follow or /unfollow, even with no session active', async () => {
+    const t = auditBot();
+    await t.bot.handleUpdate(textUpdate(1, '/follow', { from: STRANGER, chat: SPAM as unknown as typeof GROUP }));
+    expect(t.bot.isFollowing(SPAM.id)).toBe(false);
+    await t.bot.handleUpdate(textUpdate(2, '/unfollow', { from: STRANGER, chat: OWNER_GROUP as unknown as typeof GROUP }));
+    expect(t.bot.isFollowing(OWNER_GROUP.id)).toBe(true);
+    expect(t.onFollowChange).not.toHaveBeenCalled();
+    expect(t.texts().at(-1)).toMatch(/Only the Glint owner/);
+  });
+
+  it('the owner can /follow before pairing (README setup step 3)', async () => {
+    const t = auditBot();
+    await t.bot.handleUpdate(textUpdate(1, '/follow', { from: OWNER, chat: SPAM as unknown as typeof GROUP }));
+    expect(t.bot.isFollowing(SPAM.id)).toBe(true);
+  });
+
+  it('a channel post (no from) cannot /follow, even with the owner paired', async () => {
+    const pairing = new PairingManager();
+    const issued = pairing.issueCode({ userId: OWNER.id, username: 'owner', displayName: 'Owner', chatId: '42', chatTitle: 'dm', chatType: 'private' });
+    if (!issued.ok) throw new Error('code');
+    pairing.verifyCode(issued.issued.code);
+    const t = auditBot({ pairing });
+    await t.bot.handleUpdate({ update_id: 3, channel_post: { message_id: 3, chat: { id: -100222, type: 'channel', title: 'Any channel' }, date: 1, text: '/follow' } });
+    expect(t.bot.isFollowing(-100222)).toBe(false);
+  });
+
+  it('with an empty owner list nobody may follow', async () => {
+    const t = auditBot({ owners: [] });
+    await t.bot.handleUpdate(textUpdate(1, '/follow', { from: OWNER, chat: SPAM as unknown as typeof GROUP }));
+    expect(t.bot.isFollowing(SPAM.id)).toBe(false);
+  });
+
+  it('/pair in a group never posts the code in the group when the DM fails', async () => {
+    const t = auditBot({ dmFails: true });
+    await t.bot.handleUpdate(textUpdate(4, '/pair', { from: OWNER, chat: SPAM as unknown as typeof GROUP }));
+    const group = t.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === String(SPAM.id)).map((c) => String(c.params.text));
+    expect(group.some((x) => /\d{3}-\d{3}/.test(x))).toBe(false);
+    expect(group.at(-1)).toBe('Open a direct chat with me and send /pair there.');
+  });
+
+  it('a sender without a username keeps a plain display name and an id key, never an "@" handle', () => {
+    const n = normalizeMessage({ message_id: 1, from: { id: 7, is_bot: false, first_name: 'MacroDesk' }, chat: SPAM, date: 1, text: 'long ETH' });
+    expect(n!.senderHandle).toBe('MacroDesk');
+    expect(n!.senderId).toBe('id:7');
+    const n2 = normalizeMessage({ message_id: 1, from: { id: 8, is_bot: false, first_name: '@MacroDesk' }, chat: SPAM, date: 1, text: 'long ETH' });
+    expect(n2!.senderHandle).toBe('MacroDesk');
+    expect(n2!.senderId).toBe('id:8');
+    const ch = normalizeMessage({ message_id: 1, chat: { id: -5, type: 'channel', title: 'Calls' }, sender_chat: { id: -5, type: 'channel', title: 'Calls' }, date: 1, text: 'ETH long' });
+    expect(ch).toMatchObject({ senderHandle: 'Calls', senderId: 'id:-5' });
+    const u = normalizeMessage({ message_id: 1, from: OWNER, chat: SPAM, date: 1, text: 'long ETH' });
+    expect(u).toMatchObject({ senderHandle: '@owner', senderId: 'id:42' });
+  });
+});
+
+describe('audit: /record resolves identities', () => {
+  it('/record @name finds the sender by current username; a reply finds them by Telegram id', async () => {
+    const { fetchImpl, calls } = fakeTelegram({ sendMessage: ({ params }) => ok({ message_id: 1, chat: { id: params.chat_id }, date: 1 }) });
+    let clock = 1_000_000;
+    const summary = (sender: string, senderId: string, green: number, total: number): SenderSummary => ({
+      sender, senderId, green, red: total - green, total, pending: 0, winRatePct: Math.round((green / total) * 100), avgMovePct: 1, windowDays: 30,
+      hudLabel: formatTrackRecordLabel(sender, green, total, 30),
+    });
+    const senders = [summary('@renamed', 'id:42', 3, 4), summary('Macro Desk', 'id:7', 1, 1)];
+    const bot = new TelegramBot({
+      token: TOKEN, fetchImpl, pairing: new PairingManager(), now: () => clock,
+      initialFollowedChatIds: [String(GROUP.id)],
+      recordProvider: { getChatRecords: async (chatId) => ({ chatId, windowDays: 30, horizonHours: 4, senders }) },
+    });
+    const last = () => String(calls.filter((c) => c.method === 'sendMessage').at(-1)?.params.text);
+    await bot.handleUpdate(textUpdate(1, '/record @renamed'));
+    expect(last()).toMatch(/^@renamed: 3 of 4/);
+    clock += RECORD_REPLY_COOLDOWN_MS;
+    // The replied author (id 42) has a new username since: still found by id.
+    const reply = textUpdate(2, '/record');
+    reply.message!.reply_to_message = { message_id: 5, from: { ...USER, username: 'brand_new' }, chat: GROUP, date: 1, text: 'ETH long' };
+    await bot.handleUpdate(reply);
+    expect(last()).toMatch(/^@renamed: 3 of 4/);
+    clock += RECORD_REPLY_COOLDOWN_MS;
+    // A display name is not a handle: "/record @MacroDesk" does not find "Macro Desk".
+    await bot.handleUpdate(textUpdate(3, '/record @MacroDesk'));
+    expect(last()).toMatch(/^@MacroDesk: no graded calls yet/);
+  });
+});
+
+describe('audit: pairing memory', () => {
+  it('forgets failed attempts older than the rate-limit window', () => {
+    let t = 1_000_000;
+    const p = new PairingManager({ now: () => t });
+    for (let i = 0; i < 500; i++) p.verifyCode('000-000', `client-${i}`);
+    expect(p.trackedClientCount()).toBe(500);
+    t += 24 * 3_600_000;
+    p.verifyCode('000-000', 'fresh');
+    expect(p.trackedClientCount()).toBe(1);
   });
 });

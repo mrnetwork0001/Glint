@@ -151,13 +151,15 @@ export class PairingManager {
     this.prune(now);
 
     const attempts = (this.failedAttempts.get(clientKey) ?? []).filter((t) => now - t < this.attemptWindowMs);
-    this.failedAttempts.set(clientKey, attempts);
+    if (attempts.length > 0) this.failedAttempts.set(clientKey, attempts);
+    else this.failedAttempts.delete(clientKey);
     if (attempts.length >= this.maxFailedAttempts) {
       return { ok: false, reason: 'rate_limited', retryAfterMs: this.attemptWindowMs - (now - attempts[0]) };
     }
 
     const fail = (reason: VerifyFailureReason): VerifyResult => {
       attempts.push(now);
+      this.failedAttempts.set(clientKey, attempts);
       return { ok: false, reason };
     };
 
@@ -205,5 +207,15 @@ export class PairingManager {
     for (const [user, at] of this.lastIssueByUser) {
       if (now - at >= this.issueCooldownMs) this.lastIssueByUser.delete(user);
     }
+    // One entry per client that ever failed would grow without bound: drop the ones whose last
+    // failure is outside the rate-limit window.
+    for (const [client, times] of this.failedAttempts) {
+      if (times.length === 0 || now - times[times.length - 1] >= this.attemptWindowMs) this.failedAttempts.delete(client);
+    }
+  }
+
+  /** Clients with failed attempts still inside the rate-limit window (for tests and health). */
+  trackedClientCount(): number {
+    return this.failedAttempts.size;
   }
 }

@@ -234,8 +234,15 @@ export interface RequireTelegramInitDataOptions {
 /** Error body returned by the middleware. */
 export interface TelegramAuthErrorBody {
   ok: false;
+  /** The code, as in every other API error. */
+  error: InitDataFailureReason | 'USER_NOT_ALLOWED';
+  message: string;
+  /** Same as `error`, kept for older Mini App clients. */
   code: InitDataFailureReason | 'USER_NOT_ALLOWED';
-  error: string;
+}
+
+function authError(code: TelegramAuthErrorBody['code'], message: string): TelegramAuthErrorBody {
+  return { ok: false, error: code, message, code };
 }
 
 const STATUS_BY_REASON: Record<InitDataFailureReason, number> = {
@@ -254,7 +261,7 @@ const STATUS_BY_REASON: Record<InitDataFailureReason, number> = {
  * Express middleware factory. Validates `Authorization: tma <initData>` and, on
  * success, stores the parsed data in `res.locals.telegram` (see
  * {@link getTelegramInitData}). On failure responds with JSON
- * `{ ok: false, code, error }` and status 401 / 403 / 503.
+ * `{ ok: false, error: CODE, message, code: CODE }` and status 401 / 403 / 503.
  *
  * @param botToken The bot token, or a getter so it is read lazily from env.
  */
@@ -271,25 +278,20 @@ export function requireTelegramInitData(
     const result = validateInitData(initData, token, maxAgeSec);
 
     if (!result.ok) {
-      const body: TelegramAuthErrorBody = { ok: false, code: result.reason, error: result.message };
+      const body = authError(result.reason, result.message);
       res.status(STATUS_BY_REASON[result.reason]).json(body);
       return;
     }
     if (allowed.length === 0 && options.denyWhenEmpty) {
-      const body: TelegramAuthErrorBody = {
-        ok: false,
-        code: 'USER_NOT_ALLOWED',
-        error: `No owner is configured on this Glint server. If this is your server, set GLINT_TELEGRAM_OWNER_IDS=${result.data.user.id} in its .env and restart it.`,
-      };
+      const body = authError(
+        'USER_NOT_ALLOWED',
+        `No owner is configured on this Glint server. If this is your server, set GLINT_TELEGRAM_OWNER_IDS=${result.data.user.id} in its .env and restart it.`,
+      );
       res.status(403).json(body);
       return;
     }
     if (allowed.length > 0 && !allowed.includes(result.data.user.id)) {
-      const body: TelegramAuthErrorBody = {
-        ok: false,
-        code: 'USER_NOT_ALLOWED',
-        error: 'This Telegram account is not allowed to configure this Glint server.',
-      };
+      const body = authError('USER_NOT_ALLOWED', 'This Telegram account is not allowed to configure this Glint server.');
       res.status(403).json(body);
       return;
     }

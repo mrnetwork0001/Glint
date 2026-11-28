@@ -31,8 +31,10 @@ import {
   formatCallerRecord,
   formatLeaderboard,
   formatTrackRecordLabel,
+  lookupSenderKey,
   normalizeSenderHandle,
   senderKey,
+  senderLabel,
   type ChatRecords,
   type SenderSummary,
 } from '../../src/domain/track_record.ts';
@@ -112,8 +114,10 @@ export interface IncomingTelegramMessage {
   fromUsername: string | null;
   fromUserId: number | null;
   fromDisplayName: string;
-  /** "@username" when available, else display name / channel title. */
+  /** "@username" when available, else display name / channel title (never starting with "@"). */
   senderHandle: string;
+  /** Identity the track record keys calls by: "id:<user id>", or "id:<chat id>" for a channel post. */
+  senderId: string;
   fromIsBot: boolean;
   /** Message text, or media caption. */
   text: string;
@@ -251,13 +255,21 @@ function displayNameOf(user: TgUser): string {
   return [user.first_name, user.last_name].filter(Boolean).join(' ') || user.username || String(user.id);
 }
 
-/** Who posted a message, named the way calls are stored: "@username", else the display name. */
-function senderOf(msg: TgMessage): { fromUsername: string | null; fromDisplayName: string; senderHandle: string } {
+/**
+ * Who posted a message. `senderId` is the identity calls are recorded under: the Telegram user id
+ * ("id:42"), or the sending chat's id for a channel post. `senderHandle` is only the label:
+ * "@username" when there is one, else the display name, which never starts with "@" so a name
+ * cannot pass for someone's handle.
+ */
+function senderOf(msg: TgMessage): { fromUsername: string | null; fromDisplayName: string; senderHandle: string; senderId: string } {
   const user = msg.from;
   const senderChat = msg.sender_chat;
   const fromUsername = user?.username ?? senderChat?.username ?? null;
   const fromDisplayName = user ? displayNameOf(user) : senderChat ? chatTitleOf(senderChat) : 'unknown';
-  return { fromUsername, fromDisplayName, senderHandle: fromUsername ? `@${fromUsername}` : fromDisplayName };
+  // An anonymous group admin posts with `from` = GroupAnonymousBot and `sender_chat` = the group.
+  const idSource = senderChat?.id ?? user?.id ?? msg.chat.id;
+  const plainName = fromDisplayName.replace(/^[@\s]+/, '') || 'unknown';
+  return { fromUsername, fromDisplayName, senderHandle: fromUsername ? `@${fromUsername}` : plainName, senderId: `id:${idSource}` };
 }
 
 /**
@@ -278,7 +290,7 @@ export function normalizeMessage(msg: TgMessage): IncomingTelegramMessage | null
   if (!text) return null;
   const user = msg.from;
   const senderChat = msg.sender_chat;
-  const { fromUsername, fromDisplayName, senderHandle } = senderOf(msg);
+  const { fromUsername, fromDisplayName, senderHandle, senderId } = senderOf(msg);
   return {
     chatId: String(msg.chat.id),
     chatTitle: chatTitleOf(msg.chat),
@@ -288,6 +300,7 @@ export function normalizeMessage(msg: TgMessage): IncomingTelegramMessage | null
     fromUserId: user?.id ?? null,
     fromDisplayName,
     senderHandle,
+    senderId,
     fromIsBot: user?.is_bot ?? false,
     text,
     date: msg.date,
@@ -678,14 +691,8 @@ export class TelegramBot {
           await reply(`Send /${cmd.name} inside the group you want Glint to ${cmd.name === 'follow' ? 'watch' : 'stop watching'}.`);
           return;
         }
-        const session = this.pairing.getActiveSession();
-        if (
-          (this.opts.restrictFollowToPairedUser ?? true) &&
-          session &&
-          msg.from &&
-          session.identity.userId !== msg.from.id
-        ) {
-          await reply(`Only the paired Glint user (${session.telegramHandle}) can change what Glint follows.`);
+        if (!this.mayChangeFollows(msg.from)) {
+          await reply('Only the Glint owner can change what Glint follows.');
           return;
         }
         if (cmd.name === 'follow') {
@@ -721,6 +728,21 @@ export class TelegramBot {
       default:
         return; // unknown commands are ignored, not emitted
     }
+  }
+
+  /**
+   * /follow and /unfollow need a real user: an owner id (GLINT_TELEGRAM_OWNER_IDS) or the paired
+   * user. A channel post has no `from` and is refused. An empty owner list means nobody; with no
+   * owner list at all (library default) any user may, unless someone else is paired.
+   */
+  private mayChangeFollows(from: TgUser | undefined): boolean {
+    if (!from || from.is_bot) return false;
+    const owners = this.opts.pairingAllowedUserIds;
+    const session = this.pairing.getActiveSession();
+    const isPaired = session?.identity.userId === from.id;
+    if (owners) return owners.includes(from.id) || isPaired;
+    if ((this.opts.restrictFollowToPairedUser ?? true) && session) return isPaired;
+    return true;
   }
 
   /**
@@ -770,13 +792,18 @@ export class TelegramBot {
     }
 
     // /record @handle > /record as a reply > the sender's own record.
+    // A typed name resolves by the label each sender has now (current @username); a reply or the
+    // sender's own record resolves by Telegram id, falling back to the label.
     const replied = repliedMessage(msg);
-    const wanted = cmd.args ? cmd.args.slice(0, 80) : replied ? senderOf(replied).senderHandle : n.senderHandle;
-    const key = senderKey(wanted);
-    const found = records.senders.find((s) => senderKey(s.sender) === key);
+    const who = cmd.args ? null : replied ? senderOf(replied) : { senderHandle: n.senderHandle, senderId: n.senderId };
+    const wanted = cmd.args ? cmd.args.slice(0, 80) : who!.senderHandle;
+    const key = lookupSenderKey(wanted);
+    const found =
+      (who ? records.senders.find((s) => s.senderId !== undefined && s.senderId === who.senderId) : undefined) ??
+      records.senders.find((s) => senderKey(s.sender) === key);
     const summary: SenderSummary = found ?? {
       // No call from this sender in this chat: an empty record, never a made-up one.
-      sender: normalizeSenderHandle(wanted),
+      sender: key.startsWith('@') ? normalizeSenderHandle(wanted) : senderLabel(wanted),
       green: 0,
       red: 0,
       total: 0,
@@ -837,7 +864,9 @@ export class TelegramBot {
         await this.sendReply(n.chatId, 'Sent you a pairing code by direct message.', n.messageId);
         return;
       }
-      // 403 = the user never opened a DM with the bot; fall back to the group (code is short-lived + single-use).
+      // 403 = the user never opened a DM with the bot. The code is never posted in a group.
+      await this.sendReply(n.chatId, 'Open a direct chat with me and send /pair there.', n.messageId);
+      return;
     }
     await this.sendReply(n.chatId, codeText, n.messageId);
   }

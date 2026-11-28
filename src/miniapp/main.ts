@@ -165,7 +165,10 @@ async function api<T>(path: string, init: { method?: 'GET' | 'POST'; body?: unkn
   }
   if (!res.ok || !payload || (payload as { ok?: unknown }).ok !== true) {
     const err = (payload ?? {}) as Partial<MiniAppErrorResponse>;
-    throw new ApiError(res.status, err.code ?? `HTTP_${res.status}`, err.error ?? `Request failed (${res.status}).`);
+    // `{ ok:false, error: CODE, message }`; older servers sent `{ code, error: message }`.
+    const code = err.code ?? (err.message !== undefined ? err.error : undefined);
+    const message = err.message ?? (err.code !== undefined ? err.error : undefined);
+    throw new ApiError(res.status, code ?? `HTTP_${res.status}`, message ?? `Request failed (${res.status}).`);
   }
   return payload as T;
 }

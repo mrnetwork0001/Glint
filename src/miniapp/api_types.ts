@@ -195,8 +195,11 @@ export interface MiniAppExecutionsResponse {
 /** Any non-2xx response. */
 export interface MiniAppErrorResponse {
   ok: false;
-  code: string;
+  /** The error code, as in every other API error. */
   error: string;
+  message?: string;
+  /** Same code, kept for older clients. */
+  code?: string;
 }
 
 // ---------- Hyperliquid testnet explorer ----------
