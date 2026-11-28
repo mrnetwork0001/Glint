@@ -173,7 +173,7 @@ export const ASK_SYSTEM_PROMPT = [
   "- The tools read live data: the wearer's Hyperliquid TESTNET wallet and positions, the wearer's Trust Wallet balances on Ethereum, Arbitrum, Base and BNB Chain (read from the chains; a chain marked UNAVAILABLE has no number), recent Telegram signals, a sender's graded track record, mark price and funding, Polymarket odds, the message digest, price alerts and recent executions.",
   '- Every number in your answer must come from a tool result or from the data block in this conversation. Do not estimate a value and do not recall prices from memory.',
   '- When a tool returns null, an empty list, an error, or a status other than LIVE, say "no data" for that part instead of guessing. Never mention tools, functions or data blocks in the answer.',
-  '- Signals marked demo: true are sample cards shown on the glasses. They are signals too: count them, name their coin and direction like any other, and say they are demo. get_signals returns every card on the glasses (up to 10), and a null focus signal only means the wearer did not point at one card.',
+  '- Signals marked demo: true are sample cards shown on the glasses. They are signals too: count them, name their coin and direction like any other, and say they are demo. get_signals returns the total, live and demo counts of all cards on the glasses and up to 10 of the newest cards (shown), so give totals from the counts; a null focus signal only means the wearer did not point at one card.',
   `- You have at most ${DEFAULT_MAX_TOOL_ROUNDS} rounds of tool calls. Ask for everything you need in one round when you can.`,
   '',
   'Limits:',
@@ -266,14 +266,17 @@ export function buildAskTools(data: AssistantDataPort, now: () => number = Date.
     {
       name: 'get_signals',
       description:
-        'List the Telegram signals shown on the glasses, newest first (sender, chat, distilled text, coin, direction, age in minutes, caller record, second opinion, mark). Demo cards are included with demo: true; they are signals too. Call this for "what did I miss", for recent calls, for "is there an ETH signal", or to see what a sender said.',
+        'The Telegram signals shown on the glasses: `total`, `live` and `demo` count all cards, and `shown` lists up to `limit` newest cards, newest first (sender, chat, distilled text, coin, direction, age in minutes, caller record, second opinion, mark). Demo cards are included with demo: true; they are signals too. Call this for "what did I miss", for recent calls, for "is there an ETH signal", or to see what a sender said.',
       inputSchema: {
         type: 'object',
-        properties: { limit: { type: 'integer', description: 'How many signals to return, 1 to 10. Default 10 (all cards on the glasses).' } },
+        properties: { limit: { type: 'integer', description: 'How many of the newest cards to list in `shown`, 1 to 10. Default 10. The counts always cover all cards.' } },
         required: [],
         additionalProperties: false,
       },
-      run: async (input) => untrusted((await data.getSignals(intInput(input.limit, 1, 10, 10))).map(signalForModel)),
+      run: async (input) => {
+        const [rows, counts] = await Promise.all([data.getSignals(intInput(input.limit, 1, 10, 10)), data.getSignalCounts()]);
+        return untrusted({ total: counts.total, live: counts.live, demo: counts.demo, shown: rows.map(signalForModel) });
+      },
     },
     {
       name: 'get_sender_record',
@@ -425,6 +428,8 @@ function recordingPort(data: AssistantDataPort, used: string[]): AssistantDataPo
   return {
     getWallet: () => record('get_wallet', () => data.getWallet()),
     getSignals: (limit) => record('get_signals', () => data.getSignals(limit)),
+    // Part of get_signals: recorded under that name, once.
+    getSignalCounts: () => (used.includes('get_signals') ? data.getSignalCounts() : record('get_signals', () => data.getSignalCounts())),
     getSenderRecord: (handle) => record('get_sender_record', () => data.getSenderRecord(handle)),
     getMarket: (coin) => record('get_market', () => data.getMarket(coin)),
     getPolymarket: (query) => record('get_polymarket', () => data.getPolymarket(query)),
@@ -505,7 +510,9 @@ async function missedLines(port: AssistantDataPort): Promise<string[]> {
   const digest = await port.getDigest();
   const chatter = `${plural(digest.totalCount, 'msg')} in digest`;
   if (signals.length === 0) return [`No signals: no data. ${chatter}.`];
-  return [`${plural(signals.length, 'recent signal')} | ${chatter}`, ...signals.slice(0, 2).map(signalLine)];
+  // The count covers every card, not only the three rows read here.
+  const { total } = await port.getSignalCounts();
+  return [`${plural(Math.max(total, signals.length), 'recent signal')} | ${chatter}`, ...signals.slice(0, 2).map(signalLine)];
 }
 
 async function callerLines(port: AssistantDataPort, question: string, focusSignalId: string | null): Promise<string[]> {

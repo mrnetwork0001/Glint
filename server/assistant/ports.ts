@@ -56,6 +56,13 @@ export interface AssistantChatMessage {
   at: number;
 }
 
+/** Counts over every card on the glasses (live = from Telegram, demo = sample cards). */
+export interface AssistantSignalCounts {
+  total: number;
+  live: number;
+  demo: number;
+}
+
 export interface AssistantDigest {
   totalCount: number;
   chats: Array<{ chatTitle: string; count: number; hudLine: string }>;
@@ -64,6 +71,8 @@ export interface AssistantDigest {
 export interface AssistantDataPort {
   getWallet(): Promise<WalletView>;
   getSignals(limit: number): Promise<AssistantSignalRow[]>;
+  /** Counts over all cards, not only the rows getSignals returns. Read by the get_signals tool. */
+  getSignalCounts(): Promise<AssistantSignalCounts>;
   getSenderRecord(handle: string): Promise<SenderTrackRecord | null>;
   getMarket(coin: GlintCoin): Promise<AssistantMarketRow | null>;
   getPolymarket(query: string): Promise<AssistantOddsRow | null>;

@@ -139,6 +139,7 @@ function makePort(overrides: Partial<AssistantDataPort> = {}) {
   const port = {
     getWallet: vi.fn(async () => WALLET),
     getSignals: vi.fn(async (limit: number) => SIGNALS.slice(0, limit)),
+    getSignalCounts: vi.fn(async () => ({ total: SIGNALS.length, live: SIGNALS.filter((s) => !s.demo).length, demo: SIGNALS.filter((s) => s.demo).length })),
     getSenderRecord: vi.fn(async (_handle: string): Promise<SenderTrackRecord | null> => RECORD),
     getMarket: vi.fn(async (coin: 'ETH' | 'SOL' | 'BTC' | 'TON') => ({
       coin,
@@ -384,7 +385,8 @@ describe('ask: Claude tool use', () => {
   });
 
   it('answers several parallel tool calls in one user message and keeps the call order', async () => {
-    const data = makePort();
+    // 12 cards on the glasses, only 2 listed: the counts still cover all 12.
+    const data = makePort({ getSignalCounts: vi.fn(async () => ({ total: 12, live: 8, demo: 4 })) });
     const { fetchImpl, calls } = scriptedFetch([
       claudeMessage(
         [
@@ -403,13 +405,21 @@ describe('ask: Claude tool use', () => {
     expect(answer.toolsUsed).toEqual(['get_signals', 'get_digest']);
     const results = calls[1].body.messages[2].content;
     expect(results.map((r: { tool_use_id: string }) => r.tool_use_id)).toEqual(['toolu_a', 'toolu_b']);
+    // The counts cover every card even when fewer are listed, so the model can state true totals.
+    const signals = JSON.parse(results[0].content);
+    expect(signals.untrusted_third_party_text).toBe(true);
+    expect(signals.data).toMatchObject({ total: 12, live: 8, demo: 4 });
+    expect(signals.data.shown).toHaveLength(2);
   });
 
   it('never offers a trading or sending tool', () => {
     const names = buildAskTools(makePort()).map((t) => t.name);
     expect(names).toEqual([...ASK_TOOL_NAMES]);
-    // One tool per AssistantDataPort method, every one a getter: nothing can place, cancel, send or reply.
-    const portMethods = Object.keys(makePort()).map((m) => m.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`));
+    // One tool per AssistantDataPort method (getSignalCounts is part of get_signals), every one a
+    // getter: nothing can place, cancel, send or reply.
+    const portMethods = Object.keys(makePort())
+      .filter((m) => m !== 'getSignalCounts')
+      .map((m) => m.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`));
     expect([...names].sort()).toEqual(portMethods.sort());
     for (const name of names) expect(name).toMatch(/^get_/);
   });
@@ -932,7 +942,7 @@ describe('untrusted Telegram text', () => {
     expect(result.type).toBe('tool_result');
     const payload = JSON.parse(result.content);
     expect(payload.untrusted_third_party_text).toBe(true);
-    expect(payload.data[0].text).toBe(INJECTION);
+    expect(payload.data.shown[0].text).toBe(INJECTION);
   });
 
   it('ask: no focus signal gives an explicit null data block', async () => {
