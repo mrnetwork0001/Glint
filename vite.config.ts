@@ -1,9 +1,32 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 
+/**
+ * The console lives at /app on the public site (the landing page's "Launch app" goes there, and
+ * `npm run build:site` writes dist-site/app/index.html). In dev and preview this maps /app to the
+ * console's index.html; without it Vite resolves the extensionless /app to app.json.
+ */
+function consoleAtApp(): Plugin {
+  const rewrite = (req: { url?: string }, _res: unknown, next: () => void): void => {
+    const m = req.url ? /^\/app\/?(\?.*)?$/.exec(req.url) : null;
+    if (m) req.url = `/index.html${m[1] ?? ''}`;
+    next();
+  };
+  return {
+    name: 'glint-console-at-app',
+    configureServer(server) {
+      server.middlewares.use(rewrite);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(rewrite);
+    },
+  };
+}
+
 export default defineConfig({
+  plugins: [consoleAtApp()],
   server: {
     port: 5173,
     // Localhost only, so the dev server is not reachable from the LAN. Tunnels (cloudflared,
