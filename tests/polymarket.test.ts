@@ -248,3 +248,29 @@ describe('findMarketForQuery (mocked HTTP)', () => {
     });
   });
 });
+
+describe('audit: a hydrated signal keeps its market', () => {
+  beforeEach(() => clearPolymarketCache());
+  const book = () => json({ bids: [{ price: '0.5', size: '1' }], asks: [{ price: '0.52', size: '1' }] });
+  const routes = (gamma: GammaSearchResponse) =>
+    router({
+      'https://gamma-api.polymarket.com/': () => json(gamma),
+      'https://clob.polymarket.com/book': book,
+      'https://clob.polymarket.com/prices-history': () => json({ history: [] }),
+    });
+
+  it('keeps the preferred conditionId while it is active, even when another market now ranks first', async () => {
+    const gamma: GammaSearchResponse = { events: [event([market({ id: '3000', liquidityNum: 1_000 }), market({ id: '3500', liquidityNum: 90_000 })])] };
+    const fetchImpl = routes(gamma) as unknown as typeof fetch;
+    const fresh = await findMarketForQuery('ETH', { fetchImpl, now: () => NOW });
+    expect(fresh.ok && fresh.odds.conditionId).toBe('0xcond3500');
+    const pinned = await findMarketForQuery('ETH', { fetchImpl, now: () => NOW, preferConditionId: '0xcond3000' });
+    expect(pinned.ok && pinned.odds.conditionId).toBe('0xcond3000');
+  });
+
+  it('picks a new market when the preferred one closed or disappeared', async () => {
+    const gamma: GammaSearchResponse = { events: [event([market({ id: '3000', closed: true }), market({ id: '3500' })])] };
+    const r = await findMarketForQuery('ETH', { fetchImpl: routes(gamma) as unknown as typeof fetch, now: () => NOW, preferConditionId: '0xcond3000', cacheTtlMs: 0 });
+    expect(r.ok && r.odds.conditionId).toBe('0xcond3500');
+  });
+});

@@ -378,7 +378,9 @@ export function compileVoiceCommand(
   const clean = rawTranscript.trim();
   const lower = clean.toLowerCase();
 
-  const numMatch = clean.replace(/,/g, '').match(/\b(\d{1,5})\b/);
+  // Any length (commas dropped): "long eth 250000" must reach the gate as $250,000 and be blocked
+  // by the notional cap, never shrink to the default size.
+  const numMatch = clean.replace(/,/g, '').match(/\b(\d+)\b/);
   const spokenAmount = numMatch ? Number(numMatch[1]) : o.notionalUsd;
   const coin: GlintCoin = spokenCoin(clean) ?? hl.coin;
 

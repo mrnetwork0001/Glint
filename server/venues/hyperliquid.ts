@@ -250,6 +250,11 @@ export interface ClosePositionOptions {
   slippageBps?: number;
   /** On a full close, also cancel resting reduce-only TP/SL trigger orders for the coin (default true). */
   cancelTriggers?: boolean;
+  /**
+   * Close exactly this size (coin units, capped at the open position) instead of a fraction, e.g.
+   * the size an entry just filled. Triggers are then only cancelled when `cancelTriggers` is true.
+   */
+  size?: number;
 }
 
 export interface HlCloseResult extends HlOrderResult {
@@ -988,7 +993,12 @@ export function createHyperliquidVenue(options: HyperliquidVenueOptions = {}): H
     let size: string;
     let limitPx: string;
     try {
-      size = fraction === 1 ? roundSize(pos.position.size, asset.szDecimals) : roundSize(pos.position.size * fraction, asset.szDecimals);
+      size =
+        opts.size !== undefined
+          ? roundSize(Math.min(opts.size, pos.position.size), asset.szDecimals)
+          : fraction === 1
+            ? roundSize(pos.position.size, asset.szDecimals)
+            : roundSize(pos.position.size * fraction, asset.szDecimals);
       limitPx = computeLimitPrice(mark.markPx, isBuy, slippageBps, asset.szDecimals);
     } catch (err) {
       return { ...failedOrder(c, isBuy, fail('HL_INVALID_PARAMS', errorDetail(err)), { markPx: mark.markPx }), ...extra };
@@ -996,7 +1006,8 @@ export function createHyperliquidVenue(options: HyperliquidVenueOptions = {}): H
 
     const result = await submitOrder(cfg, asset, mark.markPx, { isBuy, size, limitPx, reduceOnly: true }, { coin: c, isBuy, warnings: [] });
     const out: HlCloseResult = { ...result, ...extra };
-    if (fraction === 1 && result.status === 'filled' && opts.cancelTriggers !== false) {
+    const cancelTriggers = opts.size !== undefined ? opts.cancelTriggers === true : opts.cancelTriggers !== false;
+    if (fraction === 1 && result.status === 'filled' && cancelTriggers) {
       const open = await getOpenOrders(c);
       if (!isFailure(open)) {
         for (const o of open.orders.filter((x) => x.isTrigger && x.reduceOnly)) {

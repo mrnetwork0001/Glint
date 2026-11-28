@@ -528,6 +528,19 @@ describe('cancelOrder & closePosition', () => {
     expect(res.cancelledTriggerOids).toEqual([81]);
   });
 
+  it('closes an exact size (the fill of an unprotected entry) and leaves other triggers alone', async () => {
+    const { venue, transport } = makeVenue();
+    transport.info.clearinghouseState = () => emptyState([ethLong('0.08')]);
+    transport.exchange.order = () => ({ status: 'ok', response: { type: 'order', data: { statuses: [{ filled: { totalSz: '0.03', avgPx: '2499', oid: 90 } }] } } });
+    transport.info.frontendOpenOrders = () => [
+      { coin: 'ETH', side: 'A', limitPx: '2300', sz: '0.05', oid: 91, timestamp: 1, isTrigger: true, triggerPx: '2350', reduceOnly: true, orderType: 'Stop Market' },
+    ];
+    const res = await venue.closePosition('ETH', 1, { size: 0.03, cancelTriggers: false });
+    expect(transport.exchangeCalls('order')[0].payload.action.orders[0]).toMatchObject({ b: false, s: '0.03', r: true });
+    expect(res.cancelledTriggerOids).toEqual([]);
+    expect(transport.exchangeCalls('cancel')).toHaveLength(0);
+  });
+
   it('returns HL_NO_POSITION when flat and rejects bad fractions', async () => {
     const { venue, transport } = makeVenue();
     expect(await venue.closePosition('ETH', 1)).toMatchObject({ ok: false, error: 'HL_NO_POSITION' });

@@ -88,6 +88,12 @@ export interface PolymarketOptions {
   /** Cache TTL for successful lookups. Default 30 s. Set 0 to disable. */
   cacheTtlMs?: number;
   now?: () => number;
+  /**
+   * The market a signal was already shown with. findMarketForQuery keeps it while it is still
+   * listed as active and has a price, so re-ranking never swaps the question (and the YES / NO
+   * side) under a card; a new market is picked only when that one closed or disappeared.
+   */
+  preferConditionId?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -550,12 +556,16 @@ export async function searchMarkets(
  * Successful results are cached in memory for `cacheTtlMs` (default 30 s).
  */
 export async function findMarketForQuery(query: string, options: PolymarketOptions = {}): Promise<PolymarketResult> {
-  const key = query.trim().toLowerCase().replace(/^\$/, '');
+  const queryKey = query.trim().toLowerCase().replace(/^\$/, '');
+  const prefer = options.preferConditionId || null;
+  const key = prefer ? `${queryKey}#${prefer}` : queryKey;
   const now = options.now ?? Date.now;
   const ttl = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
 
-  const hit = cache.get(key);
-  if (ttl > 0 && hit && hit.expiresAt > now()) return { ok: true, odds: { ...hit.odds, cached: true } };
+  const hit = cache.get(key) ?? (prefer ? cache.get(queryKey) : undefined);
+  if (ttl > 0 && hit && hit.expiresAt > now() && (!prefer || hit.odds.conditionId === prefer)) {
+    return { ok: true, odds: { ...hit.odds, cached: true } };
+  }
 
   const pending = inflight.get(key);
   if (pending) return pending;
@@ -563,13 +573,22 @@ export async function findMarketForQuery(query: string, options: PolymarketOptio
   const run = (async (): Promise<PolymarketResult> => {
     const search = await searchMarkets(query, options);
     if (!search.ok) return { ...search, query };
-    const best = search.candidates[0];
+    // The market the card already shows, while it is still listed (active, tradable) and priced.
+    const pinned = prefer ? search.candidates.find((c) => c.conditionId === prefer) : undefined;
+    if (pinned) {
+      const kept = await priceCandidate(pinned, options);
+      if (kept.ok) {
+        if (ttl > 0) cache.set(key, { expiresAt: now() + ttl, odds: kept.odds });
+        return kept;
+      }
+    }
+    const best = search.candidates.find((c) => c !== pinned) ?? null;
     if (!best) {
       return { ok: false, error: 'NO_MARKET', message: `No active Polymarket market matches "${query}".`, query };
     }
     const priced = await priceCandidate(best, options);
     if (!priced.ok) return { ...priced, query };
-    if (ttl > 0) cache.set(key, { expiresAt: now() + ttl, odds: priced.odds });
+    if (ttl > 0) cache.set(prefer ? key : queryKey, { expiresAt: now() + ttl, odds: priced.odds });
     return priced;
   })();
 
