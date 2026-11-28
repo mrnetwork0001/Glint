@@ -172,6 +172,26 @@ const URGENCY_WORDS = [
   'liquidations', 'liquidated', 'nuking', 'pumping', 'ripping', 'crashing', 'flash',
 ];
 
+/**
+ * Phrasings that use direction words but are not a new call, so they get no direction:
+ *  - exits and closes ("closing my long", "took profit", "tp hit", "stopped out", "cut my"),
+ *    but not a candle close used as a level ("daily close above 3400");
+ *  - questions (a "?", or opening with anyone / who / should / is);
+ *  - squeeze and liquidation talk ("short squeeze incoming": it does not say which side to take);
+ *  - warnings ("don't be the one buying", "too early to short").
+ */
+const NON_CALL_PATTERNS: readonly RegExp[] = [
+  /\b(?:clos(?:e|es|ed|ing)(?!\s+(?:above|below|over|under)\b)|exit(?:s|ed|ing)?|took\s+profits?|taking\s+profits?|tp\s+hit|stopped\s+out|cut(?:ting)?\s+my)\b/i,
+  /\?|^\s*(?:anyone|who|should|is)\b/i,
+  /\bsqueez(?:e|es|ed|ing)\b|\bliquidations?\b/i,
+  /\b(?:don['\u2019]?t|do\s+not|never)\s+be\s+the\s+one\b|\btoo\s+(?:early|late)\s+to\b/i,
+];
+
+/** True when the message talks about a trade without making a new call (see NON_CALL_PATTERNS). */
+export function isNonCall(text: string): boolean {
+  return NON_CALL_PATTERNS.some((re) => re.test(text));
+}
+
 /** Lower-case word tokens (letters, digits, apostrophes). */
 function tokenize(text: string): string[] {
   return text.toLowerCase().match(/[a-z0-9']+/g) ?? [];
@@ -183,6 +203,7 @@ function tokenize(text: string): string[] {
  * "don't short" does not reliably mean "long".
  */
 export function extractDirection(text: string): { direction: SignalDirection; words: string[] } {
+  if (isNonCall(text)) return { direction: 'NEUTRAL', words: [] };
   const tokens = tokenize(text);
   let longScore = 0;
   let shortScore = 0;

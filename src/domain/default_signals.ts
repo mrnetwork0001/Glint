@@ -252,7 +252,8 @@ export function getInitialHydratedSignals(now = Date.now()): HydratedSignal[] {
     distilledText: 'TON mini-app volume +18% - settle 180 USDT tranche via Gram Wallet?',
     timestamp: now - 140_000,
     detectedTicker: 'TON',
-    detectedDirection: 'LONG',
+    // A payment request is not a trade call: no direction, so no verdict.
+    detectedDirection: 'NEUTRAL',
     polymarketQuery: 'TON Top 8 Market Cap 2026',
   };
 
