@@ -1271,8 +1271,20 @@ svg {
 }
 
 .footer__brand p {
-  max-width: 24rem;
+  max-width: 34rem;
   margin-top: 0.9rem;
+}
+
+.footer__about {
+  color: var(--text-body);
+}
+
+.footer__made {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 .footer__links {
