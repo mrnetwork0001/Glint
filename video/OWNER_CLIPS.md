@@ -43,11 +43,15 @@ Record after about **11:30 your time** today, once enough calls are graded for t
 
 These two commands are your own messages in your own group; the bot only answers them.
 
-## 3. `tg-alert-dm` (optional, about 4 s): a DM from the bot
+## 3. `tg-alert-dm` (about 7 s): a price alert arriving as a DM from the bot
 
-Only if one arrives naturally (a price alert or a "how did it go?" result). Open the bot's DM chat,
-start recording, hold 4 s on the message, stop. The current cut does not use it; it is ready if
-you want it in.
+Used in the "voice" scene, after the alert is set in the console.
+
+1. Open Telegram on the chat list, with the bot's row visible. Start recording.
+2. Set a price alert that will fire (in the console, or ask for one to be fired). Wait for the bot's row to show the alert text.
+3. Tap the bot's row to open the DM. Hold 3 s on the alert message. Stop.
+
+The chat list shows other people's chats, so the edit blurs everything except the bot's row until the DM opens. If you would rather not show the list at all, start recording inside the bot's DM.
 
 ## Swap a clip in (one file drop, one command)
 
