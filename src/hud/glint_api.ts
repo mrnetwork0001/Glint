@@ -373,7 +373,7 @@ export interface RealtimeOptions {
   /** Named SSE events from /api/stream (data already JSON-parsed). */
   onEvent: (event: string, data: unknown) => void;
   onStatus: (status: RealtimeStatus) => void;
-  /** Polls /api/signals while the stream is down. Resolve true when the backend answered. */
+  /** Polls the server (signals, guardian alerts) while the stream is down. Resolve true when the backend answered. */
   poll: () => Promise<boolean>;
   pollMs?: number;
   /** Injectable for tests. */
@@ -399,14 +399,25 @@ export const STREAM_EVENTS = [
   'wallet_received',
 ] as const;
 
+/** First wait before a stream the browser gave up on is opened again; doubles up to the maximum. */
+export const REALTIME_RETRY_MIN_MS = 2_000;
+export const REALTIME_RETRY_MAX_MS = 30_000;
+/** EventSource.CLOSED: the browser will not retry by itself (e.g. the dev proxy answered 500). */
+const ES_CLOSED = 2;
+
 /**
  * Subscribes to the server's Server-Sent Events stream. While it is down (EventSource retries every
- * 3 s), /api/signals is polled so new Telegram messages still reach the glasses.
+ * 3 s), `poll` runs so new Telegram messages and alerts still reach the glasses. When the browser
+ * gives up on the stream for good (readyState CLOSED, e.g. a 500 from the proxy while the backend
+ * restarts), a new EventSource is opened after 2 s, doubling to 30 s, back to 2 s after a `hello`.
  */
 export function connectRealtime(opts: RealtimeOptions): { close(): void } {
   const pollMs = opts.pollMs ?? 4_000;
   const Ctor = opts.eventSourceCtor ?? (typeof EventSource !== 'undefined' ? EventSource : undefined);
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryMs = REALTIME_RETRY_MIN_MS;
+  let es: EventSource | null = null;
   let closed = false;
   let status: RealtimeStatus = 'CONNECTING';
   const setStatus = (s: RealtimeStatus) => {
@@ -435,30 +446,51 @@ export function connectRealtime(opts: RealtimeOptions): { close(): void } {
     startPolling();
     return { close: () => { closed = true; stopPolling(); } };
   }
-  const es = new Ctor(`${(opts.base ?? '').replace(/\/+$/, '')}/api/stream`);
-  for (const name of STREAM_EVENTS) {
-    es.addEventListener(name, (ev) => {
-      if (name === 'hello') {
-        setStatus('LIVE');
-        stopPolling();
-      }
-      try {
-        opts.onEvent(name, JSON.parse((ev as MessageEvent).data as string));
-      } catch {
-        // ignore malformed event
-      }
-    });
-  }
-  es.onerror = () => {
+  const url = `${(opts.base ?? '').replace(/\/+$/, '')}/api/stream`;
+  const open = () => {
     if (closed) return;
-    if (status === 'LIVE' || status === 'CONNECTING') setStatus('RECONNECTING');
-    startPolling();
+    const source = new Ctor(url);
+    es = source;
+    for (const name of STREAM_EVENTS) {
+      source.addEventListener(name, (ev) => {
+        if (closed || es !== source) return;
+        if (name === 'hello') {
+          retryMs = REALTIME_RETRY_MIN_MS;
+          setStatus('LIVE');
+          stopPolling();
+        }
+        try {
+          opts.onEvent(name, JSON.parse((ev as MessageEvent).data as string));
+        } catch {
+          // ignore malformed event
+        }
+      });
+    }
+    source.onerror = () => {
+      if (closed || es !== source) return;
+      if (status === 'LIVE' || status === 'CONNECTING') setStatus('RECONNECTING');
+      startPolling();
+      if (source.readyState !== ES_CLOSED || retryTimer !== null) return;
+      // The browser gave up on this stream: open a new one later, with backoff.
+      source.close();
+      es = null;
+      const delay = retryMs;
+      retryMs = Math.min(retryMs * 2, REALTIME_RETRY_MAX_MS);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        open();
+      }, delay);
+    };
   };
+  open();
   return {
     close: () => {
       closed = true;
       stopPolling();
-      es.close();
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = null;
+      es?.close();
+      es = null;
     },
   };
 }

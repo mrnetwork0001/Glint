@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeBridge } from '@maticsh/testing';
 import { getTextWidth } from '@evenrealities/pretext';
-import { AudioInputSource, AudioSpeakerRole } from '@evenrealities/even_hub_sdk';
+import { AudioInputSource, AudioSpeakerRole, OsEventTypeList } from '@evenrealities/even_hub_sdk';
 import { DEFAULT_PAIRING_SESSION, getInitialHydratedSignals } from '../src/domain/default_signals.ts';
 import { sizeForRecord } from '../src/domain/record_sizing.ts';
 import { callVerdictForSignal } from '../src/domain/call_verdict.ts';
@@ -76,7 +76,8 @@ function makeHud(bridge: FakeBridge, callbacks: GlintHudCallbacks = {}, signals 
     signals,
     pairing: { ...DEFAULT_PAIRING_SESSION },
     callbacks,
-    undoTickMs: 5, hudWriteIntervalMs: 0,
+    // The 700 ms tap guard after an alert appears has its own test; the others tap at once.
+    undoTickMs: 5, hudWriteIntervalMs: 0, interruptTapGuardMs: 0,
   });
 }
 
@@ -1154,7 +1155,7 @@ describe('price alerts on the HUD', () => {
       bridge,
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
-      undoTickMs: 15, hudWriteIntervalMs: 0,
+      undoTickMs: 15, hudWriteIntervalMs: 0, interruptTapGuardMs: 0,
       callbacks: { onExecute: async () => ({ kind: 'NOT_EXECUTED', error: 'HL_ORDER_REJECTED', message: 'could not immediately match' }) },
     });
     await hud.init();
@@ -1224,7 +1225,7 @@ describe('busy mode', () => {
       bridge,
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
-      undoTickMs: 5, hudWriteIntervalMs: 0,
+      undoTickMs: 5, hudWriteIntervalMs: 0, interruptTapGuardMs: 0,
       now: () => now,
     });
     await hud.init();
@@ -1761,7 +1762,7 @@ describe('call results on the HUD ("how did it go?")', () => {
       bridge,
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
-      undoTickMs: 15, hudWriteIntervalMs: 0,
+      undoTickMs: 15, hudWriteIntervalMs: 0, interruptTapGuardMs: 0,
       callbacks: { onExecute: async () => ({ kind: 'NOT_EXECUTED', error: 'HL_ORDER_REJECTED', message: 'could not immediately match' }) },
     });
     await hud.init();
@@ -1868,7 +1869,7 @@ describe('call results on the HUD ("how did it go?")', () => {
       bridge,
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
-      undoTickMs: 15, hudWriteIntervalMs: 0,
+      undoTickMs: 15, hudWriteIntervalMs: 0, interruptTapGuardMs: 0,
       callbacks: { onExecute: async () => ({ kind: 'NOT_EXECUTED', error: 'HL_ORDER_REJECTED', message: 'could not immediately match' }) },
     });
     await hud.init();
@@ -2320,7 +2321,7 @@ describe('Trust Wallet on the HUD', () => {
       signals: getInitialHydratedSignals(),
       pairing: { ...DEFAULT_PAIRING_SESSION },
       undoTickMs: 15,
-      hudWriteIntervalMs: 0,
+      hudWriteIntervalMs: 0, interruptTapGuardMs: 0,
       callbacks: { onExecute: async () => ({ kind: 'NOT_EXECUTED', error: 'HL_ORDER_REJECTED', message: 'could not immediately match' }) },
     });
     await hud.init();
@@ -2404,5 +2405,267 @@ describe('Trust Wallet on the HUD', () => {
 
   it('the realtime client subscribes to wallet_received', () => {
     expect(STREAM_EVENTS).toContain('wallet_received');
+  });
+});
+
+/* ------------------------------ release audit ----------------------------- */
+
+/** A Bluetooth write that takes a while, like the native bridge. */
+class SlowBridge extends FakeBridge {
+  async textContainerUpgrade(u: Parameters<FakeBridge['textContainerUpgrade']>[0]): Promise<boolean> {
+    await wait(50);
+    return super.textContainerUpgrade(u);
+  }
+}
+
+describe('release audit: undo countdown', () => {
+  it('undo during a tick write and a re-arm never run two timer chains: the undo window is always the full 3 s', async () => {
+    const bridge = new SlowBridge();
+    let executedAt = 0;
+    let executeCalls = 0;
+    const TICK = 300;
+    const hud = new GlintHudController({
+      bridge,
+      signals: getInitialHydratedSignals(),
+      pairing: { ...DEFAULT_PAIRING_SESSION },
+      callbacks: {
+        onExecute: async (): Promise<ExecuteOutcome> => {
+          executeCalls++;
+          executedAt = Date.now();
+          return { kind: 'NOT_EXECUTED', error: 'X', message: 'x' };
+        },
+      },
+      undoSeconds: 3,
+      undoTickMs: TICK,
+      hudWriteIntervalMs: 0,
+    });
+    await hud.init();
+    bridge.tap(); await wait(250);
+    bridge.tap(); await wait(400);
+    expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
+    bridge.tap(); // arm
+    // wait until tick 1 has decremented (its header write is now in flight)
+    while (hud.getSnapshot().countdownRemaining !== 2) await wait(2);
+    bridge.doubleTap(); // undo while the tick's write is awaited
+    await wait(120);
+    expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
+    const rearm = Date.now();
+    bridge.tap(); // re-arm
+    await wait(TICK * 3 + 600);
+    expect(executeCalls).toBe(1);
+    expect(executedAt - rearm).toBeGreaterThanOrEqual(TICK * 3);
+    hud.destroy();
+  }, 10000);
+
+  it('destroy() during a tick write: the countdown never resumes and nothing is sent', async () => {
+    const bridge = new SlowBridge();
+    const onExecute = vi.fn(async (): Promise<ExecuteOutcome> => ({ kind: 'NOT_EXECUTED', error: 'X', message: 'x' }));
+    const hud = new GlintHudController({
+      bridge, signals: getInitialHydratedSignals(), pairing: { ...DEFAULT_PAIRING_SESSION },
+      callbacks: { onExecute }, undoTickMs: 100, hudWriteIntervalMs: 0,
+    });
+    await hud.init();
+    bridge.tap(); await wait(200);
+    bridge.tap(); await wait(300);
+    bridge.tap();
+    while (hud.getSnapshot().countdownRemaining !== 2) await wait(2);
+    hud.destroy();
+    await wait(600);
+    expect(onExecute).not.toHaveBeenCalled();
+  }, 5000);
+});
+
+describe('release audit: alerts never take a tap meant for another frame', () => {
+  it('a guardian alert that arrives on the safety gate waits: the tap starts the countdown, the alert follows the result', async () => {
+    const bridge = new FakeBridge();
+    const onClosePosition = vi.fn(async () => ({ kind: 'NOT_EXECUTED' as const, error: 'X', message: 'x' }));
+    const onExecute = vi.fn(async (): Promise<ExecuteOutcome> => ({ kind: 'NOT_EXECUTED', error: 'X', message: 'x' }));
+    const hud = makeHud(bridge, { onClosePosition, onExecute });
+    await hud.init();
+    bridge.tap(); await wait();
+    bridge.tap(); await wait();
+    expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
+    void hud.pushGuardianAlert(guardianAlert()); // arrives a moment before the wearer's tap
+    await wait(2);
+    expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
+    expect(hud.getSnapshot().queuedAlerts).toBe(1);
+    expect(bridge.text('ftr')).toContain('1 alert waiting');
+    bridge.tap(); await wait(80);
+    expect(onClosePosition).not.toHaveBeenCalled();
+    expect(onExecute).toHaveBeenCalledTimes(1);
+    expect(hud.getSnapshot().phase).toBe('GUARDIAN_ALERT'); // shown right after the result
+    hud.destroy();
+  });
+
+  it('alerts wait on the drafts and the thread frames too, and come once the wearer leaves them', async () => {
+    const bridge = new FakeBridge();
+    const hud = makeHud(bridge);
+    await hud.init();
+    bridge.tap(); await wait();
+    expect(hud.getSnapshot().phase).toBe('INTENT_WRITE');
+    await hud.pushPriceAlert(priceEvent('pa_hold'));
+    expect(hud.getSnapshot().phase).toBe('INTENT_WRITE');
+    bridge.doubleTap(); await wait();
+    expect(hud.getSnapshot().phase).toBe('PRICE_ALERT');
+    hud.destroy();
+  });
+
+  it('an alert held during the countdown stays held on the gate after an undo, and shows when the gate is left', async () => {
+    const bridge = new FakeBridge();
+    const hud = new GlintHudController({
+      bridge, signals: getInitialHydratedSignals(), pairing: { ...DEFAULT_PAIRING_SESSION },
+      undoTickMs: 1000, hudWriteIntervalMs: 0, interruptTapGuardMs: 0,
+    });
+    await hud.init();
+    for (let i = 0; i < 3; i++) {
+      bridge.tap();
+      await wait(2);
+    }
+    expect(hud.getSnapshot().phase).toBe('UNDO_COUNTDOWN');
+    await hud.pushGuardianAlert(guardianAlert());
+    bridge.doubleTap(); await wait();
+    expect(hud.getSnapshot().phase).toBe('SAFETY_GATE');
+    expect(hud.getSnapshot().queuedAlerts).toBe(1);
+    bridge.doubleTap(); await wait();
+    expect(hud.getSnapshot().phase).toBe('GUARDIAN_ALERT');
+    hud.destroy();
+  });
+
+  it('a tap within 700 ms of an alert appearing is ignored; a later tap acts on it', async () => {
+    vi.useFakeTimers();
+    const bridge = new FakeBridge();
+    const onClosePosition = vi.fn(async () => ({ kind: 'NOT_EXECUTED' as const, error: 'X', message: 'x' }));
+    // Default options: the guard is on unless a test turns it off.
+    const hud = new GlintHudController({ bridge, signals: getInitialHydratedSignals(), pairing: { ...DEFAULT_PAIRING_SESSION }, callbacks: { onClosePosition }, hudWriteIntervalMs: 0 });
+    await hud.init();
+    await hud.pushGuardianAlert(guardianAlert());
+    expect(hud.getSnapshot().phase).toBe('GUARDIAN_ALERT');
+    await vi.advanceTimersByTimeAsync(300);
+    bridge.tap(); await settle();
+    bridge.doubleTap(); await settle();
+    expect(onClosePosition).not.toHaveBeenCalled();
+    expect(hud.getSnapshot().phase).toBe('GUARDIAN_ALERT');
+    await vi.advanceTimersByTimeAsync(500);
+    bridge.tap(); await settle();
+    expect(onClosePosition).toHaveBeenCalledTimes(1);
+    hud.destroy();
+  });
+
+  it('an alert held during voice capture is shown when the routed wallet frame opens', async () => {
+    const bridge = new FakeBridge();
+    const hud = makeHud(bridge, {
+      onTranscribePcm: async () => ({ ok: true, text: 'wallet', engine: 't', ms: 1 }),
+      onWallet: async () => ({ ok: true, wallet: makeWallet(1) }),
+    });
+    await hud.init();
+    await hud.handleBridgeEvent({ sysEvent: { eventType: OsEventTypeList.LONG_PRESS_EVENT } } as never);
+    await hud.handleBridgeEvent({ audioEvent: { audioPcm: new Uint8Array(3200) } } as never);
+    expect(hud.getSnapshot().phase).toBe('VOICE_CAPTURE');
+    await hud.pushGuardianAlert(guardianAlert());
+    expect(hud.getSnapshot().queuedAlerts).toBe(1);
+    await hud.handleBridgeEvent({ sysEvent: { eventType: OsEventTypeList.LONG_PRESS_RELEASE_EVENT } } as never);
+    await wait(50);
+    expect(hud.getSnapshot().phase).toBe('GUARDIAN_ALERT');
+    expect(hud.getSnapshot().queuedAlerts).toBe(0);
+    hud.destroy();
+  });
+});
+
+describe('release audit: signal card header', () => {
+  it('always shows the card index: the chat title is shortened first, then the handle', async () => {
+    const bridge = new FakeBridge();
+    const signals = getInitialHydratedSignals();
+    const hud = makeHud(bridge, {}, signals);
+    await hud.init();
+    for (let i = 0; i < signals.length; i++) {
+      const hdr = bridge.text('hdr') ?? '';
+      expect(hdr.endsWith(` ${i + 1}/${signals.length}`)).toBe(true);
+      expect(getTextWidth(hdr)).toBeLessThanOrEqual(G2_DISPLAY.HEADER_WIDTH);
+      bridge.swipe('down'); await wait();
+    }
+    const long = liveSignal(77);
+    long.signal = { ...long.signal, senderHandle: '@AVeryLongTelegramHandleThatNeverEnds_2026', chatTitle: 'An Extremely Long Chat Title For Testing The Fit' };
+    await hud.pushSignal(long);
+    const hdr = bridge.text('hdr') ?? '';
+    expect(hdr.endsWith(`1/${signals.length + 1}`)).toBe(true);
+    expect(getTextWidth(hdr)).toBeLessThanOrEqual(G2_DISPLAY.HEADER_WIDTH);
+    hud.destroy();
+  });
+});
+
+describe('release audit: realtime link', () => {
+  class FakeES {
+    static all: FakeES[] = [];
+    readyState = 0;
+    closed = false;
+    listeners = new Map<string, (ev: MessageEvent) => void>();
+    onerror: (() => void) | null = null;
+    constructor(public url: string) {
+      FakeES.all.push(this);
+    }
+    addEventListener(name: string, cb: (ev: MessageEvent) => void) {
+      this.listeners.set(name, cb);
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 2;
+    }
+    hello() {
+      this.readyState = 1;
+      this.listeners.get('hello')?.({ data: '{}' } as MessageEvent);
+    }
+    fail(closed: boolean) {
+      this.readyState = closed ? 2 : 0;
+      this.onerror?.();
+    }
+  }
+
+  it('a stream the browser gave up on (CLOSED) is reopened with backoff 2 s doubling to 30 s, reset on success', async () => {
+    vi.useFakeTimers();
+    FakeES.all = [];
+    const statuses: string[] = [];
+    const poll = vi.fn(async () => true);
+    const conn = connectRealtime({
+      onEvent: () => undefined,
+      onStatus: (s) => statuses.push(s),
+      poll,
+      eventSourceCtor: FakeES as unknown as typeof EventSource,
+    });
+    expect(FakeES.all).toHaveLength(1);
+    FakeES.all[0].hello();
+    expect(statuses.at(-1)).toBe('LIVE');
+    // A transient error the browser retries itself: no new EventSource.
+    FakeES.all[0].fail(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(FakeES.all).toHaveLength(1);
+    expect(poll).toHaveBeenCalled();
+    // The proxy answered 500: the browser closes the stream for good.
+    FakeES.all[0].fail(true);
+    expect(FakeES.all[0].closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(FakeES.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeES.all).toHaveLength(2);
+    const delays: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const before = FakeES.all.length;
+      FakeES.all.at(-1)!.fail(true);
+      let waited = 0;
+      while (FakeES.all.length === before) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        waited += 1_000;
+      }
+      delays.push(waited);
+    }
+    expect(delays).toEqual([4_000, 8_000, 16_000, 30_000, 30_000, 30_000]);
+    FakeES.all.at(-1)!.hello();
+    expect(statuses.at(-1)).toBe('LIVE');
+    FakeES.all.at(-1)!.fail(true);
+    const n = FakeES.all.length;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(FakeES.all).toHaveLength(n + 1); // back to 2 s after a success
+    conn.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeES.all).toHaveLength(n + 1);
   });
 });

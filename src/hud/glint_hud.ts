@@ -289,6 +289,11 @@ export interface GlintHudOptions {
    * about 4 per second, the practical ceiling over Bluetooth). 0 turns the limiter off (tests).
    */
   hudWriteIntervalMs?: number;
+  /**
+   * Taps and double taps are ignored for this long after an alert frame appears (default 700), so
+   * a tap meant for the frame before it never acts on the alert. 0 turns the guard off.
+   */
+  interruptTapGuardMs?: number;
 }
 
 interface PendingAction {
@@ -347,8 +352,18 @@ const NO_SIGNAL_MESSAGE = 'No signal on screen for that command';
 
 /** Frames a NEW signal may replace (never while busy). */
 const FOCUSABLE_PHASES: ReadonlySet<GlintHudPhase> = new Set(['GLANCE_READ', 'DIGEST']);
-/** Guardian and price alerts wait in the queue while one of these is on screen. */
+/** Default of GlintHudOptions.interruptTapGuardMs. */
+export const INTERRUPT_TAP_GUARD_MS = 700;
+
+/**
+ * Guardian and price alerts wait in the queue while one of these is on screen. The drafts, the gate
+ * and the thread are in it because the wearer's next tap there sends something: an alert taking
+ * the display a moment before that tap would receive it (a guardian alert's tap closes a position).
+ */
 const ALERT_DEFER_PHASES: ReadonlySet<GlintHudPhase> = new Set([
+  'INTENT_WRITE',
+  'SAFETY_GATE',
+  'THREAD',
   'UNDO_COUNTDOWN',
   'EXECUTING',
   'VOICE_CAPTURE',
@@ -536,6 +551,32 @@ function fitHeader(prefix: string, flex: string, suffix: string): string {
 }
 
 /**
+ * Header of the signal card: "[DEMO] @handle | Chat title 2/4". The index always shows: the chat
+ * title is shortened first (down to nothing), then the handle.
+ */
+export function cardHeader(tag: string, handle: string, chatTitle: string, index: string): string {
+  const max = G2_DISPLAY.HEADER_WIDTH;
+  const lead = tag ? `${tag} ` : '';
+  const who = handle.replace(/\s+/g, ' ').trim();
+  let title = chatTitle.replace(/\s+/g, ' ').trim();
+  const full = `${lead}${who} | ${title} ${index}`;
+  if (fitsHud(full, max)) return full;
+  while (title.length > 1) {
+    title = title.slice(0, -1).trimEnd();
+    const c = `${lead}${who} | ${title}.. ${index}`;
+    if (fitsHud(c, max)) return c;
+  }
+  if (fitsHud(`${lead}${who} ${index}`, max)) return `${lead}${who} ${index}`;
+  let h = who;
+  while (h.length > 1) {
+    h = h.slice(0, -1).trimEnd();
+    const c = `${lead}${h}.. ${index}`;
+    if (fitsHud(c, max)) return c;
+  }
+  return `${lead}${index}`;
+}
+
+/**
  * Footers are one line. Takes the first candidate that fits with `suffix` (digest count, link
  * status), so a long status shortens the gesture hints instead of being cut off itself.
  */
@@ -634,6 +675,11 @@ export class GlintHudController {
   private gateNotice: string | null = null;
   private countdownRemaining = 0;
   private countdownTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped on every arm, undo and clear: a tick of an older countdown never touches a newer one. */
+  private countdownGen = 0;
+  private readonly interruptTapGuardMs: number;
+  /** Date.now() when the alert frame on screen appeared (see interruptTapGuardMs). */
+  private interruptShownAt = 0;
   private executingLabel = '';
   private recentExecutionKeys = new Set<string>();
 
@@ -733,6 +779,7 @@ export class GlintHudController {
     this.undoTickMs = Math.max(1, params.undoTickMs ?? 1000);
     this.now = params.now ?? (() => Date.now());
     this.writeIntervalMs = Math.max(0, params.hudWriteIntervalMs ?? HUD_WRITE_INTERVAL_MS);
+    this.interruptTapGuardMs = Math.max(0, params.interruptTapGuardMs ?? INTERRUPT_TAP_GUARD_MS);
     this.activeKey = this.signals[0] ? signalKeyOf(this.signals[0]) : null;
   }
 
@@ -1244,6 +1291,7 @@ export class GlintHudController {
       return;
     }
     if (matches(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
+      if (this.interruptJustShown()) return;
       await this.onDoubleTap();
       return;
     }
@@ -1256,6 +1304,7 @@ export class GlintHudController {
       return;
     }
     if (matches(OsEventTypeList.CLICK_EVENT)) {
+      if (this.interruptJustShown()) return;
       await this.onSingleTap();
     }
   }
@@ -1263,7 +1312,22 @@ export class GlintHudController {
   /* --------------------------------- voice --------------------------------- */
 
   private canStartAction(): boolean {
-    return !NO_ACTION_PHASES.has(this.phase);
+    return !NO_ACTION_PHASES.has(this.phase) && !this.unprotectedOnScreen();
+  }
+
+  /**
+   * The "filled, TP/SL failed" frame: an open position with no protection. Only its own tap (close
+   * it) or double tap (keep it open) leaves it; hold, the menu, a companion click and alerts wait.
+   */
+  private unprotectedOnScreen(): boolean {
+    return this.phase === 'RECEIPT_TOAST' && this.toast?.kind === 'RECEIPT' && this.toast.receipt.status === 'PROTECTION_FAILED';
+  }
+
+  /** True for a moment after an alert frame appeared: a tap then was meant for the frame before it. */
+  private interruptJustShown(): boolean {
+    if (this.interruptTapGuardMs === 0) return false;
+    const alertUp = this.phase === 'GUARDIAN_ALERT' || this.phase === 'PRICE_ALERT' || this.phase === 'CALL_OUTCOME' || this.phase === 'WALLET_RECEIVED';
+    return alertUp && Date.now() - this.interruptShownAt < this.interruptTapGuardMs;
   }
 
   /** Voice works with or without a signal on screen: only trade / thread commands need one. */
@@ -1379,7 +1443,7 @@ export class GlintHudController {
 
   private async onDoubleTap(): Promise<void> {
     if (this.phase === 'UNDO_COUNTDOWN') {
-      this.clearCountdown();
+      this.clearCountdown(); // bumps the generation: a tick still being written stops there
       this.gateNotice = 'UNDONE - NOTHING WAS SENT';
       this.phase = 'SAFETY_GATE';
       await this.refreshHudContainers(false);
@@ -1998,31 +2062,46 @@ export class GlintHudController {
       return;
     }
     this.gateNotice = null;
+    this.clearCountdown();
+    const gen = this.countdownGen;
     this.countdownRemaining = this.undoSeconds;
     this.phase = 'UNDO_COUNTDOWN';
     await this.refreshHudContainers(false);
-    this.scheduleTick(p.seq);
+    // Undone (or left) while the first frame was being written: this countdown is over.
+    if (!this.countdownStillCurrent(p.seq, gen)) return;
+    this.scheduleTick(p.seq, gen);
   }
 
-  private scheduleTick(seq: number): void {
+  /** The countdown of action `seq`, generation `gen`, is the one on screen. */
+  private countdownStillCurrent(seq: number, gen: number): boolean {
+    return !this.destroyed && this.phase === 'UNDO_COUNTDOWN' && this.pending?.seq === seq && this.countdownGen === gen;
+  }
+
+  private scheduleTick(seq: number, gen: number): void {
+    if (this.destroyed) return;
+    // One timer chain at a time, whatever happened in between.
+    if (this.countdownTimer !== null) clearTimeout(this.countdownTimer);
     this.countdownTimer = setTimeout(() => {
       this.countdownTimer = null;
-      void this.onCountdownTick(seq);
+      void this.onCountdownTick(seq, gen);
     }, this.undoTickMs);
   }
 
-  private async onCountdownTick(seq: number): Promise<void> {
-    if (this.phase !== 'UNDO_COUNTDOWN' || this.pending?.seq !== seq) return;
+  private async onCountdownTick(seq: number, gen: number): Promise<void> {
+    if (!this.countdownStillCurrent(seq, gen)) return;
     this.countdownRemaining -= 1;
     if (this.countdownRemaining > 0) {
       await this.refreshHudContainers(false);
-      this.scheduleTick(seq);
+      // The write takes a while over Bluetooth: an undo, a re-arm or destroy() may have come meanwhile.
+      if (!this.countdownStillCurrent(seq, gen)) return;
+      this.scheduleTick(seq, gen);
       return;
     }
     await this.executePending();
   }
 
   private clearCountdown(): void {
+    this.countdownGen += 1;
     if (this.countdownTimer !== null) {
       clearTimeout(this.countdownTimer);
       this.countdownTimer = null;
@@ -2082,7 +2161,11 @@ export class GlintHudController {
 
   /** True while an alert must wait: another alert is up, or an action is in flight. */
   private interruptBlocked(): boolean {
-    return Boolean(this.guardianAlert || this.priceAlert || this.callOutcome || this.walletReceived) || ALERT_DEFER_PHASES.has(this.phase);
+    return (
+      Boolean(this.guardianAlert || this.priceAlert || this.callOutcome || this.walletReceived) ||
+      ALERT_DEFER_PHASES.has(this.phase) ||
+      this.unprotectedOnScreen()
+    );
   }
 
   /** Next queued alert: guardian alerts first, results last. While busy only urgent ones; the rest become held. */
@@ -2124,11 +2207,12 @@ export class GlintHudController {
     this.walletReceived = next.kind === 'RECEIVED' ? next.event : null;
     this.phase =
       next.kind === 'GUARDIAN' ? 'GUARDIAN_ALERT' : next.kind === 'PRICE' ? 'PRICE_ALERT' : next.kind === 'RECEIVED' ? 'WALLET_RECEIVED' : 'CALL_OUTCOME';
+    this.interruptShownAt = Date.now();
     await this.refreshHudContainers(false);
   }
 
   private async maybeShowQueuedAlert(): Promise<void> {
-    if (this.interruptBlocked()) return;
+    if (this.destroyed || this.interruptBlocked()) return;
     const next = this.takeNextInterrupt();
     if (next) await this.presentInterrupt(next, true);
   }
@@ -2380,7 +2464,7 @@ export class GlintHudController {
     const { signal } = h;
     const idx = this.signals.indexOf(h) + 1;
     const tag = sourceTag(h);
-    const header = `${tag ? `${tag} ` : ''}${signal.senderHandle} | ${signal.chatTitle} ${idx}/${this.signals.length}`;
+    const header = cardHeader(tag, signal.senderHandle, signal.chatTitle, `${idx}/${this.signals.length}`);
     const lines = [this.leadLine(h), `"${signal.distilledText}"`, this.priceLine(h)].slice(0, CARD_LINES);
 
     const next = this.signals.length > 1 ? 'SWIPE next' : '';
@@ -2407,8 +2491,18 @@ export class GlintHudController {
     return {
       header: `${tag ? `${tag} ` : ''}DRAFTS | ${h.signal.senderHandle}`,
       lines: [...draftLines, sizing, replyLine].filter((l) => l.length > 0),
-      footer: hints('SWIPE pick', 'TAP safety gate', '2x TAP back'),
+      footer: this.withWaiting(hints('SWIPE pick', 'TAP safety gate', '2x TAP back')),
     };
+  }
+
+  /**
+   * A footer with the number of alerts held back while this frame is open ("| 1 alert waiting"),
+   * when it fits; the gesture hints are never shortened for it.
+   */
+  private withWaiting(footer: string): string {
+    const n = this.queuedCount();
+    if (n === 0) return footer;
+    return fitFooter([`${footer} | ${plural(n, 'alert')} waiting`, `${footer} | ${n} waiting`, footer]);
   }
 
   private voiceCaptureFrame(h: HydratedSignal | null): RawFrame {
@@ -2536,7 +2630,7 @@ export class GlintHudController {
     return {
       header,
       lines,
-      footer: block ? hints('2x TAP back') : hints(`TAP send (${this.undoSeconds}s undo)`, '2x TAP cancel'),
+      footer: this.withWaiting(block ? hints('2x TAP back') : hints(`TAP send (${this.undoSeconds}s undo)`, '2x TAP cancel')),
     };
   }
 
@@ -2632,7 +2726,7 @@ export class GlintHudController {
     return {
       header: this.threadNotice ?? fitHeader('THREAD ', t.chatTitle, `, ${t.messageCount} msgs | ${t.source}`),
       lines: [...summary, ...replies],
-      footer: hints('SWIPE pick', 'TAP safety gate', '2x TAP back'),
+      footer: this.withWaiting(hints('SWIPE pick', 'TAP safety gate', '2x TAP back')),
     };
   }
 
@@ -2839,6 +2933,10 @@ export class GlintHudController {
     await this.flushText();
     if (updateSparkline) await this.enqueueSparklineUpdate();
     this.notifyState();
+    // Every frame that does not hold alerts back releases the ones waiting (after an undo, a veto,
+    // a block, a routed voice command, the wallet...). presentInterrupt comes back here with an
+    // alert on screen, so this never recurses further.
+    if (this.queuedCount() > 0 && !this.interruptBlocked()) await this.maybeShowQueuedAlert();
   }
 
   /** Tops the write budget up for the time that passed and returns the tokens available. */
@@ -2874,6 +2972,7 @@ export class GlintHudController {
       if (missing > 0) {
         this.flushTimer = setTimeout(() => {
           this.flushTimer = null;
+          if (this.destroyed) return;
           void this.flushText();
         }, Math.ceil(missing * this.writeIntervalMs));
         return;

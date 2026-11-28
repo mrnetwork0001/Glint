@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { FakeBridge, lintManifest, scanUrls } from '@maticsh/testing';
 import { getAdvW, getTextWidth } from '@evenrealities/pretext';
-import { AudioInputSource, AudioSpeakerRole } from '@evenrealities/even_hub_sdk';
+import { AudioInputSource, AudioSpeakerRole, OsEventTypeList } from '@evenrealities/even_hub_sdk';
 import manifest from '../app.json';
 import {
   DEFAULT_PAIRING_SESSION,
@@ -179,7 +179,8 @@ function makeHud(bridge: FakeBridge, callbacks: GlintHudCallbacks = {}, signals 
     signals,
     pairing: { ...DEFAULT_PAIRING_SESSION },
     callbacks,
-    undoTickMs: 5, hudWriteIntervalMs: 0,
+    // The 700 ms tap guard after an alert appears has its own test; the others tap at once.
+    undoTickMs: 5, hudWriteIntervalMs: 0, interruptTapGuardMs: 0,
   });
 }
 
@@ -944,5 +945,47 @@ describe('review fixes: draft direction, leverage of open positions', () => {
     const lev = hot.checks.find((c) => c.id === 'MAX_LEVERAGE_CAP')!;
     expect(lev.passed).toBe(false);
     expect(lev.detail).toMatch(/20\.0x exceeds 3\.0x cap \(open ETH position is 20\.0x\)/);
+  });
+});
+
+describe('release audit: the unprotected-position frame', () => {
+  it('hold, the menu, a companion click and an alert never replace it; tap closes, 2x tap keeps it open', async () => {
+    const bridge = new FakeBridge();
+    const onClosePosition = vi.fn(async () => ({ kind: 'NOT_EXECUTED' as const, error: 'X', message: 'x' }));
+    const hud = makeHud(bridge, {
+      onExecute: async () => ({ kind: 'RECEIPT', receipt: makeReceipt({ status: 'PROTECTION_FAILED', warnings: ['HL_TPSL_REJECTED: bad trigger'] }) }),
+      onClosePosition,
+      onWallet: async () => ({ ok: false, error: 'X', message: 'x' }),
+    });
+    await hud.init();
+    for (let i = 0; i < 3; i++) {
+      bridge.tap();
+      await wait(2);
+    }
+    await wait(60);
+    const hdr = 'FILLED, TP/SL FAILED | oid 123456789';
+    expect(bridge.text('hdr')).toBe(hdr);
+    await hud.handleBridgeEvent({ sysEvent: { eventType: OsEventTypeList.LONG_PRESS_EVENT } } as never);
+    for (const itemID of [1, 2, 3, 4, 5]) await hud.handleBridgeEvent({ menuItemClickEvent: { itemID } } as never);
+    await hud.focusSignal(hud.getSnapshot().activeSignalKey!);
+    await hud.openWallet();
+    await hud.ask('how is my eth');
+    await hud.applyVoiceTranscript('wallet');
+    await hud.pushGuardianAlert(guardianAlert());
+    bridge.swipe('down');
+    await wait();
+    let snap = hud.getSnapshot();
+    expect(snap.phase).toBe('RECEIPT_TOAST');
+    expect(snap.micActive).toBe(false);
+    expect(snap.busy.enabled).toBe(false);
+    expect(bridge.text('hdr')).toBe(hdr);
+    expect(snap.queuedAlerts).toBe(1);
+    // 2x tap keeps the position open and leaves; the alert that waited comes next.
+    bridge.doubleTap();
+    await wait();
+    snap = hud.getSnapshot();
+    expect(snap.phase).toBe('GUARDIAN_ALERT');
+    expect(onClosePosition).not.toHaveBeenCalled();
+    hud.destroy();
   });
 });
