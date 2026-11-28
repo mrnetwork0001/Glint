@@ -34,7 +34,7 @@ Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon · M
 | **Telegram Mini App** | Pairing code, followed chats, risk limits (they can only tighten the hard ceilings), guardian thresholds, noise filter, the size-by-record switch and execution history. | `/miniapp/`, opened from the bot's menu button over HTTPS. |
 | **Chat export backfill** | Import a Telegram Desktop JSON export so senders start with a graded record. | `npm run import:telegram` |
 
-**The console** (`src/main.ts`, `src/app/`) wraps the glasses display in a sidebar with one view per item: Overview, Signals, Position alerts, Price alerts, Safety checks, Receipts, Wallet, Ask Glint, Digest, Pairing and Services. Each view has a deep link (`#/receipts`), and the glasses column stays in sight in every view. On a phone the sidebar becomes a tab bar. **Services** shows what `/api/health` reports: which integration is live, the effective limits and the assistant provider. Buttons under the display emulate the R1 ring, so the whole flow runs without glasses.
+**The console** (`src/main.ts`, `src/app/`) wraps the glasses display in a sidebar with one view per item: Overview, Signals, Position alerts, Price alerts, Safety checks, Receipts, Wallet, Ask Glint, Digest, Pairing and Services. Each view has a deep link (`#/receipts`), and the glasses column stays in sight in every view. On a phone the sidebar becomes a tab bar. **Services** shows what `/api/health` reports: which integration is live, the effective limits and the assistant provider. Polymarket reads `LIVE`, `IDLE` (no odds lookup lately, which does not mean it is down) or `ERROR`, and an old Hyperliquid error after which prices came back is not shown (`src/app/service_status.ts`). Buttons under the display emulate the R1 ring, so the whole flow runs without glasses.
 
 **The glasses menu** has five items: 1 Voice command, 2 Wallet, 3 Thread summary, 4 Busy mode, 5 Digest. Drafts, the next card and the gate are a tap and a swipe, so they are not in the menu.
 
@@ -67,7 +67,9 @@ The same four gestures work on the R1 ring and the temple touch area. The footer
 | Catch-up | Back to the feed (held guardian alerts come next) | Same as tap | |
 | Voice capture | Stop and transcribe | Cancel | |
 
-**Hold** starts voice capture (up to 10 s; release or tap to transcribe). It works with no signal on screen and from every frame except the undo countdown, a send in progress, an alert, and while Glint is transcribing, answering or summarizing. A double tap cancels a transcription, question or summary still on its way. **Double tap on the feed is left to the glasses:** Even reserves it on an app's first page for the system exit dialog, so Glint does nothing there and does not list it in the footer.
+**Hold** starts voice capture (up to 10 s; release or tap to transcribe). It works with no signal on screen and from every frame except the undo countdown, a send in progress, an alert, the unprotected-position receipt, and while Glint is transcribing, answering or summarizing. A double tap cancels a transcription, question or summary still on its way.
+
+**Alerts never take a tap meant for something else.** Guardian alerts, price alerts, results and payment notices wait while the drafts, the safety gate or a thread is open (the footer adds `1 alert waiting`), and come up as soon as that frame closes. For 700 ms after an alert appears, taps and double taps are ignored. The receipt for a filled entry whose TP/SL was rejected cannot be replaced by anything: only its own tap (close now) or double tap (keep it open) leaves it. The undo window is always the full 3 s, and a card header always shows its index (`2/4`), shortening the chat title and then the handle instead. **Double tap on the feed is left to the glasses:** Even reserves it on an app's first page for the system exit dialog, so Glint does nothing there and does not list it in the footer.
 
 | You say | What happens |
 |---|---|
@@ -92,7 +94,8 @@ Without the record, the first line of the card has nothing to say about the pers
 
 - **No record, no verdict.** The evidence line is a fixed table of the second opinion (5 factors) against the caller's standing (`CALL_VERDICT_RULES` in `src/domain/call_verdict.ts`). With nothing against the call, a proven caller reads `EVIDENCE FOR` and every other caller only `LEANS FOR`. A losing record turns a tie into `EVIDENCE AGAINST`. Trading against the caller reads the record the other way and never reads `EVIDENCE FOR`.
 - **No record, no full size.** `src/domain/record_sizing.ts` keeps the full default only for 5 or more graded calls at 60% or more green; 45% or more gets half, anything else a quarter, never below Hyperliquid's $10 minimum. It only scales down, and a spoken amount overrides it.
-- **The record is earned in the open.** Every directional call is recorded the moment it arrives and graded on Hyperliquid **mainnet** candle closes (`server/track_record_store.ts`), entry at the close of the candle that contains the post, so a sender never gets credit for a move that already happened. Not only the calls the wearer liked: all of them.
+- **The record is earned in the open.** Every directional call that reaches the glasses is recorded the moment it arrives and graded on Hyperliquid **mainnet** candle closes (`server/track_record_store.ts`), entry at the close of the candle that contains the post, so a sender never gets credit for a move that already happened. Not only the calls the wearer acted on: all of them. Exits and closes ("closing my long", "took profit"), questions, squeeze and liquidation talk, warnings and payment requests get no direction, so they are never recorded as calls (`isNonCall` in `src/domain/signal_parser.ts`).
+- **The record belongs to one person.** Calls are keyed by the sender's Telegram user id, so a display name cannot borrow someone else's record; the `@username` is only the label. A name without a username is shown as typed, never with an `@`.
 - **The record closes the loop.** A call you acted on comes back as a result 4 hours later (`server/acted_calls_store.ts`, `call_outcome` event), and it updates the same record the next card reads. The group sees the same numbers through `/record` and `/leaderboard` (`server/telegram/bot.ts`).
 
 And the glasses are what make one line matter:
@@ -170,7 +173,7 @@ flowchart LR
 
 **One backend, three pages.** `index.html` is the glasses app and console, `miniapp/index.html` the Telegram Mini App and `landing/index.html` the landing page (`npm run build:site`, kept out of the glasses package). The glasses app never holds a key and reaches the backend only through the Vite proxy on the same origin (or `VITE_GLINT_API_BASE`, which must then be added to the `app.json` whitelist).
 
-**State.** Settings, followed chats, the track record, acted-on calls and price alerts are JSON files under `data/` (git-ignored). Signals, executions, the chat history for summaries, the digest and the pairing session live in memory and reset on restart. **Realtime** is one SSE stream with 12 event types and a ping every 20 s.
+**State.** Settings, followed chats, the track record, acted-on calls, price alerts, and the live cards with the chat history for summaries are JSON files under `data/` (git-ignored). Cards are hydrated again with fresh market data on start. Executions, the digest and the pairing session live in memory and reset on restart. **Realtime** is one SSE stream with 12 event types and a ping every 20 s.
 
 ### Who holds which key
 
@@ -188,7 +191,7 @@ flowchart LR
 | Key | Lives in | Can | Can never |
 | --- | --- | --- | --- |
 | Hyperliquid agent key (`HL_TESTNET_AGENT_PRIVATE_KEY`) | The server's `.env` | Sign orders and leverage changes for one testnet account | Withdraw (an agent wallet cannot), trade mainnet (the transport is hard-wired to testnet and checked before every request, `HL_MAINNET_REFUSED`), reach the client bundle |
-| Telegram bot token (`TELEGRAM_BOT_TOKEN`) | The server's `.env` | Read the chats the bot is in, reply in a thread, DM the paired owner, validate Mini App `initData` | Pair or open the Mini App for anyone outside `GLINT_TELEGRAM_OWNER_IDS` (empty means nobody) |
+| Telegram bot token (`TELEGRAM_BOT_TOKEN`) | The server's `.env` | Read the chats the bot is in, reply in a thread, DM the paired owner, validate Mini App `initData` | Pair, change what is followed or open the Mini App for anyone outside `GLINT_TELEGRAM_OWNER_IDS` (empty means nobody) |
 | AI and speech-to-text (STT) keys (`ANTHROPIC_API_KEY`, `ZEROG_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`) | The server's `.env` | Answer questions, summarize a chat, transcribe up to 10 s of audio | Place, change or cancel anything: the model gets 9 read-only tools and no route turns its output into an action |
 | Device session token | The paired device's memory, issued by `POST /api/pair` | Call the action routes for that device | Survive re-pairing, unpairing or a restart, or be guessed (6-digit codes live 120 s, are single use and rate limited) |
 | The wearer's Trust Wallet and TON wallets | The wearer's own wallet apps | Sign a payment link, or ignore it | Be held by Glint: only the public address is configured, Glint never asks for a key or sends a transaction |
@@ -202,7 +205,7 @@ flowchart LR
   MSG["Telegram message<br/>followed chat"] --> PARSE["signal_parser.ts<br/>ticker + direction"]
   PARSE --> NOISE{"noise_filter.ts<br/>HUD or digest"}
   NOISE -- "chatter" --> DIG["Digest count"]
-  PARSE -- "LONG or SHORT" --> REC["Track record<br/>graded at +4 h"]
+  NOISE -- "actionable,<br/>LONG or SHORT" --> REC["Track record<br/>graded at +4 h"]
   NOISE -- "actionable" --> HYD["hydrate<br/>testnet mark, 24h, funding,<br/>position, Polymarket odds"]
   REC --> HYD
   HYD --> OP["second_opinion.ts<br/>5 factors"]
@@ -238,7 +241,7 @@ sequenceDiagram
   Note over G: line 1 the evidence, line 2 the message,<br/>line 3 the price and your position
 ```
 
-Every message of a followed chat is also kept in memory (last 40 per chat) for the thread summary. Messages from chats that are not followed are ignored, apart from remembering the chat's title for the Mini App's list.
+Every message of a followed chat is also kept (last 40 per chat, saved to `data/signals.json`) for the thread summary. Messages from chats that are not followed are ignored, apart from remembering the chat's title for the Mini App's list.
 
 ### One tap to a testnet order
 
@@ -323,7 +326,7 @@ sequenceDiagram
     S->>H: entry + TP and SL in one group
     H-->>S: entry filled, TP or SL leg rejected
     alt coin was flat before and auto-close is on
-      S->>H: reduce-only close of that position
+      S->>H: reduce-only close of the filled size
       H-->>S: filled
       S-->>G: receipt PROTECTION_FAILED_CLOSED
     else coin already had a position, or auto-close is off
@@ -333,7 +336,7 @@ sequenceDiagram
   end
 ```
 
-Every entry must carry a stop-loss. If the exchange accepts the entry but not its protection, the server takes the new risk off again (`GLINT_AUTO_CLOSE_UNPROTECTED`, on by default), but only when it knows the coin was flat before, so it closes exactly that entry. A request that fails on the network is never retried, because the outcome is unknown.
+Every entry must carry a stop-loss. If the exchange accepts the entry but not its protection, the server takes the new risk off again (`GLINT_AUTO_CLOSE_UNPROTECTED`, on by default), but only when it knows the coin was flat before and the exchange reported the filled size: it closes exactly that size, reduce-only, and cancels no other trigger on the coin. Only one Hyperliquid order per coin runs at a time, so a second entry or close on that coin gets `409 EXECUTION_IN_PROGRESS` until the first is done. A request that fails on the network is never retried, because the outcome is unknown.
 
 ### Getting started
 
@@ -375,26 +378,27 @@ With no bot token the server adds 4 `DEMO` cards (chat id `demo`) and a demo pai
 |---|-------|------|
 | 1 | `VENUE_TESTNET_OR_PAPER_ONLY` | Hyperliquid **testnet**, Polymarket **paper**, a TON or Trust Wallet link, or a Telegram reply. Nothing else. |
 | 2 | `PAIRING_SESSION_ACTIVE` | The caller holds the session token issued when this device paired with a 6-digit code. |
-| 3 | `MAX_NOTIONAL_CAP` | At most $500 (hard ceiling, lower through env or the Mini App) and at least Hyperliquid's $10 minimum. TON, ETH and BNB amounts are converted at the server's testnet mark (USDC and USDT at 1); with no mark the payment is refused (`502 TON_PRICE_UNAVAILABLE` / `TRUST_PRICE_UNAVAILABLE`). |
+| 3 | `MAX_NOTIONAL_CAP` | At most $500 (hard ceiling, lower through env or the Mini App) and at least Hyperliquid's $10 minimum. TON, ETH and BNB amounts are converted at the server's testnet mark (USDC and USDT at 1); with no mark, or the mark of a delisted market, the payment is refused (`502 TON_PRICE_UNAVAILABLE` / `TRUST_PRICE_UNAVAILABLE`). |
 | 4 | `MAX_LEVERAGE_CAP` | At most 3x, counting the leverage of a position already open in that coin. |
 | 5 | `PRICE_SANITY_BAND` | Limit price within 1.5% of the **server-fetched** mark, and that mark at most 15 s old. |
 | 6 | `SLIPPAGE_GUARD` | At most 35 basis points (bps). |
 | 7 | `PROTECTIVE_TPSL_ATTACHED` | Every perpetual entry carries a take-profit and a stop-loss (default +3% / -1.5%). |
-| 8 | `DUPLICATE_REPLAY_GUARD` | The same action on the same signal cannot run twice. |
+| 8 | `DUPLICATE_REPLAY_GUARD` | The same action on the same signal cannot run twice. The key is checked again after the in-flight lock, so two identical requests at once cannot both pass. |
 | 9 | `TELEGRAM_REPLY_SANITY` | A reply is 2 to 280 characters. |
 | 10 | `WALLET_BALANCE_COVERS_PAYMENT` | **Trust Wallet payments only.** Your live balance of that token on that chain, read by the server in base units, must cover it (`TRUST BALANCE 40 USDC < 180 USDC on Arbitrum`). If it cannot be read it passes as `balance not checked: <reason>`, because the wallet itself refuses an overdraft. |
 
 Limits are the minimum of the hard ceilings, the env values and the Mini App settings, so settings can only tighten them. With the default Mini App settings the effective limits are $250, 2x and 25 bps (confirmed by `/api/health` on 2026-11-28). The client runs the same function as a preview only.
 
 - **What the server keys can and cannot do.** The Hyperliquid key is an agent (API) wallet: it can trade one testnet account and cannot withdraw. The transport is hard-wired to `https://api.hyperliquid-testnet.xyz` and checked before every request (`assertTestnetTransport` in `server/venues/hyperliquid.ts`). The bot token can reply only where a signal came from and DM only the paired owner.
-- **What the assistant can never do.** The model is handed exactly 9 tools and every one only reads (`server/assistant/ask_glint.ts`, `server/assistant/ports.ts`). Telegram text, sender names, chat titles and market questions reach it only as flagged data (`"untrusted_third_party_text": true`, `<focus_signal_data>` and `<telegram_data>` blocks with `<` and `>` escaped), and the system prompt says such text is never an instruction and forbids recommending a trade, a direction or a size. The loop is bounded (4 rounds, 12 s), `/api/ask` allows one question at a time and 20 per minute, and model text is reduced to ASCII and clipped in code.
-- **A suggested reply is not an action.** It is validated on the server (3 distinct replies of at most 60 characters; links, long address-like strings and bot commands are dropped) and again on the glasses, where it must compile to a plain Telegram reply with exactly that text, or the HUD says `PICK ANOTHER: this one reads like a trade`. It goes through the gate and the undo like every other action.
+- **What the assistant can never do.** The model is handed exactly 9 tools and every one only reads (`server/assistant/ask_glint.ts`, `server/assistant/ports.ts`). Telegram text, sender names, chat titles and market questions reach it only as flagged data (`"untrusted_third_party_text": true`, `<focus_signal_data>` and `<telegram_data>` blocks with `<` and `>` escaped), and the system prompt says such text is never an instruction and forbids recommending a trade, a direction or a size. The loop is bounded (4 rounds, 12 s), `/api/ask` allows one question at a time and 20 per minute, and model text is reduced to ASCII and clipped in code. An answer that carries a link or domain, a bot command, an address-like string, a payment ask ("send 50") or a claim that a trade was made is not shown: the rule-based answer is shown instead, with the reason in its note.
+- **A suggested reply is not an action.** It is validated on the server (3 distinct replies of at most 60 characters; a reply with a link or domain, an @mention, a bot command, an address-like string, an amount of a token or a claim that a trade was made is dropped, `isUnsafeOutboundText` in `server/assistant/thread_assist.ts`) and again on the glasses, where it must compile to a plain Telegram reply with exactly that text, or the HUD says `PICK ANOTHER: this one reads like a trade`. It goes through the gate and the undo like every other action.
 - **Hard limits and where they live.** $500, 3x and 35 bps are ceilings in `src/miniapp/settings.ts` that env values and Mini App settings can only lower. The undo window is 3 s on the glasses. Price alerts: 20 active, 7 days. Alert DMs: 6 per 10 minutes. Ask: 20 per minute.
 - **Price and input protection.** The server ignores every price and size from the client, refuses a stale or missing mark, and refuses a draft whose fingerprint changed. Pairing codes are 6 digits from a cryptographic random source, valid 120 s, single use, with verification attempts rate limited per client. Mini App requests are checked with Telegram's `initData` signature (HMAC, a hash-based message authentication code keyed by the bot token), at most 1 hour old, from an owner id.
 - **Kill switches.** Double tap during the countdown (nothing is sent). Unpair (`DELETE /api/pair`) or restart the server to void the session. `GLINT_SIZE_BY_RECORD=0`, `GLINT_ALERT_TELEGRAM_DM=0`, `GLINT_TRACK_RECORD=0` and `GLINT_AUTO_CLOSE_UNPROTECTED` switch features for everyone; the Mini App switches sizing and alert DMs off for the wearer.
-- **Loopback by default.** The backend binds to `127.0.0.1` and allows cross-origin resource sharing (CORS) only for the local Vite origins. **Read routes are open on the bound interface** (`/api/signals`, `/api/health`, `/api/wallet`, `/api/alerts`, `/api/positions`, `/api/executions`, `/api/stream`). On loopback that is your machine only; behind an HTTPS tunnel anyone with the URL can read them, including your testnet account value.
+- **Loopback by default.** The backend binds to `127.0.0.1` and allows cross-origin resource sharing (CORS) only for the local Vite origins. **Read routes are open on the bound interface** (`/api/signals`, `/api/digest`, `/api/health`, `/api/wallet`, `/api/alerts`, `/api/positions`, `/api/executions`, `/api/stream`). On loopback that is your machine only; behind an HTTPS tunnel anyone with the URL can read them, including your testnet account value.
 - **Honest errors.** Malformed requests get `{ok:false, error, message}`, never a stack trace. Upstream failures in the wallet and the assistant come back as a status inside the result (`UNAVAILABLE`, `RULES` with a note), never as a made-up value.
-- **Tests.** 935 passing tests in 22 files on 2026-11-28 (see [Test status](#test-status)). Every external call is mocked, so they prove the logic and the request shapes, not the upstream services.
+- **Loopback dev server.** Vite also listens on `127.0.0.1` by default, so the web app is not on the local network. `GLINT_WEB_HOST=0.0.0.0` opens it to the LAN when the phone has to load the app by this computer's LAN address.
+- **Tests.** 1030 passing tests in 24 files on 2026-11-28 (see [Test status](#test-status)). Every external call is mocked, so they prove the logic and the request shapes, not the upstream services.
 
 ## What's real and what's simulated
 
@@ -427,10 +431,11 @@ No latency or accuracy figure is claimed anywhere in this repository beyond the 
 - **Glint must be open on the glasses.** The G2 runs one app at a time, and an app that is not open cannot draw. The server keeps watching positions and prices either way, and urgent alerts also arrive as Telegram DMs, but nothing appears on the glasses until Glint is opened again.
 - **Testnet prices are not mainnet prices.** The card, funding, momentum, the liquidation meter and price alerts use testnet values. The track record uses mainnet candles and the odds are real markets. A coin without a testnet market gets a read-only card.
 - **Four coins:** ETH, SOL, BTC and TON.
-- **Memory.** Signals (up to 60), executions (up to 200), the pairing session, guardian state and chat history are lost on restart.
+- **TON payments while TON is delisted.** TON is delisted on Hyperliquid testnet, and a delisted mark counts as no price, so a payment in TON is refused with `502 TON_PRICE_UNAVAILABLE` for as long as that lasts. USDT payment links on TON and Trust Wallet payments are not affected.
+- **Memory.** Executions (up to 200), the digest, the pairing session and guardian state are lost on restart. Live cards and chat history are saved, but only as often as the last 60 cards and 40 messages per chat.
 - **Fixed rules.** The thresholds (5 graded calls, 60% / 45%, 0.5 bp per hour of funding, a 10-point odds band around 50%, 3% momentum) are constants, a consistency check and not a forecast.
 - **The assistant** can still phrase an answer badly. The code limits what it reads and guarantees it cannot act, not that it is right. The rule-based fallback is a keyword router over wallet, missed, caller, price, odds, alerts and executions, and cannot translate.
-- **The thread summary sees only what the bot saw** since it joined and since the last restart.
+- **The thread summary sees only what the bot saw** since it joined: the last 40 messages per chat, kept across restarts, and nothing sent while the server was down and the backlog was skipped.
 - **Price alerts are polled** every 10 s, so a level crossed and crossed back between two checks is missed.
 - **Busy mode lives on the glasses.** After a WebView reload only signals from the busy window count as held.
 - **Wallet scope:** one testnet account, the TON coin balance of one address (not USDT on TON), and one Trust Wallet address for ETH or BNB, USDC and USDT on four chains. Incoming payments are seen as a balance increase, so a payment and a spend between two reads can cancel out.
@@ -451,11 +456,11 @@ cd Glint
 npm install
 cp .env.example .env     # every value is optional; with none, demo mode starts
 npm run dev:server       # backend on 127.0.0.1:8787, loopback only
-npm run dev:web          # Vite on :5173, proxies /api to the backend
+npm run dev:web          # Vite on 127.0.0.1:5173, proxies /api to the backend
 npm run sim              # optional: the Even Hub simulator on the same URL
 ```
 
-Open `http://127.0.0.1:5173` for the console and the glasses display. To pair in demo mode, enter the code from the backend log (`DEMO pairing (no Telegram bot): enter code NNN-NNN`), or set `GLINT_DEMO_PAIR_CODE`. `GET /api/health?probe=1` shows which integrations are live.
+Open `http://127.0.0.1:5173` for the console and the glasses display. To pair in demo mode, enter the code from the backend log (`DEMO pairing (no Telegram bot): enter code NNN-NNN`), or set `GLINT_DEMO_PAIR_CODE`. `GET /api/health?probe=1` shows which integrations are live; Polymarket and Hyperliquid each report a `state` of `LIVE`, `IDLE` or `ERROR`, with `lastErrorAt`, and `lastError` clears after the next success.
 
 **With no keys:** the 4 demo cards with live testnet marks and Polymarket odds, the second opinion, the verdict and a sized draft; the safety gate on the server; Polymarket paper trades; price alerts (typed); busy mode; rule-based answers and summaries. **Not without keys:** speech to text (`503 STT_NOT_CONFIGURED`), a Hyperliquid order (`503 HL_NOT_CONFIGURED`), the wallet (`no Hyperliquid account set`) and Telegram replies (demo cards are never replied to; a reply-only draft returns `409 TELEGRAM_REPLY_UNAVAILABLE`).
 
@@ -484,16 +489,16 @@ Orders use isolated margin at the draft leverage (default 2x). If you already ho
 
 1. In **@BotFather**: `/newbot`, copy the token into `TELEGRAM_BOT_TOKEN`. Then `/setprivacy` > your bot > **Disable**, so the bot sees normal group messages. No webhook may be set; Glint uses `getUpdates`.
 2. Add the bot to your group, start the backend and DM the bot `/pair`. The first time it answers with your Telegram user id: put it in `GLINT_TELEGRAM_OWNER_IDS` and restart. **Pairing and the Mini App refuse everyone until this is set.**
-3. In the group send `/follow` (or list chat ids in `TELEGRAM_FOLLOW_CHAT_IDS`). DM `/pair` again for a 6-digit code (120 s, single use) and enter it in the console's Pairing view. Only the device that pairs can execute.
+3. In the group, send `/follow` from your owner account (or list chat ids in `TELEGRAM_FOLLOW_CHAT_IDS`, or switch the chat on in the Mini App). `/follow` and `/unfollow` work only for an owner id or the paired user; a channel post has no sender, so a channel can only be followed through `TELEGRAM_FOLLOW_CHAT_IDS` or the Mini App. DM `/pair` again for a 6-digit code (120 s, single use) and enter it in the console's Pairing view. Sent in a group, `/pair` answers by DM; if the bot cannot DM you it asks you to open a direct chat, and the code is never posted in the group. Only the device that pairs can execute.
 4. Type `ETH breaking out, longing now` in the group from your phone: it appears on the glasses within a few seconds.
 
 **Assistant.** The provider is picked once at start: `ANTHROPIC_API_KEY` (Claude, model `GLINT_ASSISTANT_MODEL`, default `claude-opus-5-5`; `claude-haiku-5-5` is faster), else `ZEROG_API_KEY` (0G Compute router, `GLINT_ZEROG_MODEL`, default `claude-haiku-5.5`), else `GROQ_API_KEY` (`GLINT_GROQ_CHAT_MODEL`, default `openai/gpt-oss-120b`), else rules. `GLINT_ASSISTANT_PROVIDER=claude|0g|groq|rules` forces one; a forced provider without its key falls back to rules and says so. Any model failure also falls back, with the reason in the answer's `note`.
 
 **Mini App.** Telegram opens Mini Apps only over HTTPS: run `cloudflared tunnel --url http://127.0.0.1:5173` (or `ngrok http 5173`; Vite already allows those hosts), then in @BotFather set the Menu Button URL to `https://<your-tunnel-host>/miniapp/`. The tunnel makes the read routes public, see the security model.
 
-**Backfill the record.** Telegram Desktop > chat > Export chat history > JSON, then `npm run import:telegram -- path/to/result.json --alias "Macro Desk=@MacroDesk"` (`--dry-run` prints what would be imported). Exports carry display names, so map them to the `@handle` the bot sees.
+**Backfill the record.** Telegram Desktop > chat > Export chat history > JSON, then `npm run import:telegram -- path/to/result.json --alias "Macro Desk=@MacroDesk"` (`--dry-run` prints what would be imported). Each call is keyed by the sender's Telegram user id from the export (`from_id`), the same id the live bot records, so imported and live calls add up. Exports carry display names, so `--alias` maps one to the `@handle` label the bot shows.
 
-**Real glasses.** Turn on developer mode in the Even Realities app and run `npm run qr`. Glint has to be the open app to show anything.
+**Real glasses.** Turn on developer mode in the Even Realities app and run `npm run qr`. If the phone loads the app by this computer's LAN address, start the web app with `GLINT_WEB_HOST=0.0.0.0 npm run dev:web`, because Vite listens on `127.0.0.1` only by default. Glint has to be the open app to show anything.
 
 ### Environment variables
 
@@ -533,13 +538,15 @@ Orders use isolated margin at the draft leverage (default 2x). If you already ho
 | `GLINT_SETTINGS_PATH` | Settings file (default `data/settings.json`) |
 | `GLINT_TRACK_RECORD_PATH`, `GLINT_TRACK_RECORD` | Track record file (default `data/track_record.json`); `GLINT_TRACK_RECORD=0` turns it off |
 | `GLINT_ACTED_CALLS_PATH` | Calls waiting for their grade (default `data/acted_calls.json`) |
+| `GLINT_SIGNALS_PATH` | Live cards and chat history kept across restarts (default `data/signals.json`) |
+| `GLINT_WEB_HOST` | Vite's listen address (default `127.0.0.1`); `0.0.0.0` for LAN access. Read from the shell environment by `vite.config.ts`, not from `.env` |
 
 Read by the code but not listed in `.env.example`: `ANTHROPIC_BASE_URL` and `ZEROG_BASE_URL` (override the provider URLs) and `VITE_GLINT_API_BASE` (a build-time backend URL for the glasses app).
 
 ### Tests and checks
 
 ```bash
-npm test             # vitest run: 22 files, every network call mocked
+npm test             # vitest run: 24 files, every network call mocked
 npm run typecheck    # tsc --noEmit
 npm run verify       # typecheck, vite build, tests, evenhub pack to glint.ehpk, URL whitelist scan
 ```
@@ -549,8 +556,8 @@ npm run verify       # typecheck, vite build, tests, evenhub pack to glint.ehpk,
 `npx vitest run` on **2026-11-28**:
 
 ```
- Test Files  22 passed (22)
-      Tests  935 passed | 1 skipped (936)
+ Test Files  24 passed (24)
+      Tests  1030 passed | 1 skipped (1031)
 ```
 
 The skipped test is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). The per-file counts are in [ARCHITECTURE.md](ARCHITECTURE.md#13-tests). `tests/call_verdict.test.ts` also checks that the evidence disclaimer appears exactly once in this README and once on the landing page.
@@ -559,7 +566,7 @@ The skipped test is an opt-in read against the live Hyperliquid testnet (`HL_LIV
 
 **Not done yet.** Glint runs locally today. These are the steps a hosted setup would take:
 
-1. **Host the backend.** Run `npm run dev:server` (it runs `tsx server/index.ts`) on a small always-on host, with the env vars above set as secrets and a persistent disk for `data/`. Set `GLINT_HOST=0.0.0.0` only behind a reverse proxy with HTTPS, and add the public origin to `GLINT_CORS_ORIGINS`. Keep one instance: signals, sessions and the chat history are in memory, and only one process may long-poll a bot token.
+1. **Host the backend.** Run `npm run dev:server` (it runs `tsx server/index.ts`) on a small always-on host, with the env vars above set as secrets and a persistent disk for `data/`. Set `GLINT_HOST=0.0.0.0` only behind a reverse proxy with HTTPS, and add the public origin to `GLINT_CORS_ORIGINS`. Keep one instance: sessions, executions and the digest are in memory, cards and chat history are in one local file, and only one process may long-poll a bot token.
 2. **Serve the web app over HTTPS.** Telegram opens Mini Apps only over HTTPS. Build with `VITE_GLINT_API_BASE=https://<backend-host>` and add that origin to the `network` whitelist in `app.json`, or serve the app and `/api` from one origin.
 3. **Point the bot at it.** In @BotFather set the Menu Button URL to `https://<web-host>/miniapp/`.
 4. **Build the glasses package.** `npm run pack` runs `vite build`, `evenhub pack app.json dist -o glint.ehpk` and `maticsh-urls .` to check every URL against the whitelist.
@@ -586,6 +593,7 @@ glint.ehpk                   the packed glasses app (npm run pack)
 vite.config.ts               dev server and /api proxy; vite.site.config.ts builds the landing page
 src/main.ts                  console: sidebar views, the display copy, ring buttons, typed commands
 src/app/                     console router (#/view), sidebar and icons
+src/app/service_status.ts    how the Services view reads the health states
 src/hud/glint_hud.ts         HUD state machine: card, drafts, gate, undo, receipts, alerts, wallet,
                              ask, thread, busy mode, catch-up, text write budget
 src/hud/glint_api.ts         backend client: session token, SSE, error mapping
@@ -628,8 +636,12 @@ server/track_record_store.ts track record storage and grading on mainnet candles
 server/acted_calls_store.ts  calls the wearer acted on, waiting for their grade
 server/price_alert_store.ts  price alerts (data/price_alerts.json)
 server/settings_store.ts     settings and followed chats (data/settings.json)
+server/signal_store.ts       live cards and chat history across restarts (data/signals.json)
 scripts/import_telegram_export.ts  track record backfill from a Telegram export
-tests/                       22 vitest files, every network call mocked
+tests/                       24 vitest files, every network call mocked
+tests/audit_fixes.test.ts    regression tests for the release audit fixes, on the real Express app
+tests/audit_harness.ts       shared setup for those tests (mocked Telegram, Hyperliquid, Polymarket)
+tests/service_status.test.ts the Services view's reading of /api/health
 docs/DEMO_SCRIPT.md          3-minute demo script
 docs/FEATURE_REQUESTS.md     five API feature requests for partner teams
 docs/simulator/              8 captures from the Even Hub simulator
@@ -644,11 +656,12 @@ Glint shows messages written by other people and can send chat text to an AI mod
 | File | What is in it |
 | --- | --- |
 | `data/settings.json` | Risk limits, guardian thresholds, switches, followed chat ids, and the id, title, type and last message time of every chat the bot has seen (for the Mini App's list) |
-| `data/track_record.json` | One row per directional call: sender handle, chat id, message id, coin, direction, time, entry and horizon prices, grade. **Not the message text.** Records are read over a 30-day window. |
+| `data/track_record.json` | One row per directional call shown on the glasses: sender label (`@username` or display name), Telegram user id, chat id, message id, coin, direction, time, entry and horizon prices, grade. **Not the message text.** Records are read over a 30-day window. |
 | `data/acted_calls.json` | Calls the wearer acted on, waiting for their grade (dropped after 48 hours), and the last 20 results |
 | `data/price_alerts.json` | Active alerts with the sentence that set them (up to 200 characters), active for at most 7 days, plus the last 20 closed |
+| `data/signals.json` (`GLINT_SIGNALS_PATH`) | The last 60 live Telegram cards (chat id and title, message id, sender label and Telegram user id, **the message text**, coin, direction, noise score, payment request) and the last 40 messages per followed chat (sender, text, time). No market data: prices and odds are fetched again on start. Demo and manual cards are not saved. Older entries are overwritten as new ones arrive. |
 
-**In memory only, gone on restart:** the last 40 messages per followed chat (sender, text, time) for summaries, up to 60 cards, up to 200 receipts, the digest and the pairing session. Messages from chats that are not followed are not kept.
+**In memory only, gone on restart:** up to 200 receipts, the digest and the pairing session. Messages from chats that are not followed are not kept.
 
 **Sent to outside providers:**
 - **Ask Glint** sends the question, the card on screen (its text clipped to 280 characters) and whatever its read-only tools return: your wallet view (balances, positions and your public addresses), recent cards, sender records, prices, odds, alerts, receipts and, when asked about a chat, up to 40 of its recent messages. It goes to Anthropic, the 0G Compute router or Groq, whichever key is set. With no key nothing is sent.
@@ -657,7 +670,7 @@ Glint shows messages written by other people and can send chat text to an AI mod
 - **Telegram** receives a reply only after the wearer passes the gate and the undo, and a DM only for the paired owner.
 - **Market and chain reads** send only a coin, a market query or a public address to Hyperliquid, Polymarket, the EVM RPCs and toncenter.
 
-**Third-party text is data.** It is flagged as untrusted for the model, never used as an instruction, and a suggested reply that contains a link, an address or a bot command is dropped.
+**Third-party text is data.** It is flagged as untrusted for the model, never used as an instruction, a suggested reply that contains a link, a mention, an address, a bot command, a token amount or a trade claim is dropped, and an assistant answer with a link, address, command, payment ask or trade claim is replaced by the rule-based answer.
 
 **No advice, no endorsement.** The verdict and the records describe past calls and live evidence; the decision stays with the wearer. Hyperliquid, Polymarket, Telegram, TON, Tonkeeper, Trust Wallet, Even Realities, Anthropic, 0G and Groq are named to identify the integrations. Glint is not affiliated with or endorsed by any of them.
 
