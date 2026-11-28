@@ -41,6 +41,7 @@ body {
   font-family: var(--sans);
   font-size: 15px;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 body {
@@ -273,7 +274,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--mono);
-  font-size: 0.95rem;
+  /* 16 px, so iOS does not zoom in on focus. */
+  font-size: 16px;
   text-align: right;
 }
 
