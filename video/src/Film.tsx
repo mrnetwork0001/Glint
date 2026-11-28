@@ -7,10 +7,11 @@ import { Captions } from "./ui/Captions";
 import { Grain } from "./ui/Grain";
 import { clamp } from "./ui/motion";
 import { Glance, Open, Problem, Turn } from "./scenes/Opening";
+import { Why } from "./scenes/Why";
 import { Act, Close, FillScene, Group, Record, Stack, Unique, Voice, Wallet } from "./scenes/Product";
 
 const SCENES: Record<string, React.FC> = {
-  open: Open, problem: Problem, turn: Turn, glance: Glance, record: Record, act: Act, fill: FillScene,
+  open: Open, problem: Problem, turn: Turn, why: Why, glance: Glance, record: Record, act: Act, fill: FillScene,
   voice: Voice, wallet: Wallet, group: Group, stack: Stack, unique: Unique, close: Close,
 };
 const OVERLAP = 12; // frames each scene starts early, to dissolve over the last
@@ -55,6 +56,11 @@ function effects(): Fx[] {
     { file: "impact", at: w("turn", "Glint.") - 3, vol: 0.45 },
     { file: "glint", at: w("turn", "Glint.") + 2, vol: 0.45 },
     { file: "scan", at: w("turn", "See") - 2, vol: 0.22 },
+    // the glasses unfold (Why scene): turn, two hinge clicks, then the display lights
+    { file: "whoosh", at: w("why", "Even") - 6, vol: 0.3 },
+    { file: "click", at: w("why", "Even") + 4, vol: 0.4 },
+    { file: "click", at: w("why", "Even") + 9, vol: 0.32 },
+    { file: "glint", at: w("why", "display") - 4, vol: 0.3 },
     { file: "whoosh", at: sc("glance") - 8, vol: 0.25 },
     { file: "glint", at: w("glance", "arrives") - 8, vol: 0.35 },
     ...["evidence,", "message,", "price"].map((x) => ({ file: "tick", at: w("glance", x) - 4, vol: 0.35 })),
@@ -101,7 +107,7 @@ export const Film: React.FC<FilmProps> = ({ look, until }) => {
   // Captions sit out where big type already carries the words.
   const hideCaptions = (f: number) => {
     const s = T.scenes.find((x) => f >= x.from && f < x.from + x.durationInFrames);
-    return !s || ["open", "problem", "turn", "unique", "close"].includes(s.id) || (s.id === "record" && f >= wordAt("record", "describes") - 6);
+    return !s || ["open", "problem", "turn", "why", "unique", "close"].includes(s.id) || (s.id === "record" && f >= wordAt("record", "describes") - 6);
   };
   return (
     <LookCtx.Provider value={look}>
