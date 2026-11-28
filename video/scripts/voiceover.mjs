@@ -24,13 +24,13 @@ const cache = existsSync(CACHE) ? JSON.parse(readFileSync(CACHE, "utf8")) : { li
 // Per-line performance direction (overrides merged over the voice settings).
 const OVERRIDES = {
   // The cold open: unhurried.
-  open_0: { stability: 0.6, style: 0.15, speed: 0.95 },
+  open_0: { stability: 0.6, style: 0.15, speed: 1.05 },
   // The name and the line it rests on: settled.
-  turn_0: { stability: 0.62, style: 0.2, speed: 0.93 },
+  turn_0: { stability: 0.62, style: 0.2, speed: 1.02 },
   // The close: slow.
-  close_0: { stability: 0.65, style: 0.2, speed: 0.9 },
-  // Long lines, a touch brisker to hold the 2:20 budget.
-  record_0: { speed: 1.06 }, stack_0: { speed: 1.06 }, fill_0: { speed: 1.05 }, act_0: { speed: 1.05 }, problem_0: { speed: 1.04 },
+  close_0: { stability: 0.65, style: 0.2, speed: 1.0 },
+  // Long lines, a touch brisker to hold the 2:20 budget (tuned for Michael Onoja, a slower reader).
+  record_0: { speed: 1.17 }, stack_0: { speed: 1.17 }, fill_0: { speed: 1.16 }, act_0: { speed: 1.16 }, problem_0: { speed: 1.15 },
 };
 
 const only = process.env.ONLY ? process.env.ONLY.split(",") : null;

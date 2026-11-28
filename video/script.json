@@ -3,14 +3,14 @@
   "model": "eleven_multilingual_v2",
   "voices": {
     "narrator": {
-      "name": "Alice",
-      "id": "Xb7hH8MSUJpSbSDYk0k2",
+      "name": "Michael Onoja",
+      "id": "lessJP1z7bvQVbfEDaZ9",
       "settings": {
         "stability": 0.55,
         "similarity_boost": 0.8,
         "style": 0.2,
         "use_speaker_boost": true,
-        "speed": 1.0
+        "speed": 1.12
       }
     }
   },
