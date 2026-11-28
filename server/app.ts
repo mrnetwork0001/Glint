@@ -1778,8 +1778,14 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
             : 'Non-custodial: the transfer only happens when you sign it in Trust Wallet. Glint never holds a key or sends a transaction.',
         };
         warnings.push(...links.warnings);
-        if (!trustRecipientEnv) warnings.push(`RECIPIENT_FROM_MESSAGE: the address came from the Telegram message (${shortEvmAddress(links.address)}); check it before signing.`);
-        if (tctx.chainAssumed) warnings.push(`CHAIN_ASSUMED: the message named no chain, so the link pays on ${links.chainLabel}; check it before signing.`);
+        if (!trustRecipientEnv) warnings.push(`RECIPIENT_FROM_MESSAGE: the address came from the Telegram message (${shortEvmAddress(links.address)})${paperPayments ? '.' : '; check it before signing.'}`);
+        if (tctx.chainAssumed) {
+          warnings.push(
+            paperPayments
+              ? `CHAIN_ASSUMED: the message named no chain, so the paper payment was logged on ${links.chainLabel}.`
+              : `CHAIN_ASSUMED: the message named no chain, so the link pays on ${links.chainLabel}; check it before signing.`
+          );
+        }
         if (check && check.balanceUnits === null) warnings.push(`BALANCE_NOT_CHECKED: ${check.unknownReason ?? 'balance unavailable'}`);
         status = paperPayments ? 'PAPER_LOGGED' : 'LINK_READY';
       } else if (draft.actionType === 'GRAM_TRANSFER_AND_TG_REPLY') {
@@ -1817,7 +1823,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
             : 'Non-custodial: the transfer only happens when you sign it in your own TON wallet.',
         };
         warnings.push(...links.warnings);
-        if (!tonRecipientEnv) warnings.push(`RECIPIENT_FROM_MESSAGE: the address came from the Telegram message (${links.hudLine}); check it before signing.`);
+        if (!tonRecipientEnv) warnings.push(`RECIPIENT_FROM_MESSAGE: the address came from the Telegram message (${links.hudLine})${paperPayments ? '.' : '; check it before signing.'}`);
         status = paperPayments ? 'PAPER_LOGGED' : 'LINK_READY';
       }
 
@@ -2471,6 +2477,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     getWallet: () => walletView(),
     async getSignals(limit) {
       return signals.slice(0, rowLimit(limit, MAX_SIGNALS)).map(assistantSignalRow);
+    },
+    async getSignalCounts() {
+      const demo = signals.filter((h) => Boolean(h.demo)).length;
+      return { total: signals.length, live: signals.length - demo, demo };
     },
     async getSenderRecord(handle) {
       if (!deps.trackRecord) return null;

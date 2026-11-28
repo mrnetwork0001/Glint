@@ -1156,7 +1156,7 @@ describe('review fixes: device session, draft fingerprint, leverage, hardening',
     await pairViaTelegram(h);
     const r = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3 });
     expect(r.status).toBe(200);
-    expect(r.data.receipt.ton?.tonUri).not.toContain(other);
+    expect(r.data.receipt.ton?.recipientAddress).toBe(TON_ADDR);
 
     // The testnet TON market is delisted, so its mark is frozen: a TON amount has no USD price to
     // check against the cap and is refused (never priced at a stale mark).

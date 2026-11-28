@@ -71,6 +71,13 @@ import type {
 const API_BASE: string = (import.meta.env?.VITE_GLINT_API_BASE as string | undefined) ?? '';
 const api = createGlintApi({ base: API_BASE });
 const bridge = new InteractiveBrowserBridge();
+// Inside the Even app the glasses report their status through the bridge. The Even Hub simulator
+// never sends one, so until a status arrives the console says it runs in Even Hub instead of
+// claiming the glasses are disconnected.
+let deviceStatusSeen = false;
+bridge.onDeviceStatusChanged(() => {
+  deviceStatusSeen = true;
+});
 
 const UNPAIRED: PairingSession = {
   code: '',
@@ -1287,7 +1294,9 @@ function renderStatus(snap: HudSnapshot | null): void {
     const html = bridge.isNativeEvenWebView
       ? snap?.connected
         ? `Glasses connected <span class="mono">${esc(snap.batteryLevel)}%</span>`
-        : 'Glasses not connected'
+        : deviceStatusSeen
+          ? 'Glasses not connected'
+          : 'In Even Hub'
       : 'Browser copy';
     if (device.innerHTML !== html) device.innerHTML = html;
   }
@@ -2643,8 +2652,11 @@ function sideLabel(s: ExecutionReceipt['sideLabel']): string {
   return map[s] ?? s;
 }
 
-/** "Long $250 ETH", "Paper bet on no · $100", "Reply". */
+/** "Long $250 ETH", "Paper bet on no · $100", "Pay 50 USDC", "Reply". */
 function receiptTitle(r: ExecutionReceipt): string {
+  // A payment's coin and notionalUsd are draft placeholders; the amount and asset are on its detail.
+  const pay = r.sideLabel === 'PAY' ? (r.trust ?? r.ton) : null;
+  if (pay) return `${esc(sideLabel(r.sideLabel))} <span class="mono">${esc(pay.amount)} ${esc(pay.asset)}</span>`;
   const amount = r.notionalUsd ? `<span class="mono">${usd(r.notionalUsd, 0)}</span>` : '';
   if (r.paper) return `${esc(sideLabel(r.sideLabel))}${amount ? ` · ${amount}` : ''}`;
   return [esc(sideLabel(r.sideLabel)), amount, r.sideLabel === 'REPLY' ? '' : esc(r.coin)].filter(Boolean).join(' ');
@@ -2682,6 +2694,8 @@ function renderReceipts(): void {
         .slice(0, 6)
         .map((r) => {
           const bad = r.status === 'PROTECTION_FAILED' || r.status === 'PROTECTION_FAILED_CLOSED';
+          // Paper payments build no wallet link (same test as the glasses' paper receipt).
+          const paperPay = r.status === 'PAPER_LOGGED' && Boolean(r.trust || r.ton);
           const venue = r.hl
             ? `Hyperliquid testnet · order <span class="mono">${esc(r.oid ?? 'n/a')}</span> · ${
                 r.fillPx !== null ? `filled at <span class="mono">${usd(r.fillPx)}</span>` : 'not filled'
@@ -2689,11 +2703,13 @@ function renderReceipts(): void {
             : r.paper
               ? `${polymarketLink(r.paper.url, r.paper.question)} · ${esc(r.paper.side === 'YES' ? 'Yes' : 'No')} at <span class="mono">${esc(r.paper.priceCents)}¢</span> · paper trade, no real bet`
               : r.trust
-                ? `Trust Wallet link ready · <span class="mono">${esc(r.trust.amount)} ${esc(r.trust.asset)}</span> on ${esc(r.trust.chainLabel)} to <span class="mono" title="${esc(r.trust.recipientAddress)}">${esc(shortAddress(r.trust.recipientAddress))}</span>${
+                ? `${paperPay ? 'Paper Trust Wallet payment' : 'Trust Wallet link ready'} · <span class="mono">${esc(r.trust.amount)} ${esc(r.trust.asset)}</span> on ${esc(r.trust.chainLabel)} to <span class="mono" title="${esc(r.trust.recipientAddress)}">${esc(shortAddress(r.trust.recipientAddress))}</span>${
                     r.trust.recipientSource === 'MESSAGE' ? ' (address from the chat)' : ''
-                  } · ${r.trust.dmDelivered ? 'sent to your Telegram DMs' : 'not sent to your DMs'}`
+                  } · ${paperPay ? 'logged only, nothing moved' : r.trust.dmDelivered ? 'sent to your Telegram DMs' : 'not sent to your DMs'}`
                 : r.ton
-                ? `TON link ready · ${r.ton.dmDelivered ? 'sent to your Telegram DMs' : 'not sent to your DMs'}`
+                ? paperPay
+                  ? `Paper TON payment · <span class="mono">${esc(r.ton.amount)} ${esc(r.ton.asset)}</span> · logged only, nothing moved`
+                  : `TON link ready · ${r.ton.dmDelivered ? 'sent to your Telegram DMs' : 'not sent to your DMs'}`
                 : 'Telegram only';
           return `<tr class="${bad ? 'is-alert' : ''}">
             <td class="ledger__time"><time class="mono" datetime="${esc(new Date(r.timestamp).toISOString())}">${esc(new Date(r.timestamp).toLocaleTimeString())}</time></td>
@@ -2701,8 +2717,8 @@ function renderReceipts(): void {
             <td class="ledger__status"><span class="tag ${bad ? 'tag--bad' : 'tag--ok'}">${esc(statusLabel(r.status))}</span></td>
             <td class="ledger__detail">
               <p>${venue}</p>
-              ${r.ton ? `<p>${tonLinks(r.ton.tonkeeperUrl, r.ton.tonUri)}</p>` : ''}
-              ${r.trust ? `<p>${trustLinks(r.trust.trustLink, r.trust.trustUri)}</p>` : ''}
+              ${r.ton && !paperPay ? `<p>${tonLinks(r.ton.tonkeeperUrl, r.ton.tonUri)}</p>` : ''}
+              ${r.trust && !paperPay ? `<p>${trustLinks(r.trust.trustLink, r.trust.trustUri)}</p>` : ''}
               <p class="ledger__tg">${telegramLine(r)}</p>
               ${r.warnings.length ? `<p class="warn">${esc(r.warnings.join(' · '))}</p>` : ''}
             </td>
@@ -2896,7 +2912,7 @@ function serviceItems(): ServiceItem[] | null {
       name: 'TON payments',
       dot: ton.recipientConfigured ? 'ok' : 'idle',
       state: ton.recipientConfigured ? 'Ready' : 'No default recipient',
-      detail: ton.recipientConfigured ? 'Default recipient set.' : 'Payment links need a recipient in the message, or a default on the server.',
+      detail: ton.recipientConfigured ? 'Default recipient set.' : 'Payments need a recipient in the message, or a default on the server.',
     },
     {
       name: 'TON wallet',
@@ -2920,7 +2936,7 @@ function serviceItems(): ServiceItem[] | null {
                 : ''
             }`
           : `No wallet address. Set ${env('GLINT_TRUST_WALLET_ADDRESS')} (your public 0x address) on the server.`
-      } ${trustWallet.recipientError ? `<span class="err">${esc(trustWallet.recipientError)}</span>` : trustWallet.recipientConfigured ? 'Default payee set.' : 'Payment links need a 0x address in the message, or a default payee on the server.'}`,
+      } ${trustWallet.recipientError ? `<span class="err">${esc(trustWallet.recipientError)}</span>` : trustWallet.recipientConfigured ? 'Default payee set.' : 'Payments need a 0x address in the message, or a default payee on the server.'}`,
     },
     {
       name: 'Position alerts',

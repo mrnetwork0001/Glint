@@ -574,7 +574,8 @@ describe('POST /api/ask', () => {
 
     const missed = await ask('what did I miss?');
     expect(missed.toolsUsed).toEqual(['get_signals', 'get_digest']);
-    expect(missed.lines[0]).toBe('3 recent signals | 0 msgs in digest');
+    // The count covers all four demo cards, not only the three rows the rules read.
+    expect(missed.lines[0]).toBe('4 recent signals | 0 msgs in digest');
     // Newest signal first, clipped at a word boundary to the 48 char HUD line.
     expect(missed.lines[1]).toBe('@MacroDesk ETH LONG 0m: ETH breaking...');
 
@@ -667,10 +668,10 @@ describe('POST /api/ask', () => {
 /* ------------------------------ assistant data port ---------------------- */
 
 describe('AssistantDataPort (what the assistant can see)', () => {
-  it('is read-only: exactly the nine read methods, nothing that trades, replies or cancels', async () => {
+  it('is read-only: exactly the ten read methods, nothing that trades, replies or cancels', async () => {
     const h = await startHarness();
     expect(Object.keys(h.assistantData).sort()).toEqual(
-      ['getChatMessages', 'getDigest', 'getExecutions', 'getMarket', 'getPolymarket', 'getPriceAlerts', 'getSenderRecord', 'getSignals', 'getWallet'].sort(),
+      ['getChatMessages', 'getDigest', 'getExecutions', 'getMarket', 'getPolymarket', 'getPriceAlerts', 'getSenderRecord', 'getSignalCounts', 'getSignals', 'getWallet'].sort(),
     );
   });
 
@@ -683,6 +684,7 @@ describe('AssistantDataPort (what the assistant can see)', () => {
 
     const rows = await d.getSignals(5);
     expect(rows).toHaveLength(1);
+    expect(await d.getSignalCounts()).toEqual({ total: 1, live: 1, demo: 0 });
     expect(rows[0]).toMatchObject({ signalId: '-1001:42', sender: '@MacroDesk', chatTitle: 'Alpha Desk', coin: 'ETH', direction: 'LONG', demo: false, callerRecord: '@MacroDesk 7/10 green 30d', markPx: ETH_MARK });
     expect(rows[0].secondOpinion).toBe(s.secondOpinion!.hudLine);
     expect(rows[0].ageMinutes).toBe(0);
@@ -2087,6 +2089,10 @@ describe('Trust Wallet', () => {
     expect(pv.data.draft.orderSpec!.payment).toMatchObject({ recipient: CONFIG_PAYEE, recipientSource: 'CONFIG' });
     const ex = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3, draftFingerprint: pv.data.draftFingerprint });
     expect(ex.data.receipt.trust).toMatchObject({ recipientAddress: CONFIG_PAYEE, recipientSource: 'CONFIG' });
+    // Default (paper) mode: logged only, no wallet link, no DM.
+    expect(ex.data.receipt.status).toBe('PAPER_LOGGED');
+    expect(ex.data.receipt.trust).toMatchObject({ trustLink: '', trustUri: '', dmDelivered: false });
+    expect(h.tg!.sent.filter((m) => m.chatId === 77)).toHaveLength(0);
     expect(ex.data.receipt.warnings.join()).not.toMatch(/RECIPIENT_FROM_MESSAGE/);
   });
 
@@ -2155,6 +2161,8 @@ describe('Trust Wallet', () => {
     const ex2 = await api<{ receipt: ExecutionReceipt }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 3, draftFingerprint: pv2.data.draftFingerprint });
     expect(ex2.data.receipt.trust!.balanceChecked).toBeNull();
     expect(ex2.data.receipt.warnings.join()).toMatch(/BALANCE_NOT_CHECKED/);
+    // A paper payment is never signed, so its warnings do not say so.
+    expect(ex2.data.receipt.warnings.join(' ')).not.toMatch(/signing|link pays/);
   });
 
   it('without GLINT_TRUST_WALLET_ADDRESS the balance check passes as not checked', async () => {
@@ -2170,8 +2178,8 @@ describe('Trust Wallet', () => {
     const pv = await api<Preview>(h, 'POST', '/api/execute/preview', { signalId: s.signalId, draftId: 'voice', voiceTranscript: 'pay 50 usdc on arbitrum' });
     expect(pv.status).toBe(200);
     expect(pv.data.draft.orderSpec).toMatchObject({ venue: 'TRUST_WALLET', notionalUsd: 50, payment: { chain: 'arbitrum', asset: 'USDC', amount: '50' } });
-    // 51 characters with "via Trust": the next shorter form keeps the amount, chain and recipient.
-    expect(pv.data.draft.hudLine).toBe('VOICE: PAY 50 USDC (arb) to 0x1234...5678');
+    // Default (paper) mode: the first form ends with "paper" (47 characters), so it fits.
+    expect(pv.data.draft.hudLine).toBe('VOICE: PAY 50 USDC (arb) to 0x1234...5678 paper');
     expect(pv.data.safety.passed).toBe(true);
   });
 

@@ -257,7 +257,7 @@ function trustDraft(id: 1 | 2 | 3, gram: GramWalletContext, amountText: string, 
   const to = t.recipientAddress ? `${t.recipientAddress.slice(0, 6)}...${t.recipientAddress.slice(-4)}` : null;
   const candidates = to
     ? [
-        `${pfx} PAY ${amountText} ${t.asset} (${t.chainShort}) to ${to} via Trust`,
+        `${pfx} PAY ${amountText} ${t.asset} (${t.chainShort}) to ${to} ${gram.paper ? 'paper' : 'via Trust'}`,
         `${pfx} PAY ${amountText} ${t.asset} (${t.chainShort}) to ${to}`,
         `${pfx} TRUST PAY ${amountText} ${t.asset} (${t.chainShort})`,
       ]

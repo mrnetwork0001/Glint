@@ -640,8 +640,8 @@ function parseBusyState(raw: string, now: number): BusyState | null {
  * the failure, never a stand-in value.
  *
  * Gestures per frame (the footer of each frame says the same):
- *   feed / idle     tap = drafts, swipe = next / previous signal, hold = voice. 2x tap does
- *                   nothing here: the glasses reserve it on an app's first page for their exit dialog
+ *   feed / idle     tap = drafts, swipe = next / previous signal, hold = voice. 2x tap asks
+ *                   the glasses to exit (shutDownPageContainer(1), their exit dialog)
  *   drafts          swipe = pick, tap = safety gate, 2x tap = back
  *   safety gate     tap = start the undo countdown, 2x tap = cancel
  *   undo countdown  2x tap = undo (nothing sent)
@@ -2893,7 +2893,8 @@ export class GlintHudController {
       // Payments are paper by default (GLINT_PAYMENT_LINKS=live restores wallet links).
       const pay = r.trust ?? r.ton!;
       return {
-        header: `PAPER ONLY | ${r.trust ? 'TRUST WALLET' : 'TON'} PAYMENT (nothing sent)`,
+        // 'TRUST', not 'TRUST WALLET': the longer header is cut at the 420 px header width.
+        header: `PAPER ONLY | ${r.trust ? 'TRUST' : 'TON'} PAYMENT (nothing sent)`,
         lines: [pay.hudLine, tg, 'Logged only; no wallet link, nothing moved.'],
         footer: back,
       };
