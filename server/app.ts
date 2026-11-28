@@ -1257,7 +1257,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
    */
   function pairingView(req?: Request): PairingSession {
     if (pairingMode() !== 'TELEGRAM' || (req && callerHasSession(req))) return pairingSession;
-    return { ...pairingSession, code: '', telegramUserId: null };
+    return { ...pairingSession, code: '', telegramUserId: null, telegramChatTitle: '' };
   }
 
   function requireSession(req: Request, res: Response, next: NextFunction): void {
@@ -2180,6 +2180,11 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     if (!deps.hl.isConfigured()) {
       return { status: 503, json: { ok: false, error: 'HL_NOT_CONFIGURED', message: 'Hyperliquid testnet execution is not configured. Nothing was sent.' } };
     }
+    // An unpaired caller is refused before the per-coin lock, so an anonymous request can never
+    // hold the lock while the owner's own close or entry waits. (The gate checks pairing again.)
+    if (!gatePairing.paired) {
+      return { status: 400, json: { ok: false, error: 'PAIRING_SESSION_ACTIVE', message: 'RISK BLOCK: PAIRING_SESSION_ACTIVE (Unpaired; complete 6-digit Telegram pairing first)' } };
+    }
     // One close per coin at a time: a double tap must not close 75% or race two full closes.
     if (closeInflight.has(coin) || hlCoinInflight.has(coin)) {
       return { status: 409, json: { ok: false, error: 'EXECUTION_IN_PROGRESS', message: `A ${coin} close is already running` } };
@@ -2753,8 +2758,10 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     res.json({ ok: true, signals, pairing: pairingView(req), executions, digest: summarizeDigest(digest), demoMode: demoSeed });
   });
 
+  // Counts and per-chat totals only: the held-back messages themselves are chat content that never
+  // reached the glasses, and this route is public on a hosted deployment.
   app.get('/api/digest', (_req, res) => {
-    res.json({ ok: true, ...summarizeDigest(digest), items: digest.slice(-50).reverse() });
+    res.json({ ok: true, ...summarizeDigest(digest) });
   });
 
   app.post('/api/signals/inject', requireSession, async (req, res) => {

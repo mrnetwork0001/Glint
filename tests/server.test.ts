@@ -327,6 +327,15 @@ async function liveSignal(h: Harness, over: Partial<IncomingTelegramMessage> = {
 /* ------------------------------ tests ------------------------------------ */
 
 describe('what clients never receive', () => {
+  it('the public digest route gives counts only, never the text of held-back messages', async () => {
+    const h = await startHarness({ telegram: true });
+    h.tg!.port.follow('-1001');
+    expect(await h.glint.ingestTelegramMessage(tgMessage({ messageId: 81, text: 'gm everyone, coffee time' }))).toBe('DIGEST');
+    const body = await fetch(`${h.baseUrl}/api/digest`).then((r) => r.text());
+    expect(body).toContain('"totalCount":1');
+    expect(body).not.toContain('coffee time');
+  });
+
   it('a sender\'s numeric Telegram id is kept on the server: not in /api/signals, the track record or the SSE stream', async () => {
     const h = await startHarness({ telegram: true });
     const s = await liveSignal(h, { messageId: 71, text: 'ETH breaking out, longing now' });
@@ -1010,7 +1019,8 @@ describe('review fixes: device session, draft fingerprint, leverage, hardening',
     const wrong = await api<{ error: string }>(h, 'POST', '/api/execute', { signalId: s.signalId, draftId: 1 }, { Authorization: `Bearer ${'0'.repeat(64)}` });
     expect(wrong.data.error).toBe('PAIRING_SESSION_ACTIVE');
     const close = await api<{ error: string }>(h, 'POST', '/api/positions/close', { coin: 'ETH' }, { Authorization: '' });
-    expect(close.status).toBe(409); // flat in the mock: refused before the gate, nothing sent
+    expect(close.status).toBe(400); // unpaired: refused before the per-coin lock, nothing sent
+    expect(close.data.error).toBe('PAIRING_SESSION_ACTIVE');
     const inject = await api<{ error: string }>(h, 'POST', '/api/signals/inject', { rawText: 'ETH long now' }, { Authorization: '' });
     expect(inject.status).toBe(401);
     const unpair = await api<{ error: string }>(h, 'DELETE', '/api/pair', undefined, { Authorization: '' });
