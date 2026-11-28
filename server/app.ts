@@ -1233,6 +1233,16 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
     return callerHasSession(req) ? pairingSession : unpairedSession();
   }
 
+  /**
+   * The pairing as shown to a caller. With a real Telegram pairing, a caller without the session
+   * token (any visitor of a public deployment) does not see the owner's Telegram user id or the
+   * used code; DEMO pairing is unchanged. `req` omitted = a broadcast to every SSE client.
+   */
+  function pairingView(req?: Request): PairingSession {
+    if (pairingMode() !== 'TELEGRAM' || (req && callerHasSession(req))) return pairingSession;
+    return { ...pairingSession, code: '', telegramUserId: null };
+  }
+
   function requireSession(req: Request, res: Response, next: NextFunction): void {
     if (callerHasSession(req)) return next();
     const sent = Boolean(req.get('authorization'));
@@ -2678,7 +2688,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       },
       limits: { ceilings, effective: effectiveBounds(), orderProtection: deps.settings.get().orderProtection },
       sizing: { byRecord: sizingEnabled(), operatorEnabled: sizeByRecordOperator, baseNotionalUsd: baseNotionalUsd() },
-      pairing: pairingSession,
+      pairing: pairingView(req),
       sessionValid: callerHasSession(req),
       signalCount: signals.length,
       liveSignalCount: signals.filter((s) => s.source === 'LIVE_TELEGRAM').length,
@@ -2697,7 +2707,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       'X-Accel-Buffering': 'no',
     });
     res.write('retry: 3000\n\n');
-    res.write(`event: hello\nid: ${sseSeq}\ndata: ${JSON.stringify({ signalCount: signals.length, pairing: pairingSession, demoMode: demoSeed })}\n\n`);
+    res.write(`event: hello\nid: ${sseSeq}\ndata: ${JSON.stringify({ signalCount: signals.length, pairing: pairingView(req), demoMode: demoSeed })}\n\n`);
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
   });
@@ -2705,7 +2715,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   app.get('/api/signals', async (req, res) => {
     if (req.query.refresh !== '0') await refreshAll();
     syncPairingFromManager();
-    res.json({ ok: true, signals, pairing: pairingSession, executions, digest: summarizeDigest(digest), demoMode: demoSeed });
+    res.json({ ok: true, signals, pairing: pairingView(req), executions, digest: summarizeDigest(digest), demoMode: demoSeed });
   });
 
   app.get('/api/digest', (_req, res) => {
@@ -2751,7 +2761,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
   // ---- pairing ----
   app.get('/api/pair', (req, res) => {
     syncPairingFromManager();
-    res.json({ ok: true, pairing: pairingSession, mode: pairingMode(), sessionValid: callerHasSession(req) });
+    res.json({ ok: true, pairing: pairingView(req), mode: pairingMode(), sessionValid: callerHasSession(req) });
   });
 
   app.post('/api/pair', (req, res) => {
@@ -2766,7 +2776,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
       if (!ownerIds.includes(v.identity.userId)) {
         // Defense in depth: codes are only issued to owners, but never pair anyone else.
         resetPairing();
-        broadcast('pairing', pairingSession);
+        broadcast('pairing', pairingView());
         return res.status(403).json({ ok: false, error: 'PAIRING_USER_NOT_ALLOWED', reason: 'user_not_allowed', message: `Telegram user ${v.identity.userId} is not in GLINT_TELEGRAM_OWNER_IDS` });
       }
       pairingSession = {
@@ -2782,7 +2792,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         hlTestnetAccountAddress: accountAddress ?? '',
       };
       sessionToken = crypto.randomBytes(32).toString('hex');
-      broadcast('pairing', pairingSession);
+      broadcast('pairing', pairingView());
       return res.json({ ok: true, pairing: pairingSession, mode, sessionToken });
     }
     if (mode === 'DEMO_BYPASS') {
@@ -2810,7 +2820,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
         hlTestnetAccountAddress: accountAddress ?? '',
       };
       sessionToken = crypto.randomBytes(32).toString('hex');
-      broadcast('pairing', pairingSession);
+      broadcast('pairing', pairingView());
       return res.json({ ok: true, pairing: pairingSession, mode, sessionToken, warning: 'DEMO pairing: no Telegram bot configured; this session is not bound to a Telegram user.' });
     }
     return res.status(503).json({ ok: false, error: 'TELEGRAM_NOT_CONFIGURED', message: 'Pairing needs TELEGRAM_BOT_TOKEN (send /pair to the bot), or GLINT_DEMO_SEED=1 for the dev-only demo bypass.' });
@@ -2818,7 +2828,7 @@ export function createGlintServer(deps: GlintDeps): GlintServer {
 
   app.delete('/api/pair', requireSession, (_req, res) => {
     resetPairing();
-    broadcast('pairing', pairingSession);
+    broadcast('pairing', pairingView());
     res.json({ ok: true, pairing: pairingSession });
   });
 
