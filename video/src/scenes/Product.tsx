@@ -172,7 +172,7 @@ export const FillScene: React.FC = () => {
       </div>
       <Browser name="explorer_tx" url={`app.hyperliquid-testnet.xyz/explorer/tx/${o.tx.slice(0, 10)}…`} width={760} left={1060} top={200} enter={tFilled + 14} exit={tBot - 16}
         cams={[{ f: 0, rect: { x: 110, y: 60, w: 1100, h: 520 }, z: 1.35 }, { f: 200, rect: { x: 110, y: 140, w: 900, h: 300 }, z: 1.6 }]} light={brand} />
-      <Browser name="c_receipts" url="127.0.0.1:5173/#/receipts · local build" width={760} left={1060} top={200} startFrom={recStart} enter={6} exit={tFilled + 8}
+      <Browser name="c_receipts" url="glint.mrnetwork.tech/app#/receipts" width={760} left={1060} top={200} startFrom={recStart} enter={6} exit={tFilled + 8}
         cams={[{ f: 0, rect: { x: 300, y: 250, w: 700, h: 120 }, z: 2.0 }, { f: 150, rect: { x: 300, y: 260, w: 700, h: 100 }, z: 2.2 }]} light={brand} />
       {/* the end of the owner's clip: the bot's threaded reply with the fill */}
       <Phone clipName="tg-call-and-fill" x={1260} y={110} h={860} p={easeSoft(f, tBot - 10, 20)} light={brand} hold={tBot - 10} startFrom={Math.max(0, (clip("owner_tg-call-and-fill")?.durationFrames ?? 0) - (dur - tBot + 10))} />
@@ -182,7 +182,7 @@ export const FillScene: React.FC = () => {
 
 /** Ask Glint (0G Compute, read-only tools) and a price alert, typed in the console's command box. */
 export const Voice: React.FC = () => {
-  const { f, rel } = useCue("voice");
+  const { f, rel, dur } = useCue("voice");
   const tModel = rel("model");
   const tOne = rel("One");
   const askStart = syncTo("c_ask", "c_ask.answer", tModel + 6);
@@ -201,14 +201,16 @@ export const Voice: React.FC = () => {
           <In at={tOne - 4}><Tag color={C.ink} size={20}>“tell me when ETH hits 1700”</Tag></In>
           <In at={tOne + 8}><div style={{ fontSize: 28, fontWeight: 300, color: C.body }}>Set, then watched every 10 s.</div></In>
         </div>
-        <div style={{ marginTop: 34, fontFamily: mono, fontSize: 14, color: C.muted, lineHeight: 1.6, opacity: ease(f, 20) }}>Typed in the console's command box; the same HUD code as the glasses. The alert was cancelled after filming.</div>
+        <div style={{ marginTop: 34, fontFamily: mono, fontSize: 14, color: C.muted, lineHeight: 1.6, opacity: ease(f, 20) }}>Typed in the console's command box; the same HUD code as the glasses. When it hits, the bot sends a Telegram DM.</div>
       </div>
       <div style={{ opacity: 1 - swap }}>
-        <Browser name="c_ask" url="127.0.0.1:5173/#/ask · local build" width={1100} left={720} top={200} startFrom={askStart} cams={[{ f: 0, rect: DISP, z: 2.8 }]} />
+        <Browser name="c_ask" url="glint.mrnetwork.tech/app#/ask" width={1100} left={720} top={200} startFrom={askStart} cams={[{ f: 0, rect: DISP, z: 2.8 }]} />
       </div>
       <div style={{ opacity: swap }}>
-        <Browser name="c_alert" url="127.0.0.1:5173/#/price-alerts · local build" width={1100} left={720} top={200} startFrom={alertStart} cams={[{ f: 0, rect: DISP, z: 2.8 }]} />
+        <Browser name="c_alert" url="glint.mrnetwork.tech/app#/price-alerts" width={1100} left={720} top={200} startFrom={alertStart} cams={[{ f: 0, rect: DISP, z: 2.8 }]} />
       </div>
+      {/* The alert as it reached the owner: a Telegram DM from the bot (owner clip, live backend). */}
+      <Phone clipName="tg-alert-dm" x={1500} y={300} h={700} rot={3} p={easeSoft(f, tOne + 20, 16)} startFrom={0} hold={tOne + 20} />
     </Fill>
   );
 };
@@ -287,8 +289,8 @@ export const Stack: React.FC = () => {
     { id: "telegram", label: "Telegram", role: "calls in · threaded replies · /record", at: cue("Telegram") },
     { id: "hyperliquid", label: "Hyperliquid™", role: "testnet orders · prices · funding", at: cue("Hyperliquid") },
     { id: "polymarket", label: "Polymarket", role: "live odds · paper trades", at: cue("Polymarket") },
-    { id: "trust", label: "Trust Wallet", role: "4 chains · links you sign", at: cue("Trust") },
-    { id: "ton", label: "TON", role: "payment links", at: cue("TON") },
+    { id: "trust", label: "Trust Wallet", role: "4 chains · read-only balances", at: cue("Trust") },
+    { id: "ton", label: "TON", role: "paper payments", at: cue("TON") },
     { id: "zerog", label: "0G Compute", role: "assistant · read-only tools", at: cue("0G") },
   ];
   const tOrders = cue("Orders");
@@ -316,7 +318,7 @@ export const Stack: React.FC = () => {
         Also, named only: Claude by Anthropic, Groq and OpenAI Whisper (assistant and speech fallbacks).
       </div>
       <div style={{ position: "absolute", left: 120, top: 660, display: "flex", gap: 18 }}>
-        {[["Hyperliquid testnet", "orders"], ["Polymarket paper", "bets"], ["Links you sign", "payments"]].map(([a, b], i) => (
+        {[["Hyperliquid testnet", "orders"], ["Polymarket paper", "bets"], ["Paper", "payments"]].map(([a, b], i) => (
           <In key={a} at={tOrders - 4 + i * 10}><div style={{ padding: "18px 26px", boxShadow: `0 0 0 1px ${C.warning}`, borderRadius: 2 }}><div style={{ fontFamily: mono, fontSize: 14, letterSpacing: "0.12em", color: C.warning, textTransform: "uppercase" }}>{b}</div><div style={{ marginTop: 6, fontSize: 32, letterSpacing: "-0.02em" }}>{a}</div></div></In>
         ))}
       </div>
@@ -384,8 +386,9 @@ export const Close: React.FC = () => {
           <Logo id="even" h={20} /><Logo id="tvm" h={24} /><Logo id="daos" h={26} />
         </div>
         <div style={{ position: "absolute", left: 0, right: 0, top: 760, textAlign: "center", fontFamily: mono, fontSize: 24, color: C.ink, opacity: ease(f, tIs + 34) }}>
-          github.com/mrnetwork0001/Glint
-          <div style={{ marginTop: 14, fontSize: 17, color: C.muted }}>local build · Hyperliquid testnet and paper only · not financial advice</div>
+          <span style={{ fontSize: 34, letterSpacing: "-0.01em" }}>glint.mrnetwork.tech</span>
+          <div style={{ marginTop: 12, fontSize: 20, color: C.muted }}>github.com/mrnetwork0001/Glint</div>
+          <div style={{ marginTop: 10, fontSize: 17, color: C.faint }}>Hyperliquid testnet and paper only · not financial advice</div>
         </div>
       </AbsoluteFill>
     </Fill>

@@ -58,7 +58,7 @@ export const Open: React.FC = () => {
           <Head size={92} style={{ color: C.muted }}><Words text="a call lands." at={tLands - 6} every={4} accent={{ "lands.": C.accent }} /></Head>
         </div>
         <CallCard x={140} y={560} w={860} p={card} />
-        <Phone clipName="tg-call-and-fill" x={hw(look) ? 1360 : 1220} y={hw(look) ? 230 : 110} h={hw(look) ? 720 : 860} p={easeSoft(f, 2, 26)} rot={hw(look) ? -4 : 0} />
+        <Phone clipName="tg-call-and-fill" stopAt={30} x={hw(look) ? 1360 : 1220} y={hw(look) ? 230 : 110} h={hw(look) ? 720 : 860} p={easeSoft(f, 2, 26)} rot={hw(look) ? -4 : 0} />
       </div>
     </Fill>
   );
@@ -153,7 +153,7 @@ export const Glance: React.FC = () => {
     return (
       <Fill bg="#050504">
         <AbsoluteFill style={{ background: "radial-gradient(55% 50% at 50% 45%, rgba(241,236,225,0.09), transparent 70%)" }} />
-        <LensComposite name="g_eth" cx={interpolate(focus, [0, 1], [960, 1060])} cy={interpolate(focus, [0, 1], [470, 560])} size={size} focus={focus} startFrom={start} on={easeSoft(f, syncAt - 8, 14)} both sweep={interpolate(f, [syncAt - 20, syncAt + 10], [0, 1], clamp)} art={artOf(look)} />
+        <LensComposite name="g_eth" cx={interpolate(focus, [0, 1], [960, 1060])} cy={interpolate(focus, [0, 1], [470, 560])} size={size} focus={focus} startFrom={start} on={easeSoft(f, syncAt - 8, 14)} both sweep={interpolate(f, [syncAt - 20, syncAt + 10], [0, 1], clamp)} art={artOf(look)} view="open" />
         <div style={{ position: "absolute", left: 140, top: 110 }}><In at={4}><Eyebrow>{look === "C" ? "Even Realities G2" : "G2"} · 576 × 288 per eye · Glint's real display, simulator capture</Eyebrow></In></div>
         <div style={{ position: "absolute", left: 120, top: 150, display: "flex", gap: 14, opacity: ease(f, tEv - 10, 12) }}>
           {labels.map(([t, , at]) => (

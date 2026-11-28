@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(fileURLToPath(import.meta.url), "../..");
 const FPS = 30, MAX = +(process.env.MAX || 4230); // 2:21 target (2:20 for X), hard ceiling 3:00
-const END_HOLD = { close: 100, turn: 36, open: 20, fill: 30, stack: 24 }; // min frames after last word, per scene
+const END_HOLD = { close: 100, turn: 36, open: 20, fill: 30, stack: 24, voice: 200 }; // min frames after last word, per scene
 const TRIM_ORDER = ["voice", "wallet", "group", "act", "record", "glance", "stack", "unique", "problem", "open"];
 // Words the voice is given phonetically (script.json `say`) are shown as written.
 const DISPLAY = { hyperliquid: "Hyperliquid", polymarket: "Polymarket", ton: "TON", zerog: "0G" };
