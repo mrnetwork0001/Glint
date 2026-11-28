@@ -26,6 +26,7 @@ import {
   telegramHandleOf,
   type TelegramIdentity,
 } from './pairing.ts';
+import https from 'node:https';
 import { parseAllowedUserIds } from './init_data.ts';
 import {
   formatCallerRecord,
@@ -307,6 +308,49 @@ export function normalizeMessage(msg: TgMessage): IncomingTelegramMessage | null
   };
 }
 
+/**
+ * Sends one Bot API request on a fresh TLS connection (no keep-alive reuse).
+ *
+ * Why: the long poll keeps its own connection busy, so connections used for occasional sends sit
+ * idle for minutes. Some home routers and NATs drop idle TCP connections without telling either
+ * side; when fetch later reuses such a socket the request hangs until our timeout and the message
+ * is never sent (seen live: "sendMessage failed: timeout" after a few idle minutes, then success on
+ * the next try). A fresh connection per send costs one TLS handshake (about 100 ms) and cannot be
+ * stale. The long poll still uses the global fetch.
+ */
+export const freshConnectionFetch: FetchLike = (input, init) =>
+  new Promise<Response>((resolve, reject) => {
+    const url = new URL(String(input));
+    const signal = init?.signal ?? undefined;
+    if (signal?.aborted) {
+      reject(new DOMException('aborted', 'AbortError'));
+      return;
+    }
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers).forEach((v, k) => {
+      headers[k] = v;
+    });
+    const body = typeof init?.body === 'string' ? init.body : '';
+    headers['content-length'] = String(Buffer.byteLength(body));
+    const req = https.request(
+      { protocol: url.protocol, hostname: url.hostname, port: url.port || 443, path: url.pathname + url.search, method: init?.method ?? 'GET', headers, agent: false },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => resolve(new Response(Buffer.concat(chunks), { status: res.statusCode ?? 0 })));
+        res.on('error', reject);
+      },
+    );
+    const onAbort = () => req.destroy(new DOMException('aborted', 'AbortError'));
+    signal?.addEventListener('abort', onAbort, { once: true });
+    req.on('error', (err) => {
+      signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+    req.on('close', () => signal?.removeEventListener('abort', onAbort));
+    req.end(body);
+  });
+
 const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -346,6 +390,8 @@ export class TelegramBot {
   private readonly token: string;
   private readonly apiBase: string;
   private readonly fetchImpl: FetchLike;
+  /** Used for every method except getUpdates (see freshConnectionFetch). */
+  private readonly sendFetchImpl: FetchLike;
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly now: () => number;
   private readonly opts: TelegramBotOptions;
@@ -365,6 +411,7 @@ export class TelegramBot {
     this.token = opts.token.trim();
     this.apiBase = (opts.apiBase ?? 'https://api.telegram.org').replace(/\/+$/, '');
     this.fetchImpl = opts.fetchImpl ?? ((input, init) => fetch(input, init));
+    this.sendFetchImpl = opts.fetchImpl ?? freshConnectionFetch;
     this.sleep = opts.sleep ?? defaultSleep;
     this.now = opts.now ?? Date.now;
     this.pairing = opts.pairing ?? new PairingManager();
@@ -433,7 +480,8 @@ export class TelegramBot {
     try {
       let res: Response;
       try {
-        res = await this.fetchImpl(`${this.apiBase}/bot${this.token}/${method}`, {
+        const doFetch = method === 'getUpdates' ? this.fetchImpl : this.sendFetchImpl;
+        res = await doFetch(`${this.apiBase}/bot${this.token}/${method}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(params),

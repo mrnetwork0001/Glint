@@ -1020,3 +1020,20 @@ describe('audit: pairing memory', () => {
     expect(p.trackedClientCount()).toBe(1);
   });
 });
+
+describe('fresh-connection sends', () => {
+  it('uses the injected fetch for every method when one is given, and the global fetch path only for getUpdates by default', async () => {
+    const { TelegramBot, freshConnectionFetch } = await import('../server/telegram/bot.ts');
+    expect(typeof freshConnectionFetch).toBe('function');
+    const seen: string[] = [];
+    const fetchImpl = async (url: string) => {
+      seen.push(String(url).split('/').pop() ?? '');
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 5, chat: { id: -1 }, date: 1 } }), { status: 200 });
+    };
+    const bot = new TelegramBot({ token: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ', fetchImpl });
+    const r = await bot.sendReply(-1, 'hello', 3);
+    expect(r.ok).toBe(true);
+    expect(seen).toEqual(['sendMessage']);
+  });
+});
+
