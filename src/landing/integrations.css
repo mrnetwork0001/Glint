@@ -1,0 +1,326 @@
+/*
+ * Glint landing: "Integrations and hosts" section (#integrations).
+ *
+ * Logos live in landing/logos/ (sources and terms in landing/logos/SOURCES.md).
+ * Each monochrome logo is drawn as a CSS mask filled with white, the official
+ * one-colour version every one of these brands publishes, dimmed at rest and
+ * at full strength (or in the brand's own single colour, where the brand
+ * publishes one) on hover and keyboard focus. Trust Wallet asks for no colour
+ * changes, so its shield is shown as an image in its own colours.
+ * Groq, Anthropic (Claude) and OpenAI require permission to use their logos,
+ * so they are named in type only.
+ *
+ * Motion: cells and hairlines reveal once as the section enters
+ * (src/landing/integrations.ts adds .int--armed, then .int--in). Without the
+ * script, or with reduced motion, everything is simply visible.
+ */
+
+.int__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.int__cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--cell-pad);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  transition: background-color var(--duration-base) var(--ease-out);
+}
+
+.int__cell--wide {
+  grid-column: span 2;
+}
+
+.int__cell:hover,
+.int__cell:focus-within {
+  background: var(--surface-raised);
+}
+
+/* Name row: logo then the name, on one baseline. */
+.int__name {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2rem;
+  margin-top: 1.25rem;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-regular);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+}
+
+.int__name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* The whole cell is the hit area of its one link. */
+.int__name a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.int__name a:focus-visible {
+  outline: none;
+}
+
+.int__cell:has(a:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.int__name small {
+  font-size: inherit;
+  color: var(--text-muted);
+}
+
+.int__role {
+  margin-top: 0.6rem;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--text-body);
+  text-wrap: pretty;
+}
+
+/* ---- Logos --------------------------------------------------------------- */
+
+.int__logo {
+  --h: 1.5rem;             /* optical height, tuned per mark below */
+  --brand: #fff;           /* colour on hover / focus */
+  flex: none;
+  display: block;
+  width: calc(var(--h) * var(--ar, 1));
+  height: var(--h);
+  background-color: #fff;
+  opacity: 0.6;
+  -webkit-mask: var(--src) center / contain no-repeat;
+  mask: var(--src) center / contain no-repeat;
+  transition: opacity var(--duration-base) var(--ease-out),
+    background-color var(--duration-base) var(--ease-out);
+}
+
+.int__cell:hover .int__logo,
+.int__cell:focus-within .int__logo,
+.int__host:hover .int__logo,
+.int__chain:hover .int__logo {
+  opacity: 1;
+  background-color: var(--brand);
+}
+
+/* Shown in its own colours: no mask. */
+.int__logo--image {
+  background: var(--src) center / contain no-repeat;
+  -webkit-mask: none;
+  mask: none;
+  opacity: 0.85;
+}
+
+.int__cell:hover .int__logo--image,
+.int__cell:focus-within .int__logo--image {
+  background: var(--src) center / contain no-repeat;
+}
+
+/* Marks. --ar is the viewBox aspect ratio; --h evens out visual weight. */
+.int__logo--even { --src: url('../../landing/logos/even-realities-mark.svg'); --ar: 1.203; --h: 1.25rem; }
+.int__logo--telegram { --src: url('../../landing/logos/telegram.svg'); --h: 1.625rem; --brand: #26a5e4; }
+.int__logo--hyperliquid { --src: url('../../landing/logos/hyperliquid.svg'); --ar: 1.354; --h: 1.25rem; --brand: #97fce4; }
+.int__logo--polymarket { --src: url('../../landing/logos/polymarket.svg'); --ar: 0.831; --h: 1.5rem; --brand: #2e5cff; }
+.int__logo--ton { --src: url('../../landing/logos/ton.svg'); --h: 1.625rem; --brand: #0098ea; }
+.int__logo--trust { --src: url('../../landing/logos/trust-wallet.svg'); --ar: 0.907; --h: 1.625rem; }
+.int__logo--0g { --src: url('../../landing/logos/0g.svg'); --ar: 2.033; --h: 1.125rem; --brand: #b75fff; }
+
+/* Chains read for Trust Wallet (smaller). */
+.int__logo--eth { --src: url('../../landing/logos/ethereum.svg'); --h: 1.25rem; }
+.int__logo--arb { --src: url('../../landing/logos/arbitrum.svg'); --ar: 0.887; --h: 1.125rem; }
+.int__logo--base { --src: url('../../landing/logos/base.svg'); --h: 0.875rem; --brand: #0000ff; }
+.int__logo--bnb { --src: url('../../landing/logos/bnb-chain.svg'); --h: 1.125rem; --brand: #f0b90b; }
+
+/* Hosts: full lockups. */
+.int__logo--even-lockup { --src: url('../../landing/logos/even-realities.svg'); --ar: 9.588; --h: 1rem; }
+.int__logo--tvm { --src: url('../../landing/logos/tvm-ventures.svg'); --ar: 7.05; --h: 1.25rem; }
+.int__logo--daos { --src: url('../../landing/logos/daos-hub.svg'); --ar: 5.155; --h: 1.4rem; }
+
+/* ---- Chains strip (spans the grid) --------------------------------------- */
+
+.int__chains {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 2.5rem;
+  padding: 1.125rem var(--cell-pad);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.int__chains .cell__n {
+  min-height: 0;
+  margin-right: auto;
+}
+
+.int__chain-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 2rem;
+}
+
+.int__chain {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: var(--text-sm);
+  color: var(--text-body);
+}
+
+/* ---- Hosts ---------------------------------------------------------------- */
+
+.int__hosts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  margin-top: clamp(2.5rem, 1.5rem + 2.4vw, 3.5rem);
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.int__hosts-label {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 1.5rem var(--cell-pad);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.int__hosts-label p:last-child {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-body);
+}
+
+.int__host-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.int__host {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 6.5rem;
+  padding: 1.5rem var(--cell-pad);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.int__note {
+  margin-top: 1rem;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.sr-only-int {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- Layout ---------------------------------------------------------------- */
+
+@media (max-width: 1000px) {
+  .int__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .int__cell--wide {
+    grid-column: span 1;
+  }
+
+  .int__hosts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .int__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .int__chains {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .int__host-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .int__host {
+    justify-content: flex-start;
+    min-height: 4.5rem;
+  }
+}
+
+/* ---- Motion: reveal along the hairline grid ----------------------------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .int--armed .int__cell,
+  .int--armed .int__chains,
+  .int--armed .int__hosts-label,
+  .int--armed .int__host {
+    opacity: 0;
+    transform: translateY(0.5rem);
+    transition: opacity 600ms var(--ease-out), transform 600ms var(--ease-out),
+      background-color var(--duration-base) var(--ease-out);
+    transition-delay: calc(var(--i, 0) * 70ms);
+  }
+
+  /* A hairline draws across the top of each cell as it arrives. */
+  .int--armed .int__cell::before,
+  .int--armed .int__host::before {
+    content: '';
+    position: absolute;
+    top: -1px;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--line-bright);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 700ms var(--ease-out), opacity 900ms var(--ease-out);
+    transition-delay: calc(var(--i, 0) * 70ms);
+  }
+
+  .int__host {
+    position: relative;
+  }
+
+  .int--in .int__cell,
+  .int--in .int__chains,
+  .int--in .int__hosts-label,
+  .int--in .int__host {
+    opacity: 1;
+    transform: none;
+  }
+
+  .int--in .int__cell::before,
+  .int--in .int__host::before {
+    transform: scaleX(1);
+    opacity: 0;
+    transition-delay: calc(var(--i, 0) * 70ms), calc(var(--i, 0) * 70ms + 500ms);
+  }
+}
