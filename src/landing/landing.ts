@@ -500,6 +500,7 @@ function initNav(): void {
  * from the left. It closes on the backdrop, Esc, the Close button, after a link is followed and when
  * the window grows past 1000 px. Focus moves into the drawer and stays there while it is open, and
  * returns to the burger when it closes (after a link it stays with the section the link went to).
+ * The burger is hidden while the drawer is open, so the drawer's Close button is the one close control.
  */
 function initMenu(): void {
   const burger = document.getElementById('burger');

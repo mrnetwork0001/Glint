@@ -166,12 +166,27 @@ function initLive(host: HTMLElement): void {
     patchHero(host, tick);
   }
 
+  // Exactly one poll loop: a request in flight is never doubled, and a new timer always replaces
+  // the pending one (tab switches while a fetch is running used to start a second loop).
   let timer = 0;
   let fails = 0;
+  let inFlight = false;
+  function schedule(ms: number): void {
+    clearTimeout(timer);
+    timer = 0;
+    if (!document.hidden) timer = window.setTimeout(poll, ms);
+  }
   async function poll(): Promise<void> {
     clearTimeout(timer);
-    if (document.hidden) return;
-    const q = await fetchQuote();
+    timer = 0;
+    if (document.hidden || inFlight) return;
+    inFlight = true;
+    let q: Quote | null = null;
+    try {
+      q = await fetchQuote();
+    } finally {
+      inFlight = false;
+    }
     fetched = true;
     if (q) {
       fails = 0;
@@ -180,14 +195,18 @@ function initLive(host: HTMLElement): void {
       quote = null;
     }
     render(true);
-    timer = window.setTimeout(poll, POLL_MS);
+    schedule(POLL_MS);
   }
 
   document.addEventListener('visibilitychange', () => {
-    clearTimeout(timer);
-    if (document.hidden) return;
+    if (document.hidden) {
+      clearTimeout(timer);
+      timer = 0;
+      return;
+    }
+    if (inFlight) return; // the request on its way schedules the next one
     const age = quote ? Date.now() - quote.at : Infinity;
-    timer = window.setTimeout(poll, Math.max(0, POLL_MS - age));
+    schedule(Math.max(0, POLL_MS - age));
   });
 
   // Re-apply after every frame render (the cycler rewrites the lines).

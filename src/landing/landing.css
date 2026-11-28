@@ -1988,16 +1988,10 @@ svg {
       opacity var(--duration-fast);
   }
 
-  .burger.is-open span:nth-child(1) {
-    transform: translateY(6.5px) rotate(45deg);
-  }
-
-  .burger.is-open span:nth-child(2) {
-    opacity: 0;
-  }
-
-  .burger.is-open span:nth-child(3) {
-    transform: translateY(-6.5px) rotate(-45deg);
+  /* One close control at a time: while the drawer is open its own Close button is the only one.
+     The burger would otherwise show through the backdrop next to it. */
+  .burger.is-open {
+    visibility: hidden;
   }
 
   .mnav-backdrop {
