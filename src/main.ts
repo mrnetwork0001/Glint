@@ -46,6 +46,7 @@ import { secondOpinionForSignal } from './domain/second_opinion.ts';
 import { LIQ_METER } from './domain/wallet_view.ts';
 import { isHlTestnetExplorerUrl } from './miniapp/api_types.ts';
 import { icon } from './app/icons.ts';
+import { hyperliquidError, polymarketStatus } from './app/service_status.ts';
 import { PHONE_QUERY, startRouter, viewHref, type Router, type ViewId } from './app/router.ts';
 import { MARK, brandHtml, moreRowsHtml, mountSidebar, navMeta, rowHtml, setNavState, sidebarHtml, tabbarHtml, type NavCounts } from './app/sidebar.ts';
 import type { ExecutionReceipt, HydratedSignal, PairingSession, SafetyCheckItem, SmartDraft } from './types/glint.ts';
@@ -2731,6 +2732,8 @@ function serviceItems(): ServiceItem[] | null {
     recipientConfigured?: boolean;
     recipientError?: string | null;
   };
+  const hlError = hyperliquidError(hl);
+  const poly = polymarketStatus(pm);
   const usesModel = assistant.provider === 'CLAUDE' || assistant.provider === 'GROQ' || assistant.provider === 'ZEROG';
   const env = (name: string) => `<code>${name}</code>`;
   return [
@@ -2746,17 +2749,25 @@ function serviceItems(): ServiceItem[] | null {
     },
     {
       name: 'Hyperliquid testnet',
-      dot: hl.lastError ? 'bad' : hl.tradingConfigured && hl.marketDataLive ? 'ok' : hl.tradingConfigured || hl.marketDataLive ? 'warn' : 'idle',
+      dot: hlError ? 'bad' : hl.tradingConfigured && hl.marketDataLive ? 'ok' : hl.tradingConfigured || hl.marketDataLive ? 'warn' : 'idle',
       state: hl.tradingConfigured ? 'Trading on' : 'Trading off',
       detail: `Trading ${hl.tradingConfigured ? '<span class="ok">set up</span>' : '<span class="warn">not set up</span>'} · account ${
         hl.accountAddress ? `<span class="mono">${esc(String(hl.accountAddress).slice(0, 10))}…</span>` : 'none'
-      } · prices ${hl.marketDataLive ? '<span class="ok">live</span>' : '<span class="warn">stale</span>'}${hl.lastError ? ` · <span class="err">${esc(hl.lastError)}</span>` : ''}`,
+      } · prices ${hl.marketDataLive ? '<span class="ok">live</span>' : '<span class="warn">stale</span>'}${hlError ? ` · <span class="err">${esc(hlError)}</span>` : ''}`,
     },
     {
       name: 'Polymarket',
-      dot: pm.lastError ? 'bad' : pm.live ? 'ok' : 'warn',
-      state: pm.live ? 'Live odds' : 'Odds not live',
-      detail: `Odds ${pm.live ? '<span class="ok">live</span>' : '<span class="warn">not live</span>'}. Read only: bets are paper trades.${pm.lastError ? ` <span class="err">${esc(pm.lastError)}</span>` : ''}`,
+      dot: poly.dot,
+      state: poly.state,
+      detail: `${
+        poly.kind === 'LIVE'
+          ? 'Odds <span class="ok">live</span>.'
+          : poly.kind === 'IDLE'
+            ? `Odds <span class="ok">idle</span>: nothing asked for them lately.${poly.lastOk ? ` Last good read ${esc(poly.lastOk)}.` : ''}`
+            : poly.kind === 'ERROR'
+              ? 'Odds <span class="err">unavailable</span>.'
+              : 'Odds <span class="warn">not live</span>.'
+      } Read only: bets are paper trades.${poly.error ? ` <span class="err">${esc(poly.error)}</span>` : ''}`,
     },
     {
       name: 'Speech-to-text',
@@ -2946,6 +2957,13 @@ async function loadSignals(): Promise<boolean> {
   return true;
 }
 
+/** One poll of the fallback loop: the cards, then the guardian alerts. True when the backend answered. */
+async function pollWhileStreamDown(): Promise<boolean> {
+  const ok = await loadSignals().catch(() => false);
+  if (ok) await loadGuardian().catch(() => undefined);
+  return ok;
+}
+
 async function loadHealth(probe = false): Promise<void> {
   const r = await api.health(probe);
   if (r.ok && r.data) {
@@ -3006,9 +3024,12 @@ async function loadAlerts(): Promise<void> {
 function onStreamEvent(event: string, data: unknown): void {
   switch (event) {
     case 'hello':
-      // (Re)connected: resync anything missed while the stream was down.
+      // (Re)connected: resync anything missed while the stream was down: cards, guardian alerts,
+      // price alerts and call results (the HUD drops the ones it has already shown).
       void loadSignals();
+      void loadGuardian();
       void loadAlerts();
+      void loadOutcomes();
       break;
     case 'signal':
       void hud.pushSignal(data as HydratedSignal);
@@ -3325,7 +3346,8 @@ async function bootstrap(): Promise<void> {
       renderStatus(lastSnap);
       refreshChrome();
     },
-    poll: loadSignals,
+    // Polling fallback while the stream is down: guardian alerts too, they are the urgent ones.
+    poll: pollWhileStreamDown,
   });
   setInterval(() => void loadHealth(), 20_000);
   setInterval(() => {
