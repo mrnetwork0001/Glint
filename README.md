@@ -1,5 +1,7 @@
 # Glint
 
+> See whether the person posting a trade call is any good, on your glasses, before you tap.
+
 **Glint shows a trade call from your Telegram group on Even Realities G2 glasses, with one line that says whether the person who posted it has been any good, before you tap.**
 
 Glint follows the Telegram groups you choose. Every call with a coin and a direction is graded 4 hours later against Hyperliquid prices, so each sender builds a record. When a new call arrives, the glasses show three lines: an evidence line built from the caller's record, Hyperliquid funding, Polymarket odds, the 24-hour move and your own position (`EVIDENCE FOR`, `LEANS FOR`, `MIXED`, `EVIDENCE AGAINST` or `NO DATA`), then the message, then the live price. One tap or one spoken sentence turns it into a Hyperliquid **testnet** order, a Polymarket **paper** trade, a wallet payment link you sign yourself, or a threaded Telegram reply, behind 9 server-side checks and a 3-second undo. Everything is measured by one idea: **is this caller any good, shown in one line before the wearer acts.**

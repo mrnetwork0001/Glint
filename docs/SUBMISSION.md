@@ -8,11 +8,9 @@ Ready to paste. Replace the placeholders in the links block before submitting. E
 
 Glint
 
-## Tagline (pick one, each under 100 characters)
+## Tagline
 
-1. See whether the person posting a trade call is any good, on your glasses, before you tap.
-2. Telegram trade calls on Even G2 glasses, with the caller's graded record in one line.
-3. One evidence line on your glasses before you act on a stranger's trade call.
+See whether the person posting a trade call is any good, on your glasses, before you tap.
 
 ---
 
