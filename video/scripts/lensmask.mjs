@@ -11,7 +11,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
-const SRC = join(ROOT, "public/brand/even/g2-front.png");
+// VIEW=front (default, g2-front.png -> g2-front-lens-*.png, data/lens.json) or
+// VIEW=tq (g2-three-quarter.png -> g2-tq-lens-*.png, data/lens-tq.json). "l" is always image-left.
+const VIEW = process.env.VIEW || "front";
+const SRCNAME = VIEW === "tq" ? "g2-three-quarter.png" : "g2-front.png";
+const SRC = join(ROOT, "public/brand/even", SRCNAME);
 const N = 1250; // work at half resolution
 const INSET = +(process.env.INSET || 5); // px at half resolution (10 px on the 2500 render)
 
@@ -46,15 +50,32 @@ for (let i = 0; i < N * N; i++) {
   }
   sizes.push(n);
 }
+let _groups;
+function groups() {
+  if (_groups) return _groups;
+  const minSize = 2000, cx = new Float64Array(sizes.length);
+  for (let i = 0; i < N * N; i++) if (label[i]) cx[label[i]] += i % N;
+  const big = [];
+  for (let id = 1; id < sizes.length; id++) if (sizes[id] > minSize) big.push({ id, n: sizes[id], x: cx[id] / sizes[id] });
+  big.sort((a, b) => b.n - a.n);
+  const two = big.slice(0, 2).sort((a, b) => a.x - b.x);
+  const assign = new Map();
+  for (const b of big) assign.set(b.id, Math.abs(b.x - two[0].x) <= Math.abs(b.x - two[1].x) ? two[0].id : two[1].id);
+  _groups = Object.assign(two, { assign });
+  return _groups;
+}
 const lensOf = (side) => {
   // all enclosed regions whose pixels lie in this half and that are big (the arms split a lens in two)
+  // Big enclosed regions, grouped into two lenses: the two largest are the seeds (sorted by x),
+  // every other big region joins the seed whose centroid is nearest (the arms split a lens).
   const keep = new Set();
-  const minSize = 2000;
-  for (let id = 1; id < sizes.length; id++) if (sizes[id] > minSize) keep.add(id);
+  const seeds = groups();
+  const mine = seeds[side === "l" ? 0 : 1];
+  for (const [id, g] of seeds.assign) if (g === mine.id) keep.add(id);
   const m = new Uint8Array(N * N);
   for (let y = 0; y < N; y++) {
     let lo = -1, hi = -1;
-    for (let x = side === "l" ? 0 : N / 2; x < (side === "l" ? N / 2 : N); x++) {
+    for (let x = 0; x < N; x++) {
       if (keep.has(label[y * N + x])) { if (lo < 0) lo = x; hi = x; }
     }
     if (lo >= 0) for (let x = lo; x <= hi; x++) m[y * N + x] = 255;
@@ -95,9 +116,9 @@ const out = {};
 for (const side of ["l", "r"]) {
   const { mask, box } = lensOf(side);
   const pgm = Buffer.concat([Buffer.from(`P5\n${N} ${N}\n255\n`), Buffer.from(mask)]);
-  const file = join(ROOT, `public/brand/even/g2-front-lens-${side}.png`);
+  const file = join(ROOT, `public/brand/even/g2-${VIEW}-lens-${side}.png`);
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "pgm_pipe", "-i", "-", file], { input: pgm });
   out[side] = box;
   console.log(side, box);
 }
-writeFileSync(join(ROOT, "data/lens.json"), JSON.stringify({ source: "public/brand/even/g2-front.png (2500x2500)", insetPx: INSET * 2, ...out }, null, 1));
+writeFileSync(join(ROOT, VIEW === "tq" ? "data/lens-tq.json" : "data/lens.json"), JSON.stringify({ source: `public/brand/even/${SRCNAME} (2500x2500)`, insetPx: INSET * 2, ...out }, null, 1));

@@ -8,6 +8,7 @@ All files were downloaded unmodified, byte for byte, from Even Realities' own CD
 | g2-front-rectangular.png | https://cdn.shopify.com/s/files/1/0600/4513/1891/files/even-g2-b-smart-glasses-front-view-closed-grey.png | https://www.evenrealities.com/smart-glasses | 2026-11-28 | 2500x2500, RGBA | Even G2 "B" (rectangular frame), grey, straight-on front, folded. Transparent background. |
 | g2-three-quarter.png | https://cdn.shopify.com/s/files/1/0600/4513/1891/files/even-g2-a-smart-glasses-three-quarter-view-grey.png | https://www.evenrealities.com/smart-glasses | 2026-11-28 | 2500x2500, RGBA | G2 A (round), grey, three-quarter view, temples open. Transparent background. |
 | g2-three-quarter-rectangular.png | https://cdn.shopify.com/s/files/1/0600/4513/1891/files/even-g2-b-smart-glasses-three-quarter-view-grey.png | https://www.evenrealities.com/smart-glasses | 2026-11-28 | 2500x2500, RGBA | G2 B (rectangular), grey, three-quarter view, temples open. Transparent background. |
+| g2-side.png | https://cdn.shopify.com/s/files/1/0600/4513/1891/files/even-g2-a-smart-glasses-side-view-grey.png | https://www.evenrealities.com/smart-glasses (same store URL pattern) | 2026-11-28 | 2500x2500, palette PNG with transparency | G2 A (round), grey, side view, temples open. Used as the middle frame of the film's unfold. |
 | g2-front-studio.jpg | https://cdn.sanity.io/images/wfyhg2qw/production/61c07b2f89213df371a996bb67a9e53ecd321470-2190x2190.jpg | https://www.evenrealities.com/smart-glasses | 2026-11-28 | 2190x2190 | The same G2 A front render on a flat light-grey (~#F5F5F5) studio background. |
 | g2-hud-render.jpg | https://cdn.sanity.io/images/wfyhg2qw/production/38fdd46626bc7cf662d0bb303eac2a3092b1e53a-2760x1553.jpg | https://www.evenrealities.com/smart-glasses | 2026-11-28 | 2760x1553 | Official marketing render: G2 floating at three-quarter angle with an R1 ring, a green HUD (clock 09:41, calendar card) floating beside it, on a grey-to-dark gradient. |
 | g2-worn-1.jpg | https://cdn.sanity.io/images/wfyhg2qw/production/323ffb7ee7c3e06b49e76cd8adfa014b8bb7631d-2022x2000.jpg | https://www.evenrealities.com/smart-glasses | 2026-11-28 | 2022x2000 | Lifestyle photo: a smiling man wearing G2 (round, black) in a meeting, with a brick wall and window behind him. Near-frontal face. Muted, desaturated grade. |
@@ -34,6 +35,10 @@ These were measured from the alpha channel. Each lens opening is a fully transpa
 - Image-left lens bbox: x=439, y=1039, w=687, h=501
 - Image-right lens bbox: x=1396, y=1039, w=687, h=501
 - Clear area below the temple band: left x=479, y=1163, w=647, h=377; right x=1396, y=1163, w=648, h=377
+
+## Derived masks (not Even files)
+
+`g2-front-lens-*.png` and `g2-tq-lens-*.png` are lens-opening masks traced by `scripts/lensmask.mjs` from the alpha channel of `g2-front.png` and `g2-three-quarter.png` (`VIEW=tq`); the renders themselves are not modified. Boxes: `data/lens.json`, `data/lens-tq.json`.
 
 ## Press kit / media kit
 

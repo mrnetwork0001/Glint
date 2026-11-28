@@ -1,0 +1,16 @@
+{
+ "source": "public/brand/even/g2-three-quarter.png (2500x2500)",
+ "insetPx": 10,
+ "l": {
+  "x": 990,
+  "y": 810,
+  "w": 490,
+  "h": 502
+ },
+ "r": {
+  "x": 1760,
+  "y": 914,
+  "w": 440,
+  "h": 492
+ }
+}
