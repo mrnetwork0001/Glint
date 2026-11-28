@@ -149,7 +149,7 @@ The glasses microphone sends 16 kHz, 16-bit mono PCM (`bridge.audioControl`, `au
 - **Hyperliquid entry:** one `order` action with the IOC entry and the TP and SL triggers in grouping `normalTpsl`, signed by the agent key, isolated margin. Order ids come from the exchange; a transaction hash is reported only when it is read back from the account's fills (`userFillsByTime`). A definitive rejection frees the replay key so it can be retried; an unknown outcome (`HL_REQUEST_FAILED`) does not.
 - **Protection failed:** see the README's failure diagram. When the coin was flat before and the exchange reported the filled size, the auto-close is reduce-only for exactly that size and cancels no other trigger (`closePosition` with `size` and `cancelTriggers: false`). `PROTECTION_FAILED_CLOSED` when it filled, `PROTECTION_FAILED` with a warning otherwise (also when the filled size is unknown).
 - **Polymarket paper:** refused with `409 POLYMARKET_UNAVAILABLE` without live odds, else logged as `PAPER_LOGGED` with the question, side, price and URL.
-- **Trust Wallet and TON:** build the link again from the confirmed payment, DM it to the paired owner, status `LINK_READY`. A recipient taken from the message (not configured) or an assumed chain adds a warning to the receipt.
+- **Trust Wallet and TON:** paper by default: the confirmed payment is checked and logged with status `PAPER_LOGGED`, no link is built or sent, and the draft, the gate and the group reply say paper (`paper: true` on the payment context). With `GLINT_PAYMENT_LINKS=live`: build the link again from the confirmed payment, DM it to the paired owner, status `LINK_READY`. A recipient taken from the message (not configured) or an assumed chain adds a warning to the receipt.
 - **Reply:** a threaded Telegram reply on the original message, only for real Telegram cards. A reply-only draft that cannot be delivered returns `502 TELEGRAM_REPLY_FAILED`.
 
 ## 7. Assistant
@@ -252,14 +252,14 @@ Every store re-validates its file on load; a broken file means an empty store an
 
 ## 13. Tests
 
-`npx vitest run` on 2026-11-28: 24 files, 1031 tests, 1030 passed, 1 skipped (`HL_LIVE=1` opt-in read against the live testnet). Every external call is mocked: Telegram, Hyperliquid, Polymarket, Whisper, the Anthropic SDK (an injected `fetch`), Groq and 0G chat completions, toncenter and the EVM RPCs.
+`npx vitest run` on 2026-11-28: 24 files, 1034 tests, 1033 passed, 1 skipped (`HL_LIVE=1` opt-in read against the live testnet). Every external call is mocked: Telegram, Hyperliquid, Polymarket, Whisper, the Anthropic SDK (an injected `fetch`), Groq and 0G chat completions, toncenter and the EVM RPCs.
 
 | Area | Test file | Tests |
 |---|---|---|
 | Voice routing | `tests/voice_intent.test.ts` | 167 |
 | HUD frames, gestures, menu, text write limiter, undo window, alert queue and tap guard, card header, realtime reconnect | `tests/hud_plus.test.ts` | 76 |
 | Wallet, ask, thread and alert routes, sizing, call results, Trust Wallet payments on the server | `tests/server_plus.test.ts` | 72 |
-| Telegram bot and pairing, owner-only follow, no pairing code in a group | `tests/telegram.test.ts` | 64 |
+| Telegram bot and pairing, owner-only follow, no pairing code in a group | `tests/telegram.test.ts` | 65 |
 | Assistant: providers, tool loop, fallbacks, prompt injection, thread validation, unsafe output filter | `tests/assistant.test.ts` | 63 |
 | Price alert parsing, evaluation and store | `tests/price_alerts.test.ts` | 62 |
 | Release audit fixes on the real Express app: non-calls, reply filter, per-coin lock, replay, TON price, wallet block order, saved cards, health, Mini App errors, dev server host | `tests/audit_fixes.test.ts` | 61 |
@@ -267,7 +267,7 @@ Every store re-validates its file on load; a broken file means an empty store an
 | Second opinion | `tests/second_opinion.test.ts` | 51 |
 | Track record grading, identity by Telegram user id, no stalls | `tests/track_record.test.ts` | 42 |
 | Call verdict, including the disclaimer once in the README and on the landing page | `tests/call_verdict.test.ts` | 34 |
-| Core server: pairing, execute, gate, guardian, Mini App | `tests/server.test.ts` | 33 |
+| Core server: pairing, execute, gate, guardian, Mini App | `tests/server.test.ts` | 35 |
 | HUD core loop on the SDK test bridge, pixel fit, manifest lint, the unprotected-position frame | `tests/glint.test.ts` | 33 |
 | Hyperliquid venue (1 live test skipped) | `tests/hyperliquid.test.ts` | 32 |
 | Trust Wallet links | `tests/trust_links.test.ts` | 26 |

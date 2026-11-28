@@ -8,7 +8,7 @@ Glint follows the Telegram groups you choose. Every call with a coin and a direc
 
 Built for the Even Realities x TVM Ventures x Daos Hub "Heads Up" hackathon · Main track 02 Crypto & DeFi (Hyperliquid, Polymarket, Gram Wallet on TON, Trust Wallet), second track 01 Messaging & News (Telegram), and the Best Telegram integration prize · **Testnet and paper only, not financial advice** · **Live: [glint.mrnetwork.tech](https://glint.mrnetwork.tech)** (landing page; the console is at [/app](https://glint.mrnetwork.tech/app), the Telegram Mini App at [/miniapp/](https://glint.mrnetwork.tech/miniapp/)) · Demo: `<VIDEO_URL>` · Code: [github.com/mrnetwork0001/Glint](https://github.com/mrnetwork0001/Glint)
 
-**Judges, start here:** open the live console at [glint.mrnetwork.tech/app](https://glint.mrnetwork.tech/app), or run it with no keys in about two minutes. `npm install`, then `npm run dev:server` and `npm run dev:web` in two terminals, and open [http://127.0.0.1:5173](http://127.0.0.1:5173): the console with a live copy of the 576 x 288 glasses display, fed by 4 `DEMO` cards that carry real Hyperliquid testnet prices and real Polymarket odds. The landing page is at [http://127.0.0.1:5173/landing/](http://127.0.0.1:5173/landing/), and the same HUD (heads-up display) code loads in the official Even Hub simulator with `npm run sim`. The file-by-file design is in [ARCHITECTURE.md](ARCHITECTURE.md), the 3-minute demo script in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
+**Judges, start here:** open the live console at [glint.mrnetwork.tech/app](https://glint.mrnetwork.tech/app), or run it with no keys in about two minutes. `npm install`, then `npm run dev:server` and `npm run dev:web` in two terminals, and open [http://127.0.0.1:5173](http://127.0.0.1:5173): the console with a live copy of the 576 x 288 glasses display, fed by 4 `DEMO` cards that carry real Hyperliquid testnet prices and real Polymarket odds. The landing page is at [http://127.0.0.1:5173/landing/](http://127.0.0.1:5173/landing/) (its "Launch app" button opens the console at `/app`), and the same HUD (heads-up display) code loads in the official Even Hub simulator with `npm run sim`. With no clone at all, `npx @evenrealities/evenhub-simulator https://glint.mrnetwork.tech/app` loads the live deployment in the simulator: you can read the cards and open the drafts, and only the owner's Telegram account can pair. The file-by-file design is in [ARCHITECTURE.md](ARCHITECTURE.md), the 3-minute demo script in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
 
 ---
 
@@ -274,8 +274,8 @@ sequenceDiagram
     else Polymarket paper trade
       S->>S: log it at the live odds, nothing sent to Polymarket
     else Trust Wallet or TON payment
-      S->>T: DM the wallet link to the owner
-      Note over S,T: money moves only if the wearer signs it
+      S->>S: log it as a paper payment, no link is built
+      Note over S,T: with GLINT_PAYMENT_LINKS=live the link is sent by DM and the wearer signs it
     end
     S->>T: threaded reply in the group with the order id and explorer link
     S-->>G: receipt with oid, fill, TP and SL, reply delivered or not
@@ -373,6 +373,7 @@ With no bot token the server adds 4 `DEMO` cards (chat id `demo`) and a demo pai
 - **First Hyperliquid testnet order, 2026-11-28.** A real Telegram call ("ETH breaking out, longing now") was taken with one tap on draft 1. The server rebuilt the draft from its own mark ($1,671.8), passed all 9 checks, and the agent key signed an isolated 2x order: **filled 0.0358 ETH at $1,672.9** (order id 66089547578), with a reduce-only take-profit at $1,722 (+3%) and stop-loss at $1,646.7 (-1.5%) resting on the book. The bot then posted the threaded reply with the fill and the link. Explorer: [https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb...](https://app.hyperliquid-testnet.xyz/explorer/tx/0x1b5736c5bb1610c81cd0042f2be0c90104004eab56192f9abf1fe2187a19eab2). The fill, the two protective orders and the position were checked independently through Hyperliquid's public `userFills`, `frontendOpenOrders` and `clearinghouseState` endpoints.
 - **Live deployment (2026-11-28).** The landing page, the console, the Mini App and the backend run at [glint.mrnetwork.tech](https://glint.mrnetwork.tech) on one VPS behind nginx with a Let's Encrypt certificate; the bot long-polls from the same server. To callers without the paired session, the public read routes hide the owner's Telegram user id and the used pairing code.
 - **Graded leaderboard and alert DMs (2026-11-28).** Nine calls from two members of the test group were graded 4 hours after posting (@mr_network001 2/6 green, @ifeanyichukwuonwo 1/3 green); `/leaderboard` and `/record` answered with those numbers in the group. Two price alerts set through the live API fired within 10 s and arrived as Telegram DMs from the bot.
+- **Clean-clone and live checks (2026-11-28).** A fresh clone of `main` with no keys: `npm ci`, `npm run typecheck`, `npm test` (1033 passed) and both builds succeeded; demo mode served 4 cards with live Hyperliquid testnet marks and live Polymarket odds; the gate passed 9/9 after demo pairing, a paper trade was logged at the live odds, an order without a Hyperliquid key was refused with `503 HL_NOT_CONFIGURED`, and the replay guard blocked the repeat. The official Even Hub simulator 0.9.5 rendered the card, drafts, gate, menu and wallet from that clone, and the card and drafts from the live URL. On the live site, every action route refused a caller without the session (`401 SESSION_REQUIRED`, `401 INIT_DATA_MISSING` or the gate's `PAIRING_SESSION_ACTIVE`), and headless Chrome loaded the landing page, all 11 console views and the Mini App at desktop and phone sizes with no console errors or failed requests.
 
 ## Safety and security model
 
@@ -399,10 +400,10 @@ Limits are the minimum of the hard ceilings, the env values and the Mini App set
 - **Hard limits and where they live.** $500, 3x and 35 bps are ceilings in `src/miniapp/settings.ts` that env values and Mini App settings can only lower. The undo window is 3 s on the glasses. Price alerts: 20 active, 7 days. Alert DMs: 6 per 10 minutes. Ask: 20 per minute.
 - **Price and input protection.** The server ignores every price and size from the client, refuses a stale or missing mark, and refuses a draft whose fingerprint changed. Pairing codes are 6 digits from a cryptographic random source, valid 120 s, single use, with verification attempts rate limited per client. Mini App requests are checked with Telegram's `initData` signature (HMAC, a hash-based message authentication code keyed by the bot token), at most 1 hour old, from an owner id.
 - **Kill switches.** Double tap during the countdown (nothing is sent). Unpair (`DELETE /api/pair`) or restart the server to void the session. `GLINT_SIZE_BY_RECORD=0`, `GLINT_ALERT_TELEGRAM_DM=0`, `GLINT_TRACK_RECORD=0` and `GLINT_AUTO_CLOSE_UNPROTECTED` switch features for everyone; the Mini App switches sizing and alert DMs off for the wearer.
-- **Loopback by default.** The backend binds to `127.0.0.1` and allows cross-origin resource sharing (CORS) only for the local Vite origins. **Read routes are open on the bound interface** (`/api/signals`, `/api/digest`, `/api/health`, `/api/wallet`, `/api/alerts`, `/api/positions`, `/api/executions`, `/api/stream`). On loopback that is your machine only; behind an HTTPS tunnel anyone with the URL can read them, including your testnet account value.
+- **Loopback by default.** The backend binds to `127.0.0.1` and allows cross-origin resource sharing (CORS) only for the local Vite origins. **Read routes are open on the bound interface** (`/api/signals`, `/api/digest`, `/api/health`, `/api/wallet`, `/api/alerts`, `/api/positions`, `/api/executions`, `/api/stream`). On loopback that is your machine only; behind an HTTPS tunnel or on a public deployment anyone with the URL can read them: the cards (message text and sender handles), the testnet account value and positions, and the configured Trust Wallet address with its balances. What is never served: a sender's numeric Telegram id (dropped from every response and SSE event), and, to a caller without the paired session, the owner's Telegram user id and the pairing code.
 - **Honest errors.** Malformed requests get `{ok:false, error, message}`, never a stack trace. Upstream failures in the wallet and the assistant come back as a status inside the result (`UNAVAILABLE`, `RULES` with a note), never as a made-up value.
 - **Loopback dev server.** Vite also listens on `127.0.0.1` by default, so the web app is not on the local network. `GLINT_WEB_HOST=0.0.0.0` opens it to the LAN when the phone has to load the app by this computer's LAN address.
-- **Tests.** 1032 passing tests in 24 files on 2026-11-28 (see [Test status](#test-status)). Every external call is mocked, so they prove the logic and the request shapes, not the upstream services.
+- **Tests.** 1033 passing tests in 24 files on 2026-11-28 (see [Test status](#test-status)). Every external call is mocked, so they prove the logic and the request shapes, not the upstream services.
 
 ## What's real and what's simulated
 
@@ -501,7 +502,12 @@ Orders use isolated margin at the draft leverage (default 2x). If you already ho
 
 **Backfill the record.** Telegram Desktop > chat > Export chat history > JSON, then `npm run import:telegram -- path/to/result.json --alias "Macro Desk=@MacroDesk"` (`--dry-run` prints what would be imported). Each call is keyed by the sender's Telegram user id from the export (`from_id`), the same id the live bot records, so imported and live calls add up. Exports carry display names, so `--alias` maps one to the `@handle` label the bot shows.
 
-**Real glasses.** Turn on developer mode in the Even Realities app and run `npm run qr`. If the phone loads the app by this computer's LAN address, start the web app with `GLINT_WEB_HOST=0.0.0.0 npm run dev:web`, because Vite listens on `127.0.0.1` only by default. Glint has to be the open app to show anything.
+**Real glasses.** Turn on developer mode in the Even Realities app and scan a QR code that carries a URL the phone can reach (not `localhost`, which on the phone is the phone). Two ways:
+
+- **Your own local server:** start the web app on the LAN with `GLINT_WEB_HOST=0.0.0.0 npm run dev:web` (Vite listens on `127.0.0.1` only by default), then run `npm run qr -- --ip <this computer's LAN IP>`, which prints a QR for `http://<LAN IP>:5173/`.
+- **The hosted app, no local setup:** `npx evenhub qr --url https://glint.mrnetwork.tech/app`.
+
+Glint has to be the open app to show anything. Not tried on physical G2 glasses yet (see Not yet verified).
 
 ### Environment variables
 
@@ -561,7 +567,7 @@ npm run verify       # typecheck, vite build, tests, evenhub pack to glint.ehpk,
 
 ```
  Test Files  24 passed (24)
-      Tests  1032 passed | 1 skipped (1033)
+      Tests  1033 passed | 1 skipped (1034)
 ```
 
 The skipped test is an opt-in read against the live Hyperliquid testnet (`HL_LIVE=1`). The per-file counts are in [ARCHITECTURE.md](ARCHITECTURE.md#13-tests). `tests/call_verdict.test.ts` also checks that the evidence disclaimer appears exactly once in this README and once on the landing page.
