@@ -45,8 +45,8 @@ export interface CreateAssistantOptions {
 export function createAssistant(opts: CreateAssistantOptions): Assistant {
   const llm = createLlm({ env: opts.env, fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs });
   const forced = (opts.env.GLINT_ASSISTANT_PROVIDER ?? '').trim().toLowerCase();
-  if (forced && !['claude', 'groq', 'rules'].includes(forced)) {
-    opts.log?.(`[assistant] GLINT_ASSISTANT_PROVIDER="${forced}" is not claude | groq | rules: using ${llm.provider}`);
+  if (forced && !['claude', '0g', 'zerog', 'groq', 'rules'].includes(forced)) {
+    opts.log?.(`[assistant] GLINT_ASSISTANT_PROVIDER="${forced}" is not claude | 0g | groq | rules: using ${llm.provider}`);
   }
   const ctx = {
     data: opts.data,
